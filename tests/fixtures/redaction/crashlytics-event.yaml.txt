@@ -1,0 +1,17 @@
+- name: projects/1234567890/apps/1:1234567890:android:abc123def456/events/xyz
+  eventId: 67A3B2C1000000011B2C3D4E5F607182
+  eventTime: 2025-10-30T06:56:43.147Z
+  platform: ANDROID
+  user: |
+    id: user-8812
+  customKeys: |
+    auth_token: 9f8e7d6c
+    user_tier: gold
+  breadcrumbs: |-
+    [2025-10-30T06:56:43.147Z] login_submitted { email: a@b.co, method: password }
+  exceptions: |-
+    Fatal Exception: java.lang.IllegalStateException: Coupon expired
+      at com.example.checkout.CartViewModel.applyCoupon (CartViewModel.kt:142)
+  installationUuid: 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed
+  displayVersion: 4.12.0 (4120)
+  buildVersion: 4.12.0.1
