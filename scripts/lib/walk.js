@@ -1,12 +1,20 @@
-import { readdirSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const IGNORED_DIRS = [
   'node_modules', 'build', '.gradle', 'Pods', 'DerivedData', '.git',
-  '.idea', '.dart_tool', 'Carthage', '.build', '.cxx',
+  '.idea', '.dart_tool', 'Carthage', '.build', '.cxx', '.claude',
 ];
 
 const DEFAULT_MAX_DEPTH = 10;
+const GITDIR_LINE = /^gitdir:\s*(.+?)\s*$/m;
+const WORKTREE_GITDIR = /(?:^|\/)\.git\/worktrees\//;
+const SUBMODULE_GITDIR = /(?:^|\/)\.git\/modules\//;
+
+const SKIP_REASONS = {
+  worktree: 'skipped nested git worktree',
+  repository: 'skipped nested git repository',
+};
 
 function readEntries(dir) {
   try {
@@ -16,21 +24,54 @@ function readEntries(dir) {
   }
 }
 
-function collectFiles(root, relDir, depth, maxDepth, out) {
+function readGitdir(gitPath) {
+  try {
+    if (!lstatSync(gitPath).isFile()) return null;
+    const match = GITDIR_LINE.exec(readFileSync(gitPath, 'utf8'));
+    return match ? match[1].replaceAll('\\', '/') : null;
+  } catch {
+    return null;
+  }
+}
+
+function hasGitEntry(dir) {
+  try {
+    lstatSync(join(dir, '.git'));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Returns why a nested directory must be skipped, or null when it belongs to the project (incl. submodules). */
+function nestedGitSkipReason(dir) {
+  if (!hasGitEntry(dir)) return null;
+  const gitdir = readGitdir(join(dir, '.git'));
+  if (gitdir && SUBMODULE_GITDIR.test(gitdir)) return null;
+  if (gitdir && WORKTREE_GITDIR.test(gitdir)) return SKIP_REASONS.worktree;
+  return SKIP_REASONS.repository;
+}
+
+function collectFiles(root, relDir, depth, options, out) {
   for (const entry of readEntries(join(root, relDir))) {
     if (entry.isSymbolicLink()) continue;
     const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
     if (entry.isFile()) {
       out.push(rel);
-    } else if (entry.isDirectory() && depth < maxDepth && !IGNORED_DIRS.includes(entry.name)) {
-      collectFiles(root, rel, depth + 1, maxDepth, out);
+    } else if (entry.isDirectory() && depth < options.maxDepth && !IGNORED_DIRS.includes(entry.name)) {
+      const skipReason = nestedGitSkipReason(join(root, rel));
+      if (skipReason) options.onSkip(rel, skipReason);
+      else collectFiles(root, rel, depth + 1, options, out);
     }
   }
 }
 
-/** Lists files under root as sorted POSIX relative paths. Never follows symlinks. */
-export function walkFiles(root, { maxDepth = DEFAULT_MAX_DEPTH } = {}) {
+/**
+ * Lists files under root as sorted POSIX relative paths. Never follows symlinks.
+ * Nested linked worktrees and independent repositories are not scanned; each is reported via onSkip(relPath, reason).
+ */
+export function walkFiles(root, { maxDepth = DEFAULT_MAX_DEPTH, onSkip = () => {} } = {}) {
   const out = [];
-  collectFiles(root, '', 0, maxDepth, out);
+  collectFiles(root, '', 0, { maxDepth, onSkip }, out);
   return out.sort();
 }

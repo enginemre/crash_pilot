@@ -29,7 +29,22 @@ tags: [discovery, schema, json, doctor]
 | `testStack` | object | Detected test frameworks per platform. |
 | `symbolUpload` | object | Detected crash symbol upload settings per platform. |
 | `config` | object or null | Validated `.crashpilot.json`, or `null` when absent or invalid. |
-| `warnings` | string[] | Warnings from Android discovery, iOS discovery and config loading, in that order. |
+| `warnings` | string[] | Warnings from the file walk (skipped directories), Android discovery, iOS discovery and config loading, in that order. |
+
+## Scanned files
+
+Discovery walks `root` to a depth of 10 directories and never follows symlinks.
+
+- These directories are never entered: `node_modules`, `build`, `.gradle`, `Pods`, `DerivedData`, `.git`, `.idea`, `.dart_tool`, `Carthage`, `.build`, `.cxx`, `.claude`.
+- A directory below `root` that contains a `.git` entry is classified by that entry:
+
+| `.git` entry | Meaning | Scanned | Warning |
+| --- | --- | --- | --- |
+| File whose `gitdir:` path contains `.git/modules/` | Git submodule | yes | none |
+| File whose `gitdir:` path contains `.git/worktrees/` | Linked worktree of a repository | no | `<path>: skipped nested git worktree` |
+| Directory, symlink, or file without a recognised `gitdir:` | Independent nested repository | no | `<path>: skipped nested git repository` |
+
+`<path>` is the skipped directory, relative to `root`. `root` itself is always scanned, even when it is a linked worktree.
 
 ## `platforms`
 

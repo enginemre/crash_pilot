@@ -21,6 +21,12 @@ function hasAndroidGradle(root, files) {
     .some((file) => ANDROID_PLUGIN.test(stripGradleComments(readCapped(root, file) ?? '')));
 }
 
+function walkProject(root) {
+  const warnings = [];
+  const files = walkFiles(root, { onSkip: (path, reason) => warnings.push(`${path}: ${reason}`) });
+  return { files, warnings };
+}
+
 function collectPlatforms(root, files, apps, xcodeProjects) {
   const platforms = new Set(apps.map((app) => app.platform));
   if (xcodeProjects.length > 0) platforms.add('ios');
@@ -31,7 +37,7 @@ function collectPlatforms(root, files, apps, xcodeProjects) {
 /** Composes the detectors into one result; contains no detection logic itself. */
 export function discover(root) {
   const absoluteRoot = resolve(root);
-  const files = walkFiles(absoluteRoot);
+  const { files, warnings: walkWarnings } = walkProject(absoluteRoot);
   const android = discoverAndroidApps(absoluteRoot, files);
   const ios = discoverIosApps(absoluteRoot, files);
   const { config, warnings: configWarnings } = loadConfig(absoluteRoot);
@@ -45,7 +51,7 @@ export function discover(root) {
     testStack: detectTestStack(absoluteRoot, files),
     symbolUpload: detectSymbolUpload(absoluteRoot, files),
     config,
-    warnings: [...android.warnings, ...ios.warnings, ...configWarnings],
+    warnings: [...walkWarnings, ...android.warnings, ...ios.warnings, ...configWarnings],
   };
 }
 

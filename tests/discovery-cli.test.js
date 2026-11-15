@@ -1,10 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { statSync } from 'node:fs';
+import { cpSync, mkdtempSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { walkFiles } from '../scripts/lib/walk.js';
+import { discover } from '../scripts/discovery.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cliPath = join(here, '..', 'scripts', 'discovery.js');
@@ -59,4 +61,25 @@ test('never writes into root', () => {
   const before = snapshot(root);
   assert.equal(runCli([root]).status, 0);
   assert.deepEqual(snapshot(root), before);
+});
+
+function copyFixtureInto(root, relDir, gitFile) {
+  cpSync(fixture('android-flavors'), join(root, relDir), { recursive: true });
+  writeFileSync(join(root, relDir, '.git'), gitFile);
+}
+
+test('reports each app once when the root contains linked worktree copies', () => {
+  const root = mkdtempSync(join(tmpdir(), 'crashpilot-discovery-'));
+  cpSync(fixture('android-flavors'), root, { recursive: true });
+  mkdirSync(join(root, '.claude', 'worktrees'), { recursive: true });
+  copyFixtureInto(root, '.claude/worktrees/a', 'gitdir: /work/shop/.git/worktrees/a\n');
+  mkdirSync(join(root, 'nested'));
+  copyFixtureInto(root, 'nested/b', 'gitdir: /work/shop/.git/worktrees/b\n');
+
+  const json = discover(root);
+  assert.equal(json.apps.length, 4);
+  assert.equal(new Set(json.apps.map((a) => a.configPath)).size, 3);
+  assert.ok(json.apps.every((a) => a.module === 'app'));
+  assert.deepEqual(json.testStack.android.testSourceSets, ['app/src/test']);
+  assert.deepEqual(json.warnings, ['nested/b: skipped nested git worktree']);
 });
