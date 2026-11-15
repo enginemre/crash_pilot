@@ -99,3 +99,42 @@ test('respects maxDepth', () => {
   assert.deepEqual(walkFiles(root, { maxDepth: 1 }), ['top.txt']);
   assert.deepEqual(walkFiles(root, { maxDepth: 2 }), ['a/b/c.txt', 'top.txt']);
 });
+
+test('resolves module to the nearest Gradle module dir for configs outside src/<variant>', () => {
+  const root = makeTempDir();
+  writeTree(root, 'build.gradle', '');
+  writeTree(root, 'app/build.gradle', '');
+  writeTree(root, 'app/google/google-services/debug/google-services.json', clientJson('1:1:android:a', 'com.example.crashpilot.debug'));
+  writeTree(root, 'app/google/google-services/release/google-services.json', clientJson('1:1:android:b', 'com.example.crashpilot'));
+  const { apps } = discoverAndroidApps(root, walkFiles(root));
+  assert.deepEqual(
+    apps.map((a) => [a.module, a.variant, a.configPath]),
+    [
+      ['app', null, 'app/google/google-services/debug/google-services.json'],
+      ['app', null, 'app/google/google-services/release/google-services.json'],
+    ],
+  );
+});
+
+test('resolves module from a build.gradle.kts in the config dir itself', () => {
+  const root = makeTempDir();
+  writeTree(root, 'wear/build.gradle.kts', '');
+  writeTree(root, 'wear/google-services.json', clientJson('1:1:android:w', 'com.example.crashpilot.wear'));
+  const { apps } = discoverAndroidApps(root, walkFiles(root));
+  assert.deepEqual(apps.map((a) => a.module), ['wear']);
+});
+
+test('resolves module to the root when only the root has a build file', () => {
+  const root = makeTempDir();
+  writeTree(root, 'build.gradle', '');
+  writeTree(root, 'config/firebase/google-services.json', clientJson('1:1:android:r', 'com.example.crashpilot'));
+  const { apps } = discoverAndroidApps(root, walkFiles(root));
+  assert.deepEqual(apps.map((a) => a.module), ['.']);
+});
+
+test('falls back to the config dir when no ancestor has a build file', () => {
+  const root = makeTempDir();
+  writeTree(root, 'config/firebase/google-services.json', clientJson('1:1:android:f', 'com.example.crashpilot'));
+  const { apps } = discoverAndroidApps(root, walkFiles(root));
+  assert.deepEqual(apps.map((a) => a.module), ['config/firebase']);
+});

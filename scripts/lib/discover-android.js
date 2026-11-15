@@ -3,15 +3,30 @@ import { join, posix } from 'node:path';
 
 const CONFIG_NAME = 'google-services.json';
 const VARIANT_PATTERN = /^(.*)\/src\/([^/]+)\/[^/]+$/;
+const BUILD_FILE_NAMES = ['build.gradle', 'build.gradle.kts'];
 
 function isConfigFile(file) {
   return file === CONFIG_NAME || file.endsWith(`/${CONFIG_NAME}`);
 }
 
-function locateModule(configPath) {
+function hasBuildFile(dir, fileSet) {
+  const prefix = dir === '.' ? '' : `${dir}/`;
+  return BUILD_FILE_NAMES.some((name) => fileSet.has(`${prefix}${name}`));
+}
+
+/** Nearest ancestor of the config (its own dir included) holding a Gradle build file; else the config's dir. */
+function nearestGradleModule(configPath, fileSet) {
+  const configDir = posix.dirname(configPath);
+  for (let dir = configDir; ; dir = posix.dirname(dir)) {
+    if (hasBuildFile(dir, fileSet)) return dir;
+    if (dir === '.') return configDir;
+  }
+}
+
+function locateModule(configPath, fileSet) {
   const match = VARIANT_PATTERN.exec(configPath);
   if (match) return { module: match[1], variant: match[2] };
-  return { module: posix.dirname(configPath), variant: null };
+  return { module: nearestGradleModule(configPath, fileSet), variant: null };
 }
 
 function readClients(root, configPath) {
@@ -20,11 +35,11 @@ function readClients(root, configPath) {
   return parsed.client;
 }
 
-function toApp(client, configPath) {
+function toApp(client, location) {
   const appId = client?.client_info?.mobilesdk_app_id;
   const packageName = client?.client_info?.android_client_info?.package_name;
   if (!appId || !packageName) return null;
-  return { platform: 'android', appId, packageName, ...locateModule(configPath), configPath };
+  return { platform: 'android', appId, packageName, ...location };
 }
 
 function compareApps(a, b) {
@@ -34,9 +49,11 @@ function compareApps(a, b) {
 export function discoverAndroidApps(root, files) {
   const apps = [];
   const warnings = [];
+  const fileSet = new Set(files);
   for (const configPath of files.filter(isConfigFile)) {
+    const location = { ...locateModule(configPath, fileSet), configPath };
     try {
-      const found = readClients(root, configPath).map((c) => toApp(c, configPath)).filter(Boolean);
+      const found = readClients(root, configPath).map((c) => toApp(c, location)).filter(Boolean);
       if (found.length === 0) warnings.push(`${configPath}: no client with app id and package name`);
       apps.push(...found);
     } catch (error) {

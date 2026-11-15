@@ -63,8 +63,8 @@ Android entry:
 | `platform` | `"android"` | Discriminator. |
 | `appId` | string | Firebase `mobilesdk_app_id`. |
 | `packageName` | string | Android package name from `google-services.json`. |
-| `module` | string | Gradle module directory. |
-| `variant` | string or null | Flavor or build-type directory the config sits in; `null` for the module default. |
+| `module` | string | Gradle module directory, relative to `root` (`.` for the root). For `<module>/src/<variant>/google-services.json` it is `<module>`. For any other path it is the nearest directory, from the config's own directory up to `root`, that contains `build.gradle` or `build.gradle.kts`; without one, the config's directory. |
+| `variant` | string or null | `<variant>` when the config sits in `<module>/src/<variant>/`; otherwise `null`. Folder names outside `src/` (for example `debug`) are not read as variants. |
 | `configPath` | string | POSIX path of `google-services.json` relative to `root`. |
 
 iOS entry:
