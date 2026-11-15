@@ -9,8 +9,11 @@ Pre-release (slice 1).
 ## Install
 
 ```sh
-/plugin install crashpilot --marketplace enginemre/crash_pilot
+claude plugin marketplace add enginemre/crash_pilot
+claude plugin install crashpilot@crashpilot
 ```
+
+These commands work once the repository is public on GitHub.
 
 ## Try it locally
 
