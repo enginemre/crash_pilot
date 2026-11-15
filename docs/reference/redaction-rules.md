@@ -26,11 +26,11 @@ Applied in this order to every line:
 
 1. JWT: `eyJ…​.eyJ…​.…`.
 2. `Bearer <token>`: token of 8 or more characters containing a digit.
-3. `Basic <base64>`: 8 or more base64 characters containing a lowercase letter followed later by an uppercase letter, digit, `+` or `/`.
+3. `Basic <base64>`: 8 or more base64 characters containing a lowercase letter followed later by an uppercase letter, digit, `+` or `/`. A camel-case class name such as `Basic AuthInterceptor` is kept: two or more capitalised words with an optional trailing digit, no `+`, `/` or `=`, that also decode without a `:`. A `user:pass` credential always decodes with a `:`, so it is masked even when it looks like a class name.
 4. Google API key: `AIza` followed by 35 characters of `[0-9A-Za-z_-]`.
 5. AWS access key: `AKIA` followed by 16 characters of `[0-9A-Z]`.
-6. Email address.
-7. Card number: `4-4-4-4` digit groups or the `4-6-5` grouping, separated by single spaces or single hyphens, or 15-16 contiguous digits starting with `3`-`6`. The digits must pass the Luhn check.
+6. Email address. A retina asset name, `@<n>x.png`, `.jpg`, `.jpeg` or `.pdf` at the end of the match (`icon@2x.png`), is not an email.
+7. Card number: `4-4-4-4` digit groups or the `4-6-5` grouping, separated by single spaces or single hyphens, or contiguous digits: 13-19 starting with `3`-`6`, or 16 starting with `2221`-`2720` (Mastercard 2-series). The digits must pass the Luhn check.
 8. IPv6: the full 8-group form, or a compressed form that contains `::` and at least one digit within its first 39 characters.
 9. IPv4: each octet 0-255, not adjacent to `[\w.-]`, so `/192.168.1.24`, `host:192.168.1.24` and `http://192.168.1.24:8080` are masked.
 10. International phone: a leading `+` and 7-15 digits, with spaces, parentheses, `-` and `.` as separators. A `+` directly after `tel:` also starts a match.
@@ -42,9 +42,15 @@ Not a rule: a generic "long secret-like token" pattern (for example 32 or more m
 
 - The card, IPv4 and both phone rules are not applied to a value whose key matches `/version/i`.
 - A bare digit run without `+` is never a phone number.
-- Epoch timestamps in milliseconds, microseconds or nanoseconds start with `1`, so the card rule never matches them. A 13-14 or 17-19-digit contiguous card number is not masked either.
+- Epoch timestamps in milliseconds, microseconds or nanoseconds start with `1`, so the card rule never matches them. Compact timestamps such as `20251030065648` start with `20`, outside the `2221`-`2720` range, so they are kept even when they pass the Luhn check.
 - Timestamps, `file:line` references, stack frames and issue and event IDs are not matched by any value rule.
-- Limitation: a four-part version outside a version key, such as a breadcrumb `from: 4.12.0.1`, is masked as IPv4.
+
+## Limits
+
+- A four-part version outside a version key, such as a breadcrumb `from: 4.12.0.1`, is masked as IPv4 (Ruling 8).
+- A run of 10-15 digits in space-separated groups, such as `pid 12345 67890 4321`, is masked as a grouped phone number. The rule is not narrowed, because such runs are indistinguishable from phone numbers.
+- A contiguous 13-19-digit number starting with `3`-`6` that passes the Luhn check is masked as a card number, even when it is a build number or other identifier.
+- Inline-flow `user: { id: … }` is not handled; only the block-style `user:` form that `firebase-tools` emits is (Ruling 5). JSON and object input are covered by the key rules in objects.
 
 ## Sensitive keys
 

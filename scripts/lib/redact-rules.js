@@ -26,20 +26,43 @@ export const BLOCK_INDICATOR = new RegExp(`^${BLOCK_HEADER}$`);
 // A `user:` line, optionally a list item, optionally opening a block scalar; group 1 is its indent.
 export const USER_HEADER = new RegExp(`^(\\s*(?:-\\s+)?)user\\s*:\\s*(?:${BLOCK_HEADER})?\\s*$`);
 
+// Contiguous 16-digit runs starting with `2` are cards only in the Mastercard 2221-2720 range.
+function hasCardPrefix(match) {
+  if (!/^2\d{15}$/.test(match)) return true;
+  return inRange(Number(match.slice(0, 4)), 2221, 2720);
+}
+
+// Retina asset names such as `icon@2x.png` have the shape of an email address.
+const SCALED_ASSET = /@[1-9]x\.(?:png|jpe?g|pdf)$/i;
+
+// A camel-case class name after `Basic` (`AuthInterceptor`, `AuthInterceptor2`) is evidence. It is kept only
+// when it also decodes without `:`; RFC 7617 credentials always contain one, so a credential never qualifies.
+const CLASS_NAME = /^(?:[A-Z][a-z]+){2,}\d?$/;
+
+function isCredentialShaped(match) {
+  const token = match.replace(/^Basic\s+/, '');
+  return !CLASS_NAME.test(token) || Buffer.from(token, 'base64').toString('latin1').includes(':');
+}
+
 export const VALUE_RULES = [
   { name: 'jwt', re: /\beyJ[\w-]+\.eyJ[\w-]+\.[\w-]*/g },
   { name: 'bearer', re: /\bBearer\s+(?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+/-]{8,}=*/g },
   // A lowercase letter followed later by an uppercase letter, digit, `+` or `/`. The classes in the
   // lookahead are disjoint, so it cannot backtrack quadratically on a long single-class run.
-  { name: 'basic', re: /\bBasic\s+(?=[A-Z0-9+/]*[a-z]+[A-Z0-9+/])[A-Za-z0-9+/]{8,}={0,2}/g },
+  { name: 'basic', re: /\bBasic\s+(?=[A-Z0-9+/]*[a-z]+[A-Z0-9+/])[A-Za-z0-9+/]{8,}={0,2}/g, accept: isCredentialShaped },
   { name: 'google-api-key', re: /\bAIza[0-9A-Za-z_-]{35}(?![\w-])/g },
   { name: 'aws-access-key', re: /\bAKIA[0-9A-Z]{16}\b/g },
-  { name: 'email', re: /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g },
   {
-    // Grouped 4-4-4-4 or 4-6-5, or 15-16 contiguous digits with a card prefix; Luhn-checked.
+    name: 'email',
+    re: /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g,
+    accept: (m) => !SCALED_ASSET.test(m),
+  },
+  {
+    // Grouped 4-4-4-4 or 4-6-5, or contiguous: 13-19 digits starting 3-6, or 16 digits starting 2221-2720
+    // (Mastercard 2-series; a wider `2` prefix would take compact `20…` timestamps). Luhn-checked.
     name: 'card-number',
-    re: /(?<![\w.:/+-])(?:\d{4} \d{4} \d{4} \d{4}|\d{4}-\d{4}-\d{4}-\d{4}|\d{4} \d{6} \d{5}|\d{4}-\d{6}-\d{5}|[3-6]\d{14,15})(?![\w:/]|[.-]\d)/g,
-    accept: passesLuhn,
+    re: /(?<![\w.:/+-])(?:\d{4} \d{4} \d{4} \d{4}|\d{4}-\d{4}-\d{4}-\d{4}|\d{4} \d{6} \d{5}|\d{4}-\d{6}-\d{5}|[3-6]\d{12,18}|2\d{15})(?![\w:/]|[.-]\d)/g,
+    accept: (m) => passesLuhn(m) && hasCardPrefix(m),
     skipInVersionKeys: true,
   },
   {

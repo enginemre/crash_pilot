@@ -259,3 +259,54 @@ test('the YAML and version patterns are rule data exported by the rules module',
   assert.ok(rules.BLOCK_INDICATOR.test('|-2'));
   assert.ok(!rules.BLOCK_INDICATOR.test('|x'));
 });
+
+test('asset names with a scale suffix are not emails, real addresses still are', () => {
+  for (const sample of ['loaded asset icon@2x.png', 'missing AppIcon@3x.jpg', 'banner@2x.jpeg', 'doc@1x.pdf']) {
+    assert.equal(redactText(sample).text, sample);
+  }
+  for (const [sample, pii] of [['mail jane@example.com', 'jane@example.com'], ['to icon@2x.png.example.com', 'icon@2x.png.example.com'], ['x a@2x.co', 'a@2x.co']]) {
+    const { text } = redactText(sample);
+    assert.ok(!text.includes(pii), `leaked: ${text}`);
+    assert.ok(text.includes(REDACTED), sample);
+  }
+});
+
+test('Basic followed by a camel-case class name is kept, credentials are masked', () => {
+  for (const sample of ['class Basic AuthInterceptor', 'uses Basic AuthInterceptor2 here', 'Basic TokenRefresher']) {
+    assert.equal(redactText(sample).text, sample);
+  }
+  // `TnYwRzpycWk` and `UlhodzpteUw4` are synthetic `user:pass` encodings that happen to look like class names;
+  // a decoded credential always contains `:`, so they stay masked.
+  const tokens = ['dXNlcjpwYXNzMTIz', 'dXNlcjpwYXNz', 'QWxhZGRpbjpvcGVuIHNlc2FtZQ==', 'TnYwRzpycWk', 'UlhodzpteUw4'];
+  for (const token of tokens) {
+    const { text } = redactText(`retry with Basic ${token} header`);
+    assert.ok(!text.includes(token), `leaked ${token}`);
+    assert.ok(text.includes(REDACTED), token);
+  }
+});
+
+test('contiguous card numbers of 13 to 19 digits are masked', () => {
+  // Synthetic Luhn-valid numbers: Visa 13 and 19, Diners 14, Discover 17 and 18, Mastercard 2-series 16.
+  for (const card of ['4222222222222', '30569309025904', '60110009901394249', '601100000000000004', '4111111111111111110', '2223003122003222']) {
+    const { text } = redactText(`card ${card} declined`);
+    assert.equal(text, `card ${REDACTED} declined`, card);
+  }
+});
+
+test('timestamps, compact dates, hashes and build numbers are not card numbers', () => {
+  // Each compact timestamp below passes the Luhn check; a `2` prefix is a card only in the 2221-2720 range.
+  for (const sample of ['at 20251030065648', 'at 20251030065643141', 'at 2025103006564313', 'eventTimeMs: 1730271403147',
+    'timestampNanos: 1730271403147123456', 'buildNumber: 1234567890123456', 'checksum: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08']) {
+    assert.equal(redactText(sample).text, sample);
+  }
+});
+
+test('card rule is linear on a long digit run', () => {
+  const start = performance.now();
+  redactText(`n ${'4'.repeat(200000)} ${'4111 '.repeat(40000)}`);
+  assert.ok(performance.now() - start < 1000);
+});
+
+test('a space-separated run of 10-15 digits is masked as a grouped phone (accepted over-redaction)', () => {
+  assert.equal(redactText('pid 12345 67890 4321').text, `pid ${REDACTED}`);
+});
