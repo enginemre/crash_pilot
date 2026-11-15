@@ -89,18 +89,33 @@ function shapeKey(key) {
   return PLAIN_KEY.test(key) && redactText(key).count === 0 ? key : HIDDEN_KEY;
 }
 
-export function describeShape(value, depth = 0) {
+// The shape log runs after the single write, outside the deadline, so its cost is bounded by size, not input.
+const MAX_SHAPE_KEYS = 50;
+const MAX_SHAPE_NODES = 500;
+
+function describeObject(value, depth, budget) {
+  const keys = Object.keys(value);
+  const shown = keys.slice(0, MAX_SHAPE_KEYS).map((key) => [shapeKey(key), describeNode(value[key], depth + 1, budget)]);
+  if (keys.length > MAX_SHAPE_KEYS) shown.push(['…', `${keys.length - MAX_SHAPE_KEYS} more keys`]);
+  return Object.fromEntries(shown);
+}
+
+function describeNode(value, depth, budget) {
   if (value === null) return 'null';
   if (typeof value === 'string') return `string(${value.length})`;
   if (typeof value !== 'object') return typeof value;
-  if (depth >= MAX_SHAPE_DEPTH) return '…';
+  if (depth >= MAX_SHAPE_DEPTH || budget.nodes <= 0) return '…';
+  budget.nodes--;
   if (Array.isArray(value)) {
-    const first = value.length > 0 ? describeShape(value[0], depth + 1) : null;
+    const first = value.length > 0 ? describeNode(value[0], depth + 1, budget) : null;
     return { [`array(${value.length})`]: first };
   }
-  return Object.fromEntries(
-    Object.entries(value).map(([key, item]) => [shapeKey(key), describeShape(item, depth + 1)]),
-  );
+  return describeObject(value, depth, budget);
+}
+
+/** Types and string lengths only: nesting is cut at depth 6, objects at 50 keys and the whole shape at 500 containers. */
+export function describeShape(value) {
+  return describeNode(value, 0, { nodes: MAX_SHAPE_NODES });
 }
 
 function errorName(error) {

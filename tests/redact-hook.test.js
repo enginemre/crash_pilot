@@ -302,3 +302,12 @@ test('a cyclic tool_response is withheld in its own shape', async () => {
   const { value: output } = await captureStderr(() => run({ tool_response: blocks }));
   assert.deepEqual(output.hookSpecificOutput.updatedToolOutput, [{ type: 'text', text: WITHHELD }]);
 });
+
+test('describeShape stays small and fast for a huge object', () => {
+  const wide = Object.fromEntries(Array.from({ length: 300000 }, (_, i) => [`k${i}`, { a: [{ b: 1 }], c: 'x' }]));
+  const start = performance.now();
+  const serialised = JSON.stringify(describeShape({ tool: wide }));
+  assert.ok(performance.now() - start < 1000, `${Math.round(performance.now() - start)} ms`);
+  assert.ok(serialised.length < 16384, `${serialised.length} bytes`);
+  assert.match(serialised, /more keys/);
+});
