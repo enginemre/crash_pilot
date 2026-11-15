@@ -64,8 +64,8 @@ Android entry:
 | `platform` | `"android"` | Discriminator. |
 | `appId` | string | Firebase `mobilesdk_app_id`. |
 | `packageName` | string | Android package name from `google-services.json`. |
-| `module` | string | Gradle module directory, relative to `root` (`.` for the root). For `<module>/src/<variant>/google-services.json` it is `<module>`. For any other path it is the nearest directory, from the config's own directory up to `root`, that contains `build.gradle` or `build.gradle.kts`; without one, the config's directory. |
-| `variant` | string or null | `<variant>` when the config sits in `<module>/src/<variant>/`; otherwise `null`. Folder names outside `src/` (for example `debug`) are not read as variants. |
+| `module` | string | Gradle module directory, relative to `root` (`.` for the root). For `<module>/src/<variant>/google-services.json` it is `<module>`, and `.` for `src/<variant>/google-services.json` at the root. For any other path it is the nearest directory, from the config's own directory up to `root`, that contains `build.gradle` or `build.gradle.kts`; without one, the config's directory. |
+| `variant` | string or null | `<variant>` when the config sits in `<module>/src/<variant>/` or, for a single-module project, in `src/<variant>/` at the root; otherwise `null`. Folder names outside `src/` (for example `debug`) are not read as variants. |
 | `configPath` | string | POSIX path of `google-services.json` relative to `root`. |
 
 iOS entry:
@@ -184,7 +184,7 @@ The markers are `Crashlytics/run` and `upload-symbols`. `Crashlytics/run` covers
 Each `project.pbxproj` is checked in path order:
 
 1. The whole file is searched for a marker.
-2. Otherwise each `shellScript` value is parsed, in both the string form (`shellScript = "...";`) and the array form (`shellScript = ( "...", "..." );`). Paths that start with `${SRCROOT}/`, `${PROJECT_DIR}/`, `$SRCROOT/` or `$PROJECT_DIR/` are resolved against the directory that contains the `.xcodeproj`, and the referenced files are searched for a marker.
+2. Otherwise each `shellScript` value is parsed, in both the string form (`shellScript = "...";`) and the array form (`shellScript = ( "...", "..." );`). Paths that start with `${SRCROOT}/`, `${PROJECT_DIR}/`, `$SRCROOT/` or `$PROJECT_DIR/` (also with a closing quote before the slash, as in `"${SRCROOT}"/x.sh`), and paths that start with `./` at the start of a word (run-script phases run with the working directory set to SRCROOT), are resolved against the directory that contains the `.xcodeproj`, and the referenced files are searched for a marker.
 
 Limits on referenced scripts:
 - Only files in the scanned file list are read. A path that leaves `root`, or points into a skipped directory or a symlink, is not read.
@@ -215,7 +215,7 @@ Entries are sorted by `pbxproj`, then `ownerKind` (`project`, `target`, then `nu
 Limits:
 - Conditional variants such as `"DEBUG_INFORMATION_FORMAT[sdk=iphoneos*]"` are not reported. Only the plain key sets `value`.
 - A configuration whose `name` or value is not a plain string gets no entry.
-- A `project.pbxproj` that cannot be parsed, for example one cut off at the 2 MiB read limit or with unbalanced braces, contributes no entries. It is listed in `ios.unparsedPbxproj`, and `warnings` gets `<path>: build configurations not parsed (larger than 2 MiB or unsupported syntax)`. `debugInformationFormats` still lists its values.
+- A `project.pbxproj` that cannot be parsed, for example one cut off at the 32 MiB read limit or with unbalanced braces, contributes no entries. It is listed in `ios.unparsedPbxproj`, and `warnings` gets `<path>: build configurations not parsed (larger than 32 MiB or unsupported syntax)`. `debugInformationFormats` still lists its values.
 
 `mappingFileUploadEnabled: "unset"` means the project does not set it, so the Crashlytics Gradle plugin default applies: the mapping upload is enabled for minified build types.
 
@@ -224,7 +224,7 @@ Limits:
 - `testStack` and `symbolUpload` come from static text scans of Gradle and `project.pbxproj` files, plus the scripts a `project.pbxproj` run script references. They are advisory.
 - Comments are stripped, and assignments inside `debug {` or `getByName("debug")` blocks are ignored.
 - `ios.debugInformationFormatsByConfig` is scoped to each build configuration and owner. Other build-type, flavor or module scoping is not resolved.
-- Files are read up to 2 MiB each.
+- Files are read up to 2 MiB each, `project.pbxproj` files up to 32 MiB. This includes `google-services.json` and `GoogleService-Info.plist`; a longer config file is cut off and reported in `warnings` like any other unparseable one.
 
 ## `config`
 

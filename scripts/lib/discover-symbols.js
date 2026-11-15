@@ -1,5 +1,5 @@
 import { posix } from 'node:path';
-import { readCapped } from './read-capped.js';
+import { MAX_PBXPROJ_BYTES, readCapped } from './read-capped.js';
 import { removeDebugBlocks, stripGradleComments } from './gradle-text.js';
 import { findRunScriptSource } from './ios-run-script.js';
 import { compareConfigEntries, listDebugFormatsByConfig } from './ios-build-configs.js';
@@ -11,8 +11,8 @@ const MAPPING_TRUE = /\bmappingFileUploadEnabled\s*(?:=\s*)?true\b/;
 const MAPPING_FALSE = /\bmappingFileUploadEnabled\s*(?:=\s*)?false\b/;
 const DEBUG_FORMAT = /DEBUG_INFORMATION_FORMAT\s*=\s*"?([\w-]+)"?\s*;/g;
 
-function readAll(root, files) {
-  return files.map((file) => readCapped(root, file) ?? '');
+function readAll(root, files, maxBytes) {
+  return files.map((file) => readCapped(root, file, maxBytes) ?? '');
 }
 
 function readGradle(root, files) {
@@ -65,7 +65,7 @@ function collectBuildConfigs(projects) {
 function detectIos(root, files) {
   const paths = files.filter((file) => posix.basename(file) === 'project.pbxproj');
   if (paths.length === 0) return null;
-  const projects = readAll(root, paths).map((content, i) => ({ path: paths[i], content }));
+  const projects = readAll(root, paths, MAX_PBXPROJ_BYTES).map((content, i) => ({ path: paths[i], content }));
   const formats = new Set(projects.flatMap((project) => extractDebugFormats(project.content)));
   const configs = collectBuildConfigs(projects);
   const runScriptSource = findRunScriptSource(root, projects, files);
@@ -86,5 +86,5 @@ export function detectSymbolUpload(root, files) {
 /** One warning per pbxproj whose build configurations could not be parsed. */
 export function symbolUploadWarnings(symbolUpload) {
   const unparsed = symbolUpload.ios?.unparsedPbxproj ?? [];
-  return unparsed.map((path) => `${path}: build configurations not parsed (larger than 2 MiB or unsupported syntax)`);
+  return unparsed.map((path) => `${path}: build configurations not parsed (larger than 32 MiB or unsupported syntax)`);
 }

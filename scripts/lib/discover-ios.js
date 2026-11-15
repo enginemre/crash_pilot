@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { join, posix } from 'node:path';
+import { posix } from 'node:path';
+import { readCappedBuffer } from './read-capped.js';
 
 const PLIST_NAME = /^GoogleService-Info(?:[-_]([A-Za-z0-9._-]+))?\.plist$/;
 const BINARY_PLIST_MAGIC = 'bplist00';
@@ -40,7 +40,8 @@ function parsePlistPath(configPath) {
 }
 
 function readPlistText(root, configPath) {
-  const buffer = readFileSync(join(root, configPath));
+  const buffer = readCappedBuffer(root, configPath);
+  if (buffer === null) throw new Error('unreadable');
   if (buffer.subarray(0, BINARY_PLIST_MAGIC.length).toString('latin1') === BINARY_PLIST_MAGIC) {
     throw new Error(BINARY_PLIST_REASON);
   }

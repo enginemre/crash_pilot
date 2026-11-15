@@ -8,7 +8,11 @@ const SHELL_SCRIPT_KEY = /\bshellScript\s*=\s*/g;
 const QUOTED_VALUE = /"((?:[^"\\]|\\.)*)"/y;
 const ARRAY_ITEM = /\s*"((?:[^"\\]|\\.)*)"\s*,?/y;
 const ARRAY_END = /\s*\)/y;
-const SCRIPT_REF = /\$(?:\{(?:SRCROOT|PROJECT_DIR)\}|SRCROOT|PROJECT_DIR)\/([^\s"'`;|&<>()\\]+)/g;
+const REF_PATH = String.raw`([^\s"'\`;|&<>()\\]+)`;
+// `${SRCROOT}/x`, `"${SRCROOT}"/x` (quote before the slash), `$PROJECT_DIR/x`.
+const SCRIPT_REF = new RegExp(String.raw`\$(?:\{(?:SRCROOT|PROJECT_DIR)\}|SRCROOT|PROJECT_DIR)["']?/` + REF_PATH, 'g');
+// `./x` at the start of a word: run-script phases run with the working directory set to SRCROOT.
+const RELATIVE_REF = new RegExp(String.raw`(?<![^\s"'\`;|&(])\./` + REF_PATH, 'g');
 const UNSURE_PATH = /[$*?[\]{}]/;
 
 export function hasRunScriptMarker(text) {
@@ -46,7 +50,8 @@ function extractShellScripts(pbxproj) {
 }
 
 function extractScriptRefs(script) {
-  return [...script.matchAll(SCRIPT_REF)].map((match) => match[1]).filter((ref) => !UNSURE_PATH.test(ref));
+  const matches = [...script.matchAll(SCRIPT_REF), ...script.matchAll(RELATIVE_REF)];
+  return matches.map((match) => match[1]).filter((ref) => !UNSURE_PATH.test(ref));
 }
 
 function buildFileIndex(files) {
@@ -78,7 +83,7 @@ function findMarkedScript(root, scripts) {
 }
 
 /**
- * Returns the path of the first project.pbxproj, or of a script it runs through ${SRCROOT}/${PROJECT_DIR},
+ * Returns the path of the first project.pbxproj, or of a script it runs through ${SRCROOT}/${PROJECT_DIR} or ./,
  * that contains a Crashlytics upload marker; null when none does. Only walked files are read, one level deep.
  */
 export function findRunScriptSource(root, projects, files) {

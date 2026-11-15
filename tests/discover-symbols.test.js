@@ -6,7 +6,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { walkFiles } from '../scripts/lib/walk.js';
 import { detectSymbolUpload, symbolUploadWarnings } from '../scripts/lib/discover-symbols.js';
-import { MAX_READ_BYTES } from '../scripts/lib/read-capped.js';
+import { MAX_READ_BYTES, MAX_PBXPROJ_BYTES } from '../scripts/lib/read-capped.js';
 
 const projects = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'projects');
 
@@ -308,7 +308,7 @@ test('any other build-setting reference is reported as unresolved, never as a fo
 
 test('a garbled pbxproj and one cut at the read cap are listed next to a parsed one', (t) => {
   const valid = releaseWithFormat('"dwarf-with-dsym"');
-  const oversized = valid.replace('{\n', `{\n/* ${'x'.repeat(MAX_READ_BYTES)} */\n`);
+  const oversized = valid.replace('{\n', `{\n/* ${'x'.repeat(MAX_PBXPROJ_BYTES)} */\n`);
   const { ios } = detectTree(t, {
     'A.xcodeproj/project.pbxproj': valid,
     'B.xcodeproj/project.pbxproj': '{ objects = { E1 = { isa = XCBuildConfiguration; }; };',
@@ -321,7 +321,7 @@ test('a garbled pbxproj and one cut at the read cap are listed next to a parsed 
 test('each unparsed pbxproj becomes a warning', () => {
   const ios = { unparsedPbxproj: ['B.xcodeproj/project.pbxproj'] };
   assert.deepEqual(symbolUploadWarnings({ android: null, ios }), [
-    'B.xcodeproj/project.pbxproj: build configurations not parsed (larger than 2 MiB or unsupported syntax)',
+    'B.xcodeproj/project.pbxproj: build configurations not parsed (larger than 32 MiB or unsupported syntax)',
   ]);
   assert.deepEqual(symbolUploadWarnings({ android: null, ios: null }), []);
 });
@@ -336,4 +336,35 @@ test('per-configuration entries are sorted by pbxproj path first', (t) => {
     'a/A.xcodeproj/project.pbxproj',
     'b/B.xcodeproj/project.pbxproj',
   ]);
+});
+
+test('quoted-variable and ./ relative run-script calls are followed', (t) => {
+  const calls = [
+    'sh \\"${SRCROOT}\\"/Scripts/up.sh',
+    '\\"$SRCROOT\\"/Scripts/up.sh',
+    '\\"${PROJECT_DIR}\\"/Scripts/up.sh',
+    './Scripts/up.sh',
+    'sh ./Scripts/up.sh',
+    'cd \\"$SRCROOT\\" && ./Scripts/up.sh',
+  ];
+  for (const call of calls) {
+    const { ios } = detectTree(t, { [PBX]: phase(`"${call}\\n"`), 'Scripts/up.sh': 'upload-symbols -gsp x -p ios y\n' });
+    assert.equal(ios.runScriptSource, 'Scripts/up.sh', call);
+  }
+});
+
+test('a ../ relative call is not treated as ./', (t) => {
+  const { ios } = detectTree(t, { [PBX]: phase('"../Scripts/up.sh\\n"'), 'Scripts/up.sh': 'upload-symbols\n' });
+  assert.equal(ios.crashlyticsRunScript, false);
+});
+
+test('a pbxproj larger than the general read cap is still parsed in full', (t) => {
+  const padding = `/* ${'x'.repeat(MAX_READ_BYTES)} */\n`;
+  const runScript = '\t\tP1 = {\n\t\t\tisa = PBXShellScriptBuildPhase;\n'
+    + '\t\t\tshellScript = "\\"${PODS_ROOT}/FirebaseCrashlytics/run\\"\\n";\n\t\t};\n';
+  const objects = configObject('E1', 'Release', '\t\t\t\tDEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";\n') + runScript;
+  const { ios } = detectTree(t, { [PBX]: pbxWithObjects(objects).replace('{\n', `{\n${padding}`) });
+  assert.deepEqual(ios.unparsedPbxproj, []);
+  assert.equal(ios.debugInformationFormatsByConfig.length, 1);
+  assert.equal(ios.runScriptSource, PBX);
 });

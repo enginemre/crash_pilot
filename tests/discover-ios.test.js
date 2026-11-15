@@ -6,6 +6,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { walkFiles } from '../scripts/lib/walk.js';
 import { discoverIosApps, readPlistString } from '../scripts/lib/discover-ios.js';
+import { MAX_READ_BYTES } from '../scripts/lib/read-capped.js';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'projects', 'ios-app');
 
@@ -187,4 +188,13 @@ test('unsuffixed plist is emitted when its suffixed sibling cannot be read', (t)
   assert.deepEqual(apps.map((app) => [app.configPath, app.variant]), [['GoogleService-Info.plist', null]]);
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /^GoogleService-Info-Prod\.plist: binary plist/);
+});
+
+test('a plist beyond the read cap is reported, not read in full', (t) => {
+  const root = makeTempDir(t);
+  const padded = plistXml('1:1:ios:big', 'com.example.crashpilot').replace('<dict>', `<dict><!--${' '.repeat(MAX_READ_BYTES)}-->`);
+  writeTree(root, 'App/GoogleService-Info.plist', padded);
+  const { apps, warnings } = discoverIosApps(root, walkFiles(root));
+  assert.deepEqual(apps, []);
+  assert.deepEqual(warnings, ['App/GoogleService-Info.plist: missing GOOGLE_APP_ID or BUNDLE_ID']);
 });

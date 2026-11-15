@@ -113,6 +113,6 @@ test('warns about a pbxproj whose build configurations could not be parsed', () 
   const json = discover(root);
   assert.deepEqual(json.symbolUpload.ios.unparsedPbxproj, ['Kit.xcodeproj/project.pbxproj']);
   assert.deepEqual(json.warnings, [
-    'Kit.xcodeproj/project.pbxproj: build configurations not parsed (larger than 2 MiB or unsupported syntax)',
+    'Kit.xcodeproj/project.pbxproj: build configurations not parsed (larger than 32 MiB or unsupported syntax)',
   ]);
 });

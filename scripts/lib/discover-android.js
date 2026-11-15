@@ -1,8 +1,9 @@
-import { readFileSync } from 'node:fs';
-import { join, posix } from 'node:path';
+import { posix } from 'node:path';
+import { readCapped } from './read-capped.js';
 
 const CONFIG_NAME = 'google-services.json';
-const VARIANT_PATTERN = /^(.*)\/src\/([^/]+)\/[^/]+$/;
+// `<module>/src/<variant>/<file>`, or `src/<variant>/<file>` for a single-module project at the root.
+const VARIANT_PATTERN = /^(?:(.*)\/)?src\/([^/]+)\/[^/]+$/;
 const BUILD_FILE_NAMES = ['build.gradle', 'build.gradle.kts'];
 
 function isConfigFile(file) {
@@ -25,12 +26,14 @@ function nearestGradleModule(configPath, fileSet) {
 
 function locateModule(configPath, fileSet) {
   const match = VARIANT_PATTERN.exec(configPath);
-  if (match) return { module: match[1], variant: match[2] };
+  if (match) return { module: match[1] ?? '.', variant: match[2] };
   return { module: nearestGradleModule(configPath, fileSet), variant: null };
 }
 
 function readClients(root, configPath) {
-  const parsed = JSON.parse(readFileSync(join(root, configPath), 'utf8'));
+  const text = readCapped(root, configPath);
+  if (text === null) throw new Error('unreadable');
+  const parsed = JSON.parse(text);
   if (!parsed || !Array.isArray(parsed.client)) throw new Error('missing client[] array');
   return parsed.client;
 }

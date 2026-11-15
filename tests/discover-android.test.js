@@ -6,6 +6,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { walkFiles } from '../scripts/lib/walk.js';
 import { discoverAndroidApps } from '../scripts/lib/discover-android.js';
+import { MAX_READ_BYTES } from '../scripts/lib/read-capped.js';
 
 const fixture = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -137,4 +138,23 @@ test('falls back to the config dir when no ancestor has a build file', () => {
   writeTree(root, 'config/firebase/google-services.json', clientJson('1:1:android:f', 'com.example.crashpilot'));
   const { apps } = discoverAndroidApps(root, walkFiles(root));
   assert.deepEqual(apps.map((a) => a.module), ['config/firebase']);
+});
+
+test('a root-level src/<variant> config gets module . and its variant', () => {
+  const root = makeTempDir();
+  writeTree(root, 'build.gradle', '');
+  writeTree(root, 'src/prod/google-services.json', clientJson('1:1:android:p', 'com.example.crashpilot'));
+  writeTree(root, 'src/staging/google-services.json', clientJson('1:1:android:s', 'com.example.crashpilot.staging'));
+  const { apps } = discoverAndroidApps(root, walkFiles(root));
+  assert.deepEqual(apps.map((a) => [a.module, a.variant]), [['.', 'prod'], ['.', 'staging']]);
+});
+
+test('a google-services.json beyond the read cap is reported, not read in full', () => {
+  const root = makeTempDir();
+  const padded = clientJson('1:1:android:big', 'com.example.crashpilot').replace('{', `{${' '.repeat(MAX_READ_BYTES)}`);
+  writeTree(root, 'app/google-services.json', padded);
+  const { apps, warnings } = discoverAndroidApps(root, walkFiles(root));
+  assert.deepEqual(apps, []);
+  assert.equal(warnings.length, 1);
+  assert.ok(warnings[0].startsWith('app/google-services.json: '));
 });
