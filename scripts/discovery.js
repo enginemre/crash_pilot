@@ -5,6 +5,7 @@ import { walkFiles } from './lib/walk.js';
 import { readCapped } from './lib/read-capped.js';
 import { stripGradleComments } from './lib/gradle-text.js';
 import { discoverAndroidApps } from './lib/discover-android.js';
+import { discoverDeclaredFlavors } from './lib/discover-flavors.js';
 import { discoverIosApps } from './lib/discover-ios.js';
 import { detectCrossPlatform } from './lib/discover-cross-platform.js';
 import { detectTestStack } from './lib/discover-test-stack.js';
@@ -39,6 +40,7 @@ export function discover(root) {
   const absoluteRoot = resolve(root);
   const { files, warnings: walkWarnings } = walkProject(absoluteRoot);
   const android = discoverAndroidApps(absoluteRoot, files);
+  const flavors = discoverDeclaredFlavors(absoluteRoot, files);
   const ios = discoverIosApps(absoluteRoot, files);
   const { config, warnings: configWarnings } = loadConfig(absoluteRoot);
   const apps = [...android.apps, ...ios.apps];
@@ -46,12 +48,13 @@ export function discover(root) {
     root: absoluteRoot,
     platforms: collectPlatforms(absoluteRoot, files, apps, ios.xcodeProjects),
     apps,
+    declaredFlavors: flavors.declaredFlavors,
     xcodeProjects: ios.xcodeProjects,
     crossPlatform: detectCrossPlatform(absoluteRoot, files),
     testStack: detectTestStack(absoluteRoot, files),
     symbolUpload: detectSymbolUpload(absoluteRoot, files),
     config,
-    warnings: [...walkWarnings, ...android.warnings, ...ios.warnings, ...configWarnings],
+    warnings: [...walkWarnings, ...android.warnings, ...flavors.warnings, ...ios.warnings, ...configWarnings],
   };
 }
 

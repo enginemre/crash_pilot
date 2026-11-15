@@ -24,12 +24,13 @@ tags: [discovery, schema, json, doctor]
 | `root` | string | Absolute path of the scanned root. |
 | `platforms` | string[] | Sorted, unique subset of `"android"`, `"ios"`. |
 | `apps` | object[] | Firebase apps found, Android first, then iOS. |
+| `declaredFlavors` | object[] | Android product flavors declared in Gradle, with whether each has a `google-services.json` in the repo. |
 | `xcodeProjects` | object[] | Xcode containers found. |
 | `crossPlatform` | object | Cross-platform framework flags. |
 | `testStack` | object | Detected test frameworks per platform. |
 | `symbolUpload` | object | Detected crash symbol upload settings per platform. |
 | `config` | object or null | Validated `.crashpilot.json`, or `null` when absent or invalid. |
-| `warnings` | string[] | Warnings from the file walk (skipped directories), Android discovery, iOS discovery and config loading, in that order. |
+| `warnings` | string[] | Warnings from the file walk (skipped directories), Android discovery, declared flavors, iOS discovery and config loading, in that order. |
 
 ## Scanned files
 
@@ -76,6 +77,30 @@ iOS entry:
 | `bundleId` | string | `BUNDLE_ID` from `GoogleService-Info.plist`. |
 | `variant` | string or null | Name of the directory holding the plist when more than one plist exists; `null` otherwise. |
 | `configPath` | string | POSIX path of the plist relative to `root`. |
+
+## `declaredFlavors[]`
+
+One entry per flavor declared in a `productFlavors { }` block of a `build.gradle` or `build.gradle.kts`, comments stripped. Entries follow the build file's path order, then declaration order.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `platform` | `"android"` | Discriminator. |
+| `module` | string | Gradle module directory: the build file's directory relative to `root` (`.` for the root). |
+| `flavor` | string | Flavor name. |
+| `applicationId` | string or null | Literal `applicationId` set in the flavor block; `null` when absent or built from a variable or template. |
+| `applicationIdSuffix` | string or null | Literal `applicationIdSuffix` set in the flavor block, as written. The full id is not computed. |
+| `buildFile` | string | POSIX path of the build file relative to `root`. |
+| `hasConfig` | boolean | `true` when `<module>/src/<flavor>/google-services.json` or `<module>/google-services.json` exists in the scanned files. |
+
+Recognised declarations inside `productFlavors { }`: `name { }` (Groovy), `create("name") { }`, `register("name") { }` and `maybeCreate("name") { }`, each optionally followed by `.apply`. Blocks named `all`, `configureEach`, `getByName(...)` or `named(...)` declare no flavor and are passed over.
+
+A build file contributes no entries when its `productFlavors` block is unbalanced or contains anything else at the top level, for example an `if` block. Discovery emits nothing rather than guess.
+
+For each entry with `hasConfig: false`, `warnings` gets `<module>: flavor '<flavor>' has no google-services.json in the repo (likely injected by CI)`. Discovery never looks in git-ignored files or skipped directories for it.
+
+Limits:
+- A config in `src/<flavor><BuildType>/` or another combined variant directory does not count for the flavor.
+- Library modules that declare flavors get entries and warnings too.
 
 ## `xcodeProjects[]`
 
@@ -146,6 +171,26 @@ The validated content of `.crashpilot.json`. Field definitions are in [crashpilo
       "configPath": "app/src/prod/google-services.json"
     }
   ],
+  "declaredFlavors": [
+    {
+      "platform": "android",
+      "module": "app",
+      "flavor": "prod",
+      "applicationId": "com.example.shop.prod",
+      "applicationIdSuffix": null,
+      "buildFile": "app/build.gradle.kts",
+      "hasConfig": true
+    },
+    {
+      "platform": "android",
+      "module": "app",
+      "flavor": "staging",
+      "applicationId": null,
+      "applicationIdSuffix": ".staging",
+      "buildFile": "app/build.gradle.kts",
+      "hasConfig": false
+    }
+  ],
   "xcodeProjects": [],
   "crossPlatform": { "flutter": false, "reactNative": false, "kmp": false },
   "testStack": {
@@ -162,6 +207,8 @@ The validated content of `.crashpilot.json`. Field definitions are in [crashpilo
     "ios": null
   },
   "config": null,
-  "warnings": []
+  "warnings": [
+    "app: flavor 'staging' has no google-services.json in the repo (likely injected by CI)"
+  ]
 }
 ```

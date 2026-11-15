@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,7 +29,11 @@ test('discovers android-flavors', () => {
   assert.equal(json.apps.length, 4);
   assert.equal(json.symbolUpload.android.mappingFileUploadEnabled, 'unset');
   assert.equal(json.config, null);
-  assert.ok(Array.isArray(json.warnings));
+  assert.deepEqual(
+    json.declaredFlavors.map((f) => [f.module, f.flavor, f.hasConfig]),
+    [['app', 'prod', true], ['app', 'staging', true]],
+  );
+  assert.deepEqual(json.warnings, []);
 });
 
 test('discovers flutter-app as cross-platform with both platforms', () => {
@@ -82,4 +86,20 @@ test('reports each app once when the root contains linked worktree copies', () =
   assert.ok(json.apps.every((a) => a.module === 'app'));
   assert.deepEqual(json.testStack.android.testSourceSets, ['app/src/test']);
   assert.deepEqual(json.warnings, ['nested/b: skipped nested git worktree']);
+});
+
+test('warns about a declared flavor whose config is not in the repo', () => {
+  const root = mkdtempSync(join(tmpdir(), 'crashpilot-discovery-'));
+  cpSync(fixture('android-flavors'), root, { recursive: true });
+  rmSync(join(root, 'app', 'google-services.json'));
+  rmSync(join(root, 'app', 'src', 'prod'), { recursive: true });
+
+  const json = discover(root);
+  assert.deepEqual(
+    json.declaredFlavors.map((f) => [f.flavor, f.hasConfig]),
+    [['prod', false], ['staging', true]],
+  );
+  assert.deepEqual(json.warnings, [
+    "app: flavor 'prod' has no google-services.json in the repo (likely injected by CI)",
+  ]);
 });
