@@ -46,10 +46,10 @@ The output schema is `${CLAUDE_PLUGIN_ROOT}/docs/reference/discovery-output.md`.
 | --- | --- |
 | `**/google-services.json` | **One app per `client[]` entry**, not per file: `client_info.mobilesdk_app_id` (appId) and `client_info.android_client_info.package_name`. Module = the Gradle module dir. Variant = `<v>` in `<module>/src/<v>/`, or `null` for the module root. |
 | `productFlavors { }` in `build.gradle(.kts)` | Flavor names (`name { }`, `create("name")`, `register("name")`) and their literal `applicationId`. A flavor has a config when `<module>/google-services.json`, a `src/` dir naming it (`<flavor>`, `<flavor>Release`, `<flavor>/<x>`), or a build-type dir (`src/debug/`) holds one. Skip test and library modules. |
-| `**/GoogleService-Info.plist` | `GOOGLE_APP_ID` (appId) and `BUNDLE_ID`. Variant = the parent directory name when there is more than one plist. |
+| `**/GoogleService-Info.plist`, `**/GoogleService-Info[-_]<Suffix>.plist` | `GOOGLE_APP_ID` (appId) and `BUNDLE_ID`. Variant = the suffix (`Prod`, `Stage`); for an unsuffixed plist, the parent directory name when there is more than one. An unsuffixed plist identical to a suffixed one in the same directory is a build-time copy: a warning, not an app. |
 | `*.xcodeproj`, `*.xcworkspace` | Xcode containers. |
 | `build.gradle(.kts)`, `gradle/libs.versions.toml` | Crashlytics Gradle plugin (`com.google.firebase.crashlytics`), `isMinifyEnabled`/`minifyEnabled` outside `debug`, `mappingFileUploadEnabled`, test dependencies. |
-| `project.pbxproj` | `DEBUG_INFORMATION_FORMAT` per build configuration, a Run Script calling `Crashlytics/run` or `upload-symbols`, test targets. |
+| `project.pbxproj` | `DEBUG_INFORMATION_FORMAT` per build configuration, a Run Script calling `Crashlytics/run` or `upload-symbols` directly or through a `${SRCROOT}/…` script, test targets. |
 | `.crashpilot.json` | Earlier choices (`apps`, `defaultFlavor`). |
 
 Flutter (`pubspec.yaml`), React Native (`package.json` with `react-native`) or KMP (`kotlin("multiplatform")`): say so; v0.1.0 targets native Android and iOS.
@@ -69,6 +69,8 @@ Show every app. Never drop or merge rows:
 | --- | --- | --- | --- | --- | --- | --- | --- |
 
 Write a `null` variant as `(default)`.
+
+**iOS environment plists.** Each `GoogleService-Info-<Suffix>.plist` is its own row, variant = the suffix. A `same app as <path> (likely a build-time copy)` warning is one line under the table, not a row: that plist is the same app as the named row, so nothing is dropped.
 
 **Flavors without a config.** For every `declaredFlavors[]` entry with `hasConfig: false` (fallback: a Gradle flavor with no config file), first read the module's `plugins {}` and the flavor block (`inferred`):
 
@@ -164,8 +166,11 @@ Fixes:
 | Condition | Status and fix |
 | --- | --- |
 | No `dwarf-with-dsym` for the Release configuration | ❌ set `DEBUG_INFORMATION_FORMAT = dwarf-with-dsym` for the Release configuration |
-| No Crashlytics Run Script build phase | ⚠️ add a Run Script phase calling `"${BUILD_DIR%/Build/*}/SourcePackages/checkouts/firebase-ios-sdk/Crashlytics/run"` (SwiftPM) or `"${PODS_ROOT}/FirebaseCrashlytics/run"` (CocoaPods); upload missed dSYMs with `upload-symbols -gsp <GoogleService-Info.plist> -p ios <dSYMs>` |
+| No Run Script, but Fastlane or CI uploads dSYMs (see below) | ✅ `inferred`, with the upload's `file:line` |
+| No Run Script and no Fastlane or CI upload | ⚠️ add a Run Script phase calling `"${BUILD_DIR%/Build/*}/SourcePackages/checkouts/firebase-ios-sdk/Crashlytics/run"` (SwiftPM) or `"${PODS_ROOT}/FirebaseCrashlytics/run"` (CocoaPods); Release must use `dwarf-with-dsym`; upload missed dSYMs with `upload-symbols -gsp <GoogleService-Info.plist> -p ios <dSYMs>` |
 | Both present | ✅ dSYMs generated and uploaded |
+
+When `crashlyticsRunScript` is `false`, look for a dSYM upload outside Xcode before reporting the gap: `upload_symbols_to_crashlytics` in `fastlane/Fastfile`, or `upload-symbols` in `.gitlab-ci.yml`, `Jenkinsfile`, `.github/workflows/*` or `bitrise.yml`. Read these files for the symbol upload only; step 2's rule against searching CI files for a missing config still holds.
 
 ## Step 7: Save `.crashpilot.json` (optional)
 
@@ -211,3 +216,4 @@ Under the checklist, one ⚠️ notice per CI-injected flavor row from step 2: "
 | ⚠️ for `mappingFileUploadEnabled` "unset" | The plugin default uploads mapping for minified builds: ✅ |
 | Advice from discovery flags alone | Read the Gradle or pbxproj lines first, for ✅ too when scope is unclear |
 | ❌ when symbol settings live where you cannot see them | ⚠️ "could not verify", and say what to check |
+| ⚠️ "no Run Script" without checking Fastlane and CI | Look for `upload_symbols_to_crashlytics` or `upload-symbols` there first |
