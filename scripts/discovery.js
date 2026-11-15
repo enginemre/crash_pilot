@@ -41,10 +41,10 @@ export function step(name, run) {
 }
 
 /** Composes the detectors into one result; contains no detection logic itself. */
-export function discover(root) {
+export function discover(root, { readSources = readGradleSources } = {}) {
   const absoluteRoot = resolve(root);
   const { files, warnings: walkWarnings } = step('walk', () => walkProject(absoluteRoot));
-  const gradleSources = step('gradle', () => readGradleSources(absoluteRoot, files));
+  const gradleSources = step('gradle', () => readSources(absoluteRoot, files));
   const android = step('android', () => discoverAndroidApps(absoluteRoot, files));
   const flavors = step('flavors', () => discoverDeclaredFlavors(absoluteRoot, files, gradleSources));
   const ios = step('ios', () => discoverIosApps(absoluteRoot, files));

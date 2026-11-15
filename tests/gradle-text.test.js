@@ -52,6 +52,13 @@ test('removing debug blocks scales linearly with the input size', () => {
   assert.ok(ratio < 9, `4x input took ${ratio.toFixed(1)}x`);
 });
 
+test('unclosed flavorDimensions parentheses stay linear and do not throw', () => {
+  const text = 'flavorDimensions("a"\n'.repeat(40000);
+  const started = Date.now();
+  assert.deepEqual(parseFlavorDimensions(text), ['a']);
+  assert.ok(Date.now() - started < 1500, `took ${Date.now() - started} ms`);
+});
+
 test('flavorDimensions spread over several lines is parsed completely', () => {
   const text = 'flavorDimensions(\n  "env",\n  "tier"\n)\nflavorDimensions += "extra"\nother("nope")';
   assert.deepEqual(parseFlavorDimensions(text), ['env', 'tier', 'extra']);
