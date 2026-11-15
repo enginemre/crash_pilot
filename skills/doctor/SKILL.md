@@ -8,11 +8,11 @@ allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/discovery.js" *), Read, 
 # CrashPilot doctor
 
 Diagnose whether this project is ready for CrashPilot and end with one table.
-Doctor only checks and reports. It writes only `.crashpilot.json` (after the user has chosen an app and said yes) and its own git-ignored `.crashpilot/doctor-report.md` (step 8).
+Doctor only checks and reports. It writes only `.crashpilot.json` (after the user has chosen an app and said yes) and, only when a table row needs action, its own git-ignored `.crashpilot/doctor-report.md` (step 8).
 
 Project root: `$ARGUMENTS` when given, otherwise the current working directory.
 
-**Work silently.** During steps 1–8 make tool calls only. Print no discovery results, apps table, test stack, symbol details or progress notes. The user sees only the AskUserQuestion dialogs and then the table with one line under it (see Output). Everything else goes into the report file. This holds whatever output style is active.
+**Work silently.** During steps 1–8 make tool calls only. Print no discovery results, apps table, test stack, symbol details or progress notes. The user sees only the AskUserQuestion dialogs and then the table, plus one line under it when a row needs action (see Output). Everything else goes into the report file. This holds whatever output style is active.
 
 References (read when you can; the essentials are repeated below):
 - `${CLAUDE_PLUGIN_ROOT}/references/crashlytics-mcp.md`: tool prefixes, read-only rule, guides, gotchas.
@@ -30,7 +30,7 @@ References (read when you can; the essentials are repeated below):
 ### Can you ask the user?
 
 - `AskUserQuestion` is in your tool list: use it for the app choice (step 2) and the config consent (step 7).
-- It is not (headless `claude -p`, evals, CI): do not choose an app, do not assume consent, never write `.crashpilot.json`. Step 8 still runs: the report is not a project file. A saved `apps.<platform>` still counts (step 2) and gets step 5. For each platform without one, skip steps 5 and 7: Selected app ⚠️ "none selected", Action "Run `/crashpilot:doctor` interactively to choose", and the choosable apps with their appIds in the report's Apps section.
+- It is not (headless `claude -p`, evals, CI): do not choose an app, do not assume consent, never write `.crashpilot.json`. Step 8 still applies: the report is not a project file. A saved `apps.<platform>` still counts (step 2) and gets step 5. For each platform without one, skip steps 5 and 7: Selected app ⚠️ "none selected", Action "Run `/crashpilot:doctor` interactively to choose", and the choosable apps with their appIds in the report's Apps section.
 
 ## Step 1: Discovery
 
@@ -172,7 +172,11 @@ Config row (per platform): saved, or an existing valid file with `apps.<platform
 
 ## Step 8: Write the report file
 
-Run it after steps 1–7, the final re-ask of step 2 and any step 5 or 7 that follows it, so the report shows the final state. It needs no consent: it is CrashPilot's own scratch output, git-ignored by construction. Interactive and non-interactive runs both write it.
+Run it after steps 1–7, the final re-ask of step 2 and any step 5 or 7 that follows it, so the report shows the final state.
+
+**Only when a row needs action.** Run step 8 only when at least one table row has an Action other than `—`. Rows the user skipped show `—` and do not count. When every Action is `—`, write neither `.crashpilot/.gitignore` nor `doctor-report.md`, and print nothing under the table. Leave an older report from an earlier run untouched: no delete, no overwrite.
+
+It needs no consent: it is CrashPilot's own scratch output, git-ignored by construction. Interactive and non-interactive runs both write it when it runs.
 
 1. First the `.gitignore`. Read `<root>/.crashpilot/.gitignore`. Missing, or its content is not exactly `*`: Write it with the single line `*`, so the directory ignores itself. Never touch the project's own `.gitignore`. If this Write is denied or fails, stop here: do not write the report, so it never sits in a folder that does not ignore itself. Go to 3.
 2. Read `<root>/.crashpilot/doctor-report.md` (Write refuses to overwrite a file you have not read; a missing file is fine), then Write the new report over it. Write creates the directory.
@@ -223,13 +227,13 @@ Details: `.crashpilot/doctor-report.md` — ask "show the doctor report" to see 
 
 **Action.** `—` for ✅ rows, and for rows that only record the user's own `Skip` or `Don't save`. Every other ⚠️/❌/⏭️ row: one short imperative (aim for 60 characters or less), the exact command when it fits (`npx -y firebase-tools@latest login`), otherwise a short instruction ending in "(see report)". Never a numbered list or a second line.
 
-**Under the table** exactly one line: the path line above, or the "Report not saved" line from step 8. Write the path relative to the current directory (`.crashpilot/doctor-report.md` when the root is the current directory). No To do list, details, snippets, evidence lines or notes about skipped worktrees, copies or the active project: they are in the report. The dialogs (app choice, CI-flavor appId follow-up, config consent) are unchanged.
+**Under the table** exactly one line when step 8 ran: the path line above, or the "Report not saved" line from step 8. When every Action is `—`, nothing under the table. Write the path relative to the current directory (`.crashpilot/doctor-report.md` when the root is the current directory). No To do list, details, snippets, evidence lines or notes about skipped worktrees, copies or the active project: they are in the report. The dialogs (app choice, CI-flavor appId follow-up, config consent) are unchanged.
 
 ## Follow-up questions
 
 When the user later asks about the result ("why ⚠️?", "what should I do for symbols?"), answer concisely with only the relevant part:
-- This run saved the report: Read `<root>/.crashpilot/doctor-report.md` and answer from it. Print the whole report only when asked to show it ("show the doctor report").
-- This run printed "Report not saved": answer from this run's own findings in the conversation. Never read an older `.crashpilot/doctor-report.md`; it is from an earlier run and may contradict the table just printed.
+- This run wrote the report: Read `<root>/.crashpilot/doctor-report.md` and answer from it. Print the whole report only when asked to show it ("show the doctor report").
+- This run wrote no report ("Report not saved", or every Action was `—`): answer from this run's own findings in the conversation. Never read an older `.crashpilot/doctor-report.md`; it is from an earlier run and may contradict the table just printed.
 
 Do not rerun the checks unless asked.
 
@@ -239,7 +243,8 @@ Do not rerun the checks unless asked.
 | --- | --- |
 | Printing discovery output, an apps table or symbol details before the table | Work silently; the table and one line are the only output |
 | Printing To do / Details / snippets under the table | Table + one report-path line; everything else goes to `.crashpilot/doctor-report.md` |
-| Asking consent for the report, or skipping it in headless runs | It is CrashPilot's own git-ignored output: write it every run |
+| Asking consent for the report, or skipping it in headless runs | It is CrashPilot's own git-ignored output: write it whenever a row has an Action |
+| Writing a report when every row is ✅ (every Action `—`) | No report and no line under the table; leave an older report untouched |
 | Overwriting `doctor-report.md` without reading it first | Read it (missing is fine), then Write |
 | Signed-in email, raw tool output or issue titles in the report | "signed in"; the aggregate count only |
 | Pasting the whole report to answer one question | Read it, answer with the relevant part; show all of it only when asked |
@@ -262,4 +267,4 @@ Do not rerun the checks unless asked.
 | Apps ✅ when a config file failed to parse | Apps ⚠️, one Evidence line per file |
 | "Choose an app" when `.crashpilot.json` already has `apps.<platform>` | The saved app is the selection, also in headless runs |
 | ⚠️ "no Run Script" without checking Fastlane and CI | Look for `upload_symbols_to_crashlytics` or `upload-symbols` there first |
-| ✅ or an app from an earlier `doctor-report.md` (its Fixes hold `Crashlytics/run` snippets) | `.crashpilot/` is never discovery input or evidence; read the report only in step 8 and for follow-up questions |
+| ✅ or an app from an earlier `doctor-report.md` (its Fixes hold `Crashlytics/run` snippets) | `.crashpilot/` is never discovery input or evidence; read the report only in step 8, and for follow-up questions only if this run wrote it |
