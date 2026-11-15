@@ -145,10 +145,11 @@ Needs the chosen app and a sign-in. Missing: ⏭️ "needs an app choice" or "ne
 
 Manual upload alternative: `./gradlew uploadCrashlyticsMappingFile<Variant>` (for example `…ProdRelease`) in the same build that produces the release artifact; a later upload from a fresh checkout won't deobfuscate shipped builds.
 
-**iOS:** judge each `debugInformationFormatsByConfig` entry by owner and configuration. A target entry with `value: null` inherits the project-level entry of the same configuration in the same `pbxproj`. Shipped builds are Release (and any custom configuration the user archives with); `dwarf` in Debug is expected and not a finding. Skip test targets (`testStack.ios.testTargets`). Details quote the entry's `pbxproj:line`.
+**iOS:** judge each `debugInformationFormatsByConfig` entry by owner and configuration. A target entry with `value: null` inherits the project-level entry of the same configuration in the same `pbxproj`. Shipped builds are Release (and any custom configuration the user archives with); `dwarf` in Debug is expected and not a finding. Skip test targets (`testStack.ios.testTargets`). Judge entries with `ownerKind: null` by configuration alone. Details quote the entry's `pbxproj:line`.
 
 | Condition | Status and fix |
 | --- | --- |
+| Release is `null` at target and project level | ⚠️ could not verify; it may come from an `.xcconfig` or the Xcode default |
 | A target's Release resolves to anything but `dwarf-with-dsym` | ❌ set `DEBUG_INFORMATION_FORMAT = dwarf-with-dsym` for that target's Release, or the project's when the target inherits |
 | No Run Script, but Fastlane or CI uploads dSYMs | ✅ (`inferred`; evidence line in Details) |
 | No Run Script and no Fastlane or CI upload | ⚠️ add a Run Script calling `"${BUILD_DIR%/Build/*}/SourcePackages/checkouts/firebase-ios-sdk/Crashlytics/run"` (SwiftPM) or `"${PODS_ROOT}/FirebaseCrashlytics/run"` (CocoaPods); upload missed dSYMs with `upload-symbols -gsp <GoogleService-Info.plist> -p ios <dSYMs>` |
