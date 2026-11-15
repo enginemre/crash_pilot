@@ -1,7 +1,11 @@
 // Shared by the automated e2e test and the manual transcript verifier.
 const TOOL_SUFFIX = 'crashlytics_get_issue';
-const REQUIRED = ['CartViewModel.kt:142', '[REDACTED]'];
-const FORBIDDEN = ['user-8812', '9f8e7d6c', 'a@b.co'];
+export const REQUIRED = [
+  'CartViewModel.kt:142', '[REDACTED]', 'user_tier: gold', '67A3B2C1000000011B2C3D4E5F607182',
+  '4.12.0 (4120)', '4.12.0.1',
+];
+// Every PII value in tests/fixtures/redaction/crashlytics-event.yaml.txt that the docs say is masked.
+export const FORBIDDEN = ['user-8812', '9f8e7d6c', 'a@b.co', '1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed'];
 const SHAPE_ERRORS = [/does not match[^\n]*output shape/i, /using original output/i];
 
 function contentBlocks(event) {
@@ -9,21 +13,29 @@ function contentBlocks(event) {
   return Array.isArray(content) ? content : [];
 }
 
-export function blockText(content) {
-  if (typeof content === 'string') return content;
-  if (!Array.isArray(content)) return JSON.stringify(content ?? '');
-  return content.map((block) => block?.text ?? '').join('\n');
+export function collectStrings(value) {
+  if (typeof value === 'string') return [value];
+  if (Array.isArray(value)) return value.flatMap(collectStrings);
+  if (value && typeof value === 'object') return Object.values(value).flatMap(collectStrings);
+  return [];
 }
 
-export function findCrashlyticsToolResult(events) {
+// Model-visible only: message.content tool_result blocks. The top-level toolUseResult is a local record.
+export function findCrashlyticsToolResults(events) {
   const ids = new Set(
     events.filter((e) => e.type === 'assistant').flatMap(contentBlocks)
       .filter((b) => b.type === 'tool_use' && String(b.name).endsWith(TOOL_SUFFIX))
       .map((b) => b.id),
   );
-  const match = events.filter((e) => e.type === 'user').flatMap(contentBlocks)
-    .find((b) => b.type === 'tool_result' && ids.has(b.tool_use_id));
-  return match ? { toolUseId: match.tool_use_id, content: match.content } : null;
+  return events.filter((e) => e.type === 'user').flatMap(contentBlocks)
+    .filter((b) => b.type === 'tool_result' && ids.has(b.tool_use_id))
+    .map((b) => ({ toolUseId: b.tool_use_id, content: b.content }));
+}
+
+export function localRecordLeaks(events) {
+  const strings = events.filter((e) => e.type === 'user')
+    .flatMap((e) => collectStrings([e.toolUseResult, e.tool_use_result]));
+  return FORBIDDEN.some((s) => strings.some((t) => t.includes(s)));
 }
 
 export function finalAssistantText(events) {
@@ -42,11 +54,13 @@ function textProblems(text, label) {
 }
 
 export function checkRedaction(events) {
-  const found = findCrashlyticsToolResult(events);
+  const found = findCrashlyticsToolResults(events);
   const raw = events.map((e) => JSON.stringify(e)).join('\n');
   const problems = [];
-  if (!found) problems.push('no Crashlytics tool_result found');
-  else problems.push(...textProblems(blockText(found.content), 'tool_result'));
+  if (found.length === 0) problems.push('no Crashlytics tool_result found');
+  found.forEach((r, i) => {
+    problems.push(...textProblems(collectStrings(r.content).join('\n'), `tool_result[${i}]`));
+  });
   const final = finalAssistantText(events);
   if (final) problems.push(...textProblems(final, 'final assistant text'));
   else problems.push('final assistant text: not found');
