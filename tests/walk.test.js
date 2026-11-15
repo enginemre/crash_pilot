@@ -98,6 +98,16 @@ test('never lists .claude contents and does not report them', () => {
   assert.deepEqual(skipped, []);
 });
 
+test('never lists .crashpilot contents', () => {
+  const root = makeTempDir();
+  writeTree(root, '.crashpilot/doctor-report.md', '# report');
+  writeTree(root, '.crashpilot/app/google-services.json', '{}');
+  writeTree(root, 'app/build.gradle');
+  const { files, skipped } = walkWithSkips(root);
+  assert.deepEqual(files, ['app/build.gradle']);
+  assert.deepEqual(skipped, []);
+});
+
 test('does not report nested repositories inside ignored dirs or beyond maxDepth', () => {
   const root = makeTempDir();
   writeTree(root, 'node_modules/pkg/.git/HEAD', 'ref: refs/heads/main\n');

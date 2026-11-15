@@ -13,6 +13,7 @@ Layer 2, persist-time:
 
 - Before writing ANY report or file derived from Crashlytics data, pipe the content through `node "${CLAUDE_PLUGIN_ROOT}/scripts/redact.js"`. It reads stdin and writes redacted output to stdout.
 - Write the redacted output, never the raw text.
+- Exception: `.crashpilot/doctor-report.md` holds only aggregate counts and configuration evidence, no Crashlytics event or user data, so it is written without `redact.js`.
 
 Full rule list: `${CLAUDE_PLUGIN_ROOT}/docs/reference/redaction-rules.md`. Do not duplicate it.
 

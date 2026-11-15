@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 export const IGNORED_DIRS = [
   'node_modules', 'build', '.gradle', 'Pods', 'DerivedData', '.git',
-  '.idea', '.dart_tool', 'Carthage', '.build', '.cxx', '.claude',
+  '.idea', '.dart_tool', 'Carthage', '.build', '.cxx', '.claude', '.crashpilot',
 ];
 
 const DEFAULT_MAX_DEPTH = 10;
