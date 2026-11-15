@@ -22,8 +22,14 @@ function parseJsonContainer(text) {
   }
 }
 
+function isInsideBraces(line, start) {
+  const before = line.slice(0, start);
+  return before.split('{').length > before.split('}').length;
+}
+
+// Only inside `{ … }` breadcrumb params do `,` and `}` end a value.
 function findValueEnd(line, start) {
-  const stop = line.slice(start).search(/[,}]/);
+  const stop = isInsideBraces(line, start) ? line.slice(start).search(/[,}]/) : -1;
   const raw = stop === -1 ? line.length : start + stop;
   return start + line.slice(start, raw).trimEnd().length;
 }

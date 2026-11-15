@@ -10,10 +10,10 @@ const inRange = (n, min, max) => n >= min && n <= max;
 export const VALUE_RULES = [
   { name: 'jwt', re: /\beyJ[\w-]+\.eyJ[\w-]+\.[\w-]*/g },
   { name: 'bearer', re: /\bBearer\s+(?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+/-]{8,}=*/g },
-  { name: 'basic', re: /\bBasic\s+(?=[A-Za-z0-9+/]*[0-9+/])[A-Za-z0-9+/]{8,}={0,2}/g },
+  { name: 'basic', re: /\bBasic\s+(?=[A-Za-z0-9+/]*[a-z][A-Za-z0-9+/]*[A-Z0-9+/])[A-Za-z0-9+/]{8,}={0,2}/g },
   { name: 'google-api-key', re: /\bAIza[0-9A-Za-z_-]{35}(?![\w-])/g },
   { name: 'aws-access-key', re: /\bAKIA[0-9A-Z]{16}\b/g },
-  { name: 'email', re: /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g },
+  { name: 'email', re: /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g },
   {
     name: 'ipv6',
     re: new RegExp(
@@ -23,18 +23,20 @@ export const VALUE_RULES = [
   },
   {
     name: 'ipv4',
-    re: new RegExp(`(?<![\\w.:/-])(?:${octet}\\.){3}${octet}(?!\\w|\\.\\d)`, 'g'),
+    re: new RegExp(`(?<![\\w.-])(?:${octet}\\.){3}${octet}(?!\\w|\\.\\d)`, 'g'),
     skipInVersionKeys: true,
   },
   {
     name: 'phone-international',
-    re: /(?<![\w.:/])\+\d[\d\s().-]{5,22}\d(?![\w:/]|\.\d)/g,
+    re: /(?:(?<![\w.:/])|(?<=\btel:))\+\d[\d\s().-]{5,22}\d(?![\w:/]|\.\d)/g,
     accept: (m) => inRange(countDigits(m), 7, 15),
+    skipInVersionKeys: true,
   },
   {
     name: 'phone-grouped',
-    re: /(?<![\w.:/+-])\(?\d{2,5}\)?(?:[ .-]\d{2,5}){1,4}(?![\w:/]|\.\d)/g,
+    re: /(?<![\w.:/+-])\(?\d{2,5}\)?(?:[ .-]\d{2,8}){1,4}(?![\w:/]|\.\d)/g,
     accept: (m) => inRange(countDigits(m), 10, 15) && !/^\d{4}-\d{2}-\d{2}/.test(m),
+    skipInVersionKeys: true,
   },
 ];
 
@@ -42,13 +44,16 @@ export const VALUE_RULES = [
 const SENSITIVE_NAMES = [
   'email', 'e_mail', 'email_address',
   'phone', 'phone_number', 'msisdn',
-  'password', 'passwd', 'secret', 'client_secret',
+  'client_secret',
   'auth_token', 'authorization', 'auth_header', 'access_token', 'refresh_token', 'id_token', 'api_key',
   'ssn', 'iban', 'card_number', 'cvv',
   'home_address', 'ip_address', 'street_address',
   'first_name', 'last_name', 'full_name', 'user_name', 'username',
   'birth_date', 'dob',
 ].map((name) => name.split('_'));
+
+// Sensitive wherever they appear in the key.
+const ANYWHERE_NAMES = ['password', 'passwd', 'secret', 'private_key'].map((name) => name.split('_'));
 
 export const IDENTIFIER_KEYS = ['installationUuid', 'sessionId', 'firebaseInstallationId'];
 
@@ -61,6 +66,13 @@ export function tokenizeKey(key) {
     .filter(Boolean);
 }
 
+function containsRun(tokens, run) {
+  for (let i = 0; i + run.length <= tokens.length; i++) {
+    if (run.every((t, j) => tokens[i + j] === t)) return true;
+  }
+  return false;
+}
+
 function endsWithRun(tokens, run) {
   const offset = tokens.length - run.length;
   return offset >= 0 && run.every((t, j) => tokens[offset + j] === t);
@@ -69,7 +81,8 @@ function endsWithRun(tokens, run) {
 export function isSensitiveKey(key) {
   if (typeof key !== 'string') return false;
   const tokens = tokenizeKey(key);
-  if (tokens.length === 1 && tokens[0] === 'token') return true;
+  if (tokens.at(-1) === 'token') return true;
+  if (ANYWHERE_NAMES.some((run) => containsRun(tokens, run))) return true;
   return SENSITIVE_NAMES.some((run) => endsWithRun(tokens, run));
 }
 
