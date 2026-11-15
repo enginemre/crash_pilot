@@ -1,0 +1,12 @@
+{
+  "name": "crashpilot",
+  "version": "0.1.0",
+  "description": "From production crash to verified fix: evidence-based Firebase Crashlytics RCA and regression tests for native Android and iOS.",
+  "author": {
+    "name": "enginemre"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/enginemre/crash_pilot",
+  "repository": "https://github.com/enginemre/crash_pilot",
+  "keywords": ["crashlytics", "firebase", "android", "ios", "root-cause-analysis", "regression-tests"]
+}

@@ -1,0 +1,16 @@
+{
+  "name": "crashpilot",
+  "version": "0.1.0",
+  "description": "From production crash to verified fix: evidence-based Firebase Crashlytics RCA and regression tests for native Android and iOS.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "author": "enginemre",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test",
+    "test:e2e": "node --test tests/e2e/hook.e2e.js"
+  }
+}

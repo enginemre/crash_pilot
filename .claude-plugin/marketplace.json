@@ -1,0 +1,15 @@
+{
+  "name": "crashpilot",
+  "description": "Marketplace for the CrashPilot Claude Code plugin.",
+  "owner": {
+    "name": "enginemre"
+  },
+  "plugins": [
+    {
+      "name": "crashpilot",
+      "source": "./",
+      "version": "0.1.0",
+      "description": "From production crash to verified fix: evidence-based Firebase Crashlytics RCA and regression tests for native Android and iOS."
+    }
+  ]
+}
