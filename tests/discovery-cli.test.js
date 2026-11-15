@@ -1,0 +1,62 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { statSync } from 'node:fs';
+import { join, dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { walkFiles } from '../scripts/lib/walk.js';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const cliPath = join(here, '..', 'scripts', 'discovery.js');
+const fixture = (name) => join(here, 'fixtures', 'projects', name);
+
+function runCli(args) {
+  return spawnSync(process.execPath, [cliPath, ...args], { encoding: 'utf8' });
+}
+
+function snapshot(root) {
+  return walkFiles(root).map((file) => [file, statSync(join(root, file)).mtimeMs]);
+}
+
+test('discovers android-flavors', () => {
+  const result = runCli([fixture('android-flavors')]);
+  assert.equal(result.status, 0);
+  const json = JSON.parse(result.stdout);
+  assert.equal(json.root, resolve(fixture('android-flavors')));
+  assert.deepEqual(json.platforms, ['android']);
+  assert.equal(json.apps.length, 4);
+  assert.equal(json.symbolUpload.android.mappingFileUploadEnabled, 'unset');
+  assert.equal(json.config, null);
+  assert.ok(Array.isArray(json.warnings));
+});
+
+test('discovers flutter-app as cross-platform with both platforms', () => {
+  const json = JSON.parse(runCli([fixture('flutter-app')]).stdout);
+  assert.equal(json.crossPlatform.flutter, true);
+  assert.deepEqual(json.platforms, ['android', 'ios']);
+});
+
+test('discovers ios-app', () => {
+  const json = JSON.parse(runCli([fixture('ios-app')]).stdout);
+  assert.deepEqual(json.platforms, ['ios']);
+  assert.equal(json.apps.length, 2);
+});
+
+test('exits 1 for missing root', () => {
+  const result = runCli([join(here, 'fixtures', 'does-not-exist')]);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /^crashpilot-discovery: root not found or not a directory: /);
+  assert.equal(result.stdout, '');
+});
+
+test('exits 1 when root is a file', () => {
+  const result = runCli([fileURLToPath(import.meta.url)]);
+  assert.equal(result.status, 1);
+});
+
+test('never writes into root', () => {
+  const root = fixture('android-flavors');
+  const before = snapshot(root);
+  assert.equal(runCli([root]).status, 0);
+  assert.deepEqual(snapshot(root), before);
+});
