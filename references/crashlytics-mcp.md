@@ -6,7 +6,7 @@ Operating guidance for using Firebase's Crashlytics MCP tools. Read it before yo
 
 - The Firebase MCP is Experimental. Tool shapes can change; trust live tool schemas over this file.
 - CrashPilot runs it as `npx -y firebase-tools@latest mcp --only crashlytics`. Core tools still load under `--only`.
-- Auth is `firebase login` user credentials or ADC. Service-account auth has been reported to return 404 "Method not found". If you see that, tell the user to run `firebase login`.
+- Auth is `firebase login` user credentials or ADC. Service-account auth has been reported to return 404 "Method not found". If you see that, tell the user to run `npx -y firebase-tools@latest login` (or `firebase login` when the Firebase CLI is installed).
 
 ## Tool naming
 
