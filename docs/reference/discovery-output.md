@@ -184,6 +184,8 @@ Limits:
 | `ios.debugInformationFormats` | string[] | `DEBUG_INFORMATION_FORMAT` values, for example `dwarf-with-dsym`. |
 | `ios.debugInformationFormatsByConfig` | object[] | `DEBUG_INFORMATION_FORMAT` per build configuration and owner; see [iOS build configurations](#ios-build-configurations). |
 | `ios.unparsedPbxproj` | string[] | Sorted POSIX paths, relative to `root`, of `project.pbxproj` files whose build configurations could not be parsed. They have no `debugInformationFormatsByConfig` entries. |
+| `ios.unparsedPbxprojDetails` | object[] | One `{ "path", "reason" }` per entry of `ios.unparsedPbxproj`, same order. `reason` is `"cut-at-read-cap"` when the file reached the 32 MiB read limit, otherwise `"unsupported-syntax"`. |
+| `ios.archiveConfigurations` | object[] | One `{ "scheme", "path", "configuration" }` per `*.xcscheme` file whose `ArchiveAction` sets `buildConfiguration`: the scheme name, the POSIX path relative to `root`, and the configuration that scheme archives (and so ships) with, for example `Release` or `App Store`. Sorted by `path`. Schemes without an `ArchiveAction` configuration are omitted. |
 | `ios.crashlyticsRunScript` | boolean | A Crashlytics upload marker was found; see [iOS run script](#ios-run-script). |
 | `ios.runScriptSource` | string or null | POSIX path, relative to `root`, of the first file holding the marker: a `project.pbxproj` or a script it runs. `null` when `crashlyticsRunScript` is `false`. |
 
@@ -201,6 +203,7 @@ Limits on referenced scripts:
 - A path that matches no file exactly is matched case-insensitively (`scripts/` vs `Scripts/`). It is skipped when several files match.
 - A path that contains another variable or a glob (`$`, `{`, `}`, `*`, `?`, `[`, `]`) is skipped, as is a `shellScript` value that cannot be parsed.
 - Scripts are followed one level deep. A script that a referenced script calls is not read.
+- In a referenced script, lines whose first non-blank character is `#` are ignored, so `# TODO: add upload-symbols later` is not a marker. A trailing comment after a command is still searched.
 
 ### iOS build configurations
 
@@ -209,8 +212,11 @@ Each `project.pbxproj` is parsed as a whole, and every `XCBuildConfiguration` ob
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `pbxproj` | string | POSIX path of the `project.pbxproj`, relative to `root`. |
-| `ownerKind` | `"project"`, `"target"` or null | Owner of the `XCConfigurationList` that lists the configuration. `PBXProject` is `"project"`; `PBXNativeTarget`, `PBXAggregateTarget` and `PBXLegacyTarget` are `"target"`. |
-| `ownerName` | string or null | Name from the list's comment, `/* Build configuration list for PBXNativeTarget "<name>" */`. |
+| `ownerKind` | `"project"`, `"target"` or null | Owner of the `XCConfigurationList` that lists the configuration, found through the owner's `buildConfigurationList`. `PBXProject` is `"project"`; `PBXNativeTarget`, `PBXAggregateTarget` and `PBXLegacyTarget` are `"target"`. |
+| `ownerName` | string or null | Name of the owner, unescaped (`My "App"`): the target's own `name`; for a project, the name from the list's comment `/* Build configuration list for PBXProject "<name>" */`, else the name of the `.xcodeproj` directory. The list's comment is also the fallback when the owner object is missing from the file. |
+| `productType` | string or null | `productType` of the owning target, for example `com.apple.product-type.application`, `com.apple.product-type.bundle.unit-test`, `com.apple.product-type.bundle.ui-testing`, `com.apple.product-type.library.static`. `null` for a project, an unknown owner or a target without one. |
+| `orphan` | boolean | `true` when no `XCConfigurationList` lists the configuration at all, so nothing builds with it. `false` otherwise, including a listed configuration whose owner is unknown. |
+| `baseConfiguration` | string or null | Name or path of the `.xcconfig` named by the configuration's `baseConfigurationReference` (the raw reference id when the file reference is not in the file). `null` when it has none. Discovery does not read the file, which can set `DEBUG_INFORMATION_FORMAT`. |
 | `configuration` | string | The object's own `name`, which Xcode writes after its `buildSettings` block. Quoted names keep their spaces (`App Store`). |
 | `value` | string or null | `DEBUG_INFORMATION_FORMAT` from the object's own `buildSettings`. `null` when it is absent, `$(inherited)` or `${inherited}`, or a build-setting reference. |
 | `unresolved` | string or null | The raw value when it is a build-setting reference other than `$(inherited)`, for example `$(DSYM_FORMAT)` (any value containing `$`). Discovery does not resolve it, and `value` is then `null`. |
@@ -218,14 +224,14 @@ Each `project.pbxproj` is parsed as a whole, and every `XCBuildConfiguration` ob
 
 `value: null` with `unresolved: null` means the configuration does not set it (or sets `$(inherited)`), so it inherits from the project-level configuration of the same name (or Xcode default). A `.xcconfig` named by `baseConfigurationReference` can also supply the value; discovery does not read it.
 
-`ownerKind` and `ownerName` are `null` when no `XCConfigurationList` lists the object, or its comment is missing or names another owner type.
+`ownerKind` and `ownerName` are `null` when no `XCConfigurationList` lists the object (`orphan: true`), or when the list is listed but no project or target object names it and its comment is missing or names another owner type.
 
 Entries are sorted by `pbxproj`, then `ownerKind` (`project`, `target`, then `null`), `ownerName`, and `configuration`.
 
 Limits:
 - Conditional variants such as `"DEBUG_INFORMATION_FORMAT[sdk=iphoneos*]"` are not reported. Only the plain key sets `value`.
 - A configuration whose `name` or value is not a plain string gets no entry.
-- A `project.pbxproj` that cannot be parsed, for example one cut off at the 32 MiB read limit or with unbalanced braces, contributes no entries. It is listed in `ios.unparsedPbxproj`, and `warnings` gets `<path>: build configurations not parsed (larger than 32 MiB or unsupported syntax)`. `debugInformationFormats` still lists its values.
+- A `project.pbxproj` that cannot be parsed, for example one cut off at the 32 MiB read limit or with unbalanced braces, contributes no entries. It is listed in `ios.unparsedPbxproj` (reason in `ios.unparsedPbxprojDetails`), and `warnings` gets `<path>: build configurations not parsed (file cut at 32 MiB)` when it reached the read limit, else `<path>: build configurations not parsed (unsupported syntax)`. `debugInformationFormats` still lists its values.
 
 `mappingFileUploadEnabled: "unset"` means the project does not set it, so the Crashlytics Gradle plugin default applies: the mapping upload is enabled for minified build types.
 
@@ -235,6 +241,7 @@ Limits:
 - Comments are stripped, and assignments inside `debug {`, `getByName("debug") {`, `named("debug") {` blocks (each optionally followed by `.apply`) are ignored. An unbalanced `debug {` block is not removed, so the text after it is still read. Braces inside string literals do not close a block.
 - A Crashlytics plugin reference whose statement (up to the next `id(`, `alias(` or closing brace, so continuation lines count) contains `apply false` is declared but not applied.
 - `ios.debugInformationFormatsByConfig` is scoped to each build configuration and owner. Other build-type, flavor or module scoping is not resolved.
+- Each `project.pbxproj` is read, parsed and scanned on its own before the next one is read, so only one is in memory at a time.
 - Files are read up to 2 MiB each, `project.pbxproj` files up to 32 MiB. This includes `google-services.json` and `GoogleService-Info.plist`; a longer config file is cut off and reported in `warnings` like any other unparseable one.
 
 ## `config`

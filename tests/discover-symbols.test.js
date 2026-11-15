@@ -69,6 +69,11 @@ test('ios formats are distinct, sorted, and script detected via upload-symbols',
     debugInformationFormats: ['dwarf', 'dwarf-with-dsym'],
     debugInformationFormatsByConfig: [],
     unparsedPbxproj: ['A.xcodeproj/project.pbxproj', 'B.xcodeproj/project.pbxproj'],
+    unparsedPbxprojDetails: [
+      { path: 'A.xcodeproj/project.pbxproj', reason: 'unsupported-syntax' },
+      { path: 'B.xcodeproj/project.pbxproj', reason: 'unsupported-syntax' },
+    ],
+    archiveConfigurations: [],
     crashlyticsRunScript: true,
     runScriptSource: 'B.xcodeproj/project.pbxproj',
   });
@@ -147,12 +152,17 @@ test('array-form shellScript calling an external script with a case-mismatched d
       pbxproj: 'App.xcodeproj/project.pbxproj',
       ownerKind: null,
       ownerName: null,
+      productType: null,
+      orphan: true,
       configuration: 'Release',
+      baseConfiguration: null,
       value: 'dwarf-with-dsym',
       unresolved: null,
       line: 34,
     }],
     unparsedPbxproj: [],
+    unparsedPbxprojDetails: [],
+    archiveConfigurations: [],
     crashlyticsRunScript: true,
     runScriptSource: 'Scripts/upload-dsyms.sh',
   });
@@ -232,8 +242,21 @@ test('a script outside the walked files is not read', (t) => {
 
 const CONFIGS_PBX = 'App.xcodeproj/project.pbxproj';
 
+const APP_PRODUCT = 'com.apple.product-type.application';
+
 function byConfig(pbxproj, ownerKind, configuration, value, line, unresolved = null) {
-  return { pbxproj, ownerKind, ownerName: ownerKind ? 'App' : null, configuration, value, unresolved, line };
+  return {
+    pbxproj,
+    ownerKind,
+    ownerName: ownerKind ? 'App' : null,
+    productType: ownerKind === 'target' ? APP_PRODUCT : null,
+    orphan: ownerKind === null,
+    configuration,
+    baseConfiguration: null,
+    value,
+    unresolved,
+    line,
+  };
 }
 
 test('each DEBUG_INFORMATION_FORMAT is attributed to its own configuration and owner', () => {
@@ -319,9 +342,9 @@ test('a garbled pbxproj and one cut at the read cap are listed next to a parsed 
 });
 
 test('each unparsed pbxproj becomes a warning', () => {
-  const ios = { unparsedPbxproj: ['B.xcodeproj/project.pbxproj'] };
+  const ios = { unparsedPbxprojDetails: [{ path: 'B.xcodeproj/project.pbxproj', reason: 'unsupported-syntax' }] };
   assert.deepEqual(symbolUploadWarnings({ android: null, ios }), [
-    'B.xcodeproj/project.pbxproj: build configurations not parsed (larger than 32 MiB or unsupported syntax)',
+    'B.xcodeproj/project.pbxproj: build configurations not parsed (unsupported syntax)',
   ]);
   assert.deepEqual(symbolUploadWarnings({ android: null, ios: null }), []);
 });
@@ -389,4 +412,115 @@ test('debug-only minify and mapping flags in named("debug") blocks do not count'
   });
   assert.equal(android.minifyEnabled, false);
   assert.equal(android.mappingFileUploadEnabled, 'unset');
+});
+
+function listObject(id, configIds) {
+  const items = configIds.map((config) => `\t\t\t\t${config},\n`).join('');
+  return `\t\t${id} = {\n\t\t\tisa = XCConfigurationList;\n\t\t\tbuildConfigurations = (\n${items}\t\t\t);\n\t\t};\n`;
+}
+
+function ownerObject(id, isa, listId, extra = '') {
+  return `\t\t${id} = {\n\t\t\tisa = ${isa};\n\t\t\tbuildConfigurationList = ${listId};\n${extra}\t\t};\n`;
+}
+
+const UNIT_TEST_TYPE = 'com.apple.product-type.bundle.unit-test';
+const APP_TYPE = 'com.apple.product-type.application';
+
+function commentLessProject() {
+  const dsym = '\t\t\t\tDEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";\n';
+  return pbxWithObjects(
+    ownerObject('P1', 'PBXProject', 'L0')
+    + ownerObject('T1', 'PBXNativeTarget', 'L1', `\t\t\tname = App;\n\t\t\tproductType = "${APP_TYPE}";\n`)
+    + ownerObject('T2', 'PBXNativeTarget', 'L2', `\t\t\tname = AppTests;\n\t\t\tproductType = "${UNIT_TEST_TYPE}";\n`)
+    + listObject('L0', ['E0']) + listObject('L1', ['E1']) + listObject('L2', ['E2'])
+    + configObject('E0', 'Release', dsym) + configObject('E1', 'Release', dsym) + configObject('E2', 'Release', dsym),
+  );
+}
+
+test('owners and product types come from the project and target objects when no comments exist', (t) => {
+  const { ios } = detectTree(t, { [PBX]: commentLessProject() });
+  assert.deepEqual(
+    ios.debugInformationFormatsByConfig.map((e) => [e.ownerKind, e.ownerName, e.productType, e.orphan]),
+    [['project', 'A', null, false], ['target', 'App', APP_TYPE, false], ['target', 'AppTests', UNIT_TEST_TYPE, false]],
+  );
+});
+
+test('a configuration listed in no list is an orphan; a listed one is not', (t) => {
+  const orphan = configObject('E9', 'Release', '\t\t\t\tDEBUG_INFORMATION_FORMAT = dwarf;\n');
+  const { ios } = detectTree(t, { [PBX]: commentLessProject().replace('\tobjects = {\n', `\tobjects = {\n${orphan}`) });
+  const byId = ios.debugInformationFormatsByConfig.map((e) => [e.ownerKind, e.value, e.orphan]);
+  assert.ok(byId.some(([kind, value, flag]) => kind === null && value === 'dwarf' && flag === true));
+  assert.equal(ios.debugInformationFormatsByConfig.filter((e) => e.orphan).length, 1);
+});
+
+test('baseConfiguration names the xcconfig referenced by a configuration', (t) => {
+  const ref = '\t\tF1 = {\n\t\t\tisa = PBXFileReference;\n\t\t\tpath = "Config/Release.xcconfig";\n\t\t};\n';
+  const withBase = configObject('E1', 'Release', '').replace('\t\t\tbuildSettings', '\t\t\tbaseConfigurationReference = F1;\n\t\t\tbuildSettings');
+  const { ios } = detectTree(t, { [PBX]: pbxWithObjects(ref + withBase + configObject('E2', 'Debug', '')) });
+  assert.deepEqual(ios.debugInformationFormatsByConfig.map((e) => [e.configuration, e.baseConfiguration]), [
+    ['Debug', null], ['Release', 'Config/Release.xcconfig'],
+  ]);
+});
+
+test('owner names are unescaped, from the object name and from the list comment alike', (t) => {
+  const quoted = ownerObject('T1', 'PBXNativeTarget', 'L1', '\t\t\tname = "My \\"App\\"";\n') + listObject('L1', ['E1']);
+  const { ios } = detectTree(t, { [PBX]: pbxWithObjects(quoted + configObject('E1', 'Release', '')) });
+  assert.equal(ios.debugInformationFormatsByConfig[0].ownerName, 'My "App"');
+  const comment = '\t\tL1 /* Build configuration list for PBXNativeTarget "My \\"App\\"" */ = {\n\t\t\tisa = XCConfigurationList;\n\t\t\tbuildConfigurations = (\n\t\t\t\tE1,\n\t\t\t);\n\t\t};\n';
+  const fromComment = detectTree(t, { [PBX]: pbxWithObjects(comment + configObject('E1', 'Release', '')) });
+  assert.equal(fromComment.ios.debugInformationFormatsByConfig[0].ownerName, 'My "App"');
+});
+
+test('a comment in a referenced script is not a run-script marker', (t) => {
+  const { ios } = detectTree(t, {
+    [PBX]: phase('"sh \\"${SRCROOT}/Scripts/up.sh\\"\\n"'),
+    'Scripts/up.sh': '#!/bin/sh\n  # TODO: add upload-symbols later\necho done\n',
+  });
+  assert.equal(ios.crashlyticsRunScript, false);
+  assert.equal(ios.runScriptSource, null);
+  const live = detectTree(t, {
+    [PBX]: phase('"sh \\"${SRCROOT}/Scripts/up.sh\\"\\n"'),
+    'Scripts/up.sh': '# header\nupload-symbols -gsp x # trailing\n',
+  });
+  assert.equal(live.ios.runScriptSource, 'Scripts/up.sh');
+});
+
+const SCHEME = (configuration) => `<Scheme>\n  <ArchiveAction\n     buildConfiguration = "${configuration}"\n     revealArchiveInOrganizer = "YES">\n  </ArchiveAction>\n</Scheme>\n`;
+
+test('archiveConfigurations lists the configuration each scheme archives with', (t) => {
+  const { ios } = detectTree(t, {
+    [PBX]: pbxWithObjects(''),
+    'A.xcodeproj/xcshareddata/xcschemes/App.xcscheme': SCHEME('App Store'),
+    'A.xcodeproj/xcshareddata/xcschemes/Tools.xcscheme': '<Scheme><BuildAction/></Scheme>',
+  });
+  assert.deepEqual(ios.archiveConfigurations, [
+    { scheme: 'App', path: 'A.xcodeproj/xcshareddata/xcschemes/App.xcscheme', configuration: 'App Store' },
+  ]);
+});
+
+test('an unparsed pbxproj reports why: cut at the read cap or unsupported syntax', (t) => {
+  const valid = releaseWithFormat('dwarf');
+  const oversized = valid.replace('{\n', `{\n/* ${'x'.repeat(MAX_PBXPROJ_BYTES)} */\n`);
+  const { ios } = detectTree(t, {
+    'B.xcodeproj/project.pbxproj': '{ objects = {',
+    'C.xcodeproj/project.pbxproj': oversized,
+  });
+  assert.deepEqual(ios.unparsedPbxprojDetails, [
+    { path: 'B.xcodeproj/project.pbxproj', reason: 'unsupported-syntax' },
+    { path: 'C.xcodeproj/project.pbxproj', reason: 'cut-at-read-cap' },
+  ]);
+  assert.deepEqual(symbolUploadWarnings({ android: null, ios }), [
+    'B.xcodeproj/project.pbxproj: build configurations not parsed (unsupported syntax)',
+    'C.xcodeproj/project.pbxproj: build configurations not parsed (file cut at 32 MiB)',
+  ]);
+});
+
+test('with several projects, the first marker wins and every project still contributes its formats', (t) => {
+  const { ios } = detectTree(t, {
+    'A.xcodeproj/project.pbxproj': releaseWithFormat('dwarf'),
+    'B.xcodeproj/project.pbxproj': phase('"upload-symbols"'),
+    'C.xcodeproj/project.pbxproj': releaseWithFormat('"dwarf-with-dsym"').replace('Release', 'Beta'),
+  });
+  assert.equal(ios.runScriptSource, 'B.xcodeproj/project.pbxproj');
+  assert.deepEqual(ios.debugInformationFormatsByConfig.map((e) => e.value), ['dwarf', 'dwarf-with-dsym']);
 });

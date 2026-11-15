@@ -1,8 +1,8 @@
 import { posix } from 'node:path';
-import { MAX_PBXPROJ_BYTES } from './read-capped.js';
-import { compareText, readAll, readGradleSources } from './files.js';
+import { MAX_PBXPROJ_BYTES, readCapped, readCappedBuffer } from './read-capped.js';
+import { compareText, readGradleSources } from './files.js';
 import { removeDebugBlocks } from './gradle-text.js';
-import { findRunScriptSource } from './ios-run-script.js';
+import { createRunScriptFinder } from './ios-run-script.js';
 import { compareConfigEntries, listDebugFormatsByConfig } from './ios-build-configs.js';
 
 const PLUGIN_MARKERS = ['com.google.firebase.crashlytics', 'libs.plugins.firebase.crashlytics'];
@@ -11,6 +11,9 @@ const APPLY_FALSE = /\bapply\s+false\b/;
 const MINIFY_ENABLED = /\b(?:isMinifyEnabled|minifyEnabled)\s*(?:=\s*)?true\b/;
 const MAPPING_TRUE = /\bmappingFileUploadEnabled\s*(?:=\s*)?true\b/;
 const MAPPING_FALSE = /\bmappingFileUploadEnabled\s*(?:=\s*)?false\b/;
+const UNPARSED_REASONS = { cut: 'cut-at-read-cap', syntax: 'unsupported-syntax' };
+const ARCHIVE_ACTION = /<ArchiveAction\b[^>]*?\bbuildConfiguration\s*=\s*"([^"]*)"/;
+const XML_ATTRIBUTE_ENTITIES = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&apos;': "'" };
 const DEBUG_FORMAT = /DEBUG_INFORMATION_FORMAT\s*=\s*"?([\w-]+)"?\s*;/g;
 
 /** A plugin statement runs from its marker to the next `id(`/`alias(` or closing brace, so continuation lines count. */
@@ -56,30 +59,64 @@ function extractDebugFormats(content) {
   return [...content.matchAll(DEBUG_FORMAT)].map((match) => match[1]);
 }
 
-function collectBuildConfigs(projects) {
-  const entries = [];
-  const unparsed = [];
-  for (const project of projects) {
-    const listed = listDebugFormatsByConfig(project.path, project.content);
-    if (listed === null) unparsed.push(project.path);
-    else entries.push(...listed);
+/** Reads one project.pbxproj; `truncated` is true when the file reached the read cap. */
+function readPbxproj(root, path) {
+  const buffer = readCappedBuffer(root, path, MAX_PBXPROJ_BYTES);
+  return { content: buffer?.toString('utf8') ?? '', truncated: buffer !== null && buffer.length >= MAX_PBXPROJ_BYTES };
+}
+
+/** Scans one project.pbxproj; its text is dropped by the caller before the next one is read. */
+function scanPbxproj(root, path, findRunScript) {
+  const { content, truncated } = readPbxproj(root, path);
+  const entries = listDebugFormatsByConfig(path, content);
+  return {
+    formats: extractDebugFormats(content),
+    entries: entries ?? [],
+    unparsed: entries === null ? { path, reason: truncated ? UNPARSED_REASONS.cut : UNPARSED_REASONS.syntax } : null,
+    runScriptSource: findRunScript({ path, content }),
+  };
+}
+
+function scanPbxprojs(root, paths, files) {
+  const findRunScript = createRunScriptFinder(root, files);
+  const scan = { formats: new Set(), entries: [], unparsed: [], runScriptSource: null };
+  for (const path of paths) {
+    const found = scanPbxproj(root, path, scan.runScriptSource === null ? findRunScript : () => null);
+    found.formats.forEach((format) => scan.formats.add(format));
+    scan.entries.push(...found.entries);
+    if (found.unparsed) scan.unparsed.push(found.unparsed);
+    scan.runScriptSource ??= found.runScriptSource;
   }
-  return { entries: entries.sort(compareConfigEntries), unparsed: sortStrings(unparsed) };
+  return scan;
+}
+
+function decodeXmlAttribute(value) {
+  return value.replace(/&(?:amp|lt|gt|quot|apos);/g, (entity) => XML_ATTRIBUTE_ENTITIES[entity]);
+}
+
+function toArchiveConfiguration(root, path) {
+  const match = ARCHIVE_ACTION.exec(readCapped(root, path) ?? '');
+  if (!match) return null;
+  return { scheme: posix.basename(path, '.xcscheme'), path, configuration: decodeXmlAttribute(match[1]) };
+}
+
+/** The build configuration each scheme archives with, which is the one that ships. */
+function findArchiveConfigurations(root, files) {
+  return files.filter((file) => file.endsWith('.xcscheme')).map((file) => toArchiveConfiguration(root, file)).filter(Boolean);
 }
 
 function detectIos(root, files) {
   const paths = files.filter((file) => posix.basename(file) === 'project.pbxproj');
   if (paths.length === 0) return null;
-  const projects = readAll(root, paths, MAX_PBXPROJ_BYTES).map((content, i) => ({ path: paths[i], content }));
-  const formats = new Set(projects.flatMap((project) => extractDebugFormats(project.content)));
-  const configs = collectBuildConfigs(projects);
-  const runScriptSource = findRunScriptSource(root, projects, files);
+  const scan = scanPbxprojs(root, paths, files);
   return {
-    debugInformationFormats: sortStrings([...formats]),
-    debugInformationFormatsByConfig: configs.entries,
-    unparsedPbxproj: configs.unparsed,
-    crashlyticsRunScript: runScriptSource !== null,
-    runScriptSource,
+    debugInformationFormats: sortStrings([...scan.formats]),
+    debugInformationFormatsByConfig: scan.entries.sort(compareConfigEntries),
+    unparsedPbxproj: sortStrings(scan.unparsed.map((entry) => entry.path)),
+    unparsedPbxprojDetails: scan.unparsed.sort((a, b) => compareText(a.path, b.path)),
+    archiveConfigurations: findArchiveConfigurations(root, files),
+    crashlyticsRunScript: scan.runScriptSource !== null,
+    runScriptSource: scan.runScriptSource,
   };
 }
 
@@ -88,8 +125,8 @@ export function detectSymbolUpload(root, files, gradleSources = readGradleSource
   return { android: detectAndroid(gradleSources), ios: detectIos(root, files) };
 }
 
-/** One warning per pbxproj whose build configurations could not be parsed. */
+/** One warning per pbxproj whose build configurations could not be parsed, naming the reason. */
 export function symbolUploadWarnings(symbolUpload) {
-  const unparsed = symbolUpload.ios?.unparsedPbxproj ?? [];
-  return unparsed.map((path) => `${path}: build configurations not parsed (larger than 32 MiB or unsupported syntax)`);
+  const unparsed = symbolUpload.ios?.unparsedPbxprojDetails ?? [];
+  return unparsed.map(({ path, reason }) => `${path}: build configurations not parsed (${reason === UNPARSED_REASONS.cut ? 'file cut at 32 MiB' : 'unsupported syntax'})`);
 }

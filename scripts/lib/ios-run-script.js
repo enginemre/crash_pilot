@@ -78,20 +78,23 @@ function referencedScripts(project, fileIndex) {
   return [...new Set(refs.map((ref) => resolveRef(srcRoot, ref, fileIndex)).filter(Boolean))];
 }
 
+function withoutCommentLines(text) {
+  return text.split('\n').filter((line) => !line.trimStart().startsWith('#')).join('\n');
+}
+
 function findMarkedScript(root, scripts) {
-  return scripts.find((script) => hasRunScriptMarker(readCapped(root, script) ?? '')) ?? null;
+  return scripts.find((script) => hasRunScriptMarker(withoutCommentLines(readCapped(root, script) ?? ''))) ?? null;
 }
 
 /**
- * Returns the path of the first project.pbxproj, or of a script it runs through ${SRCROOT}/${PROJECT_DIR} or ./,
- * that contains a Crashlytics upload marker; null when none does. Only walked files are read, one level deep.
+ * Returns a function that gives, for one `{ path, content }` project.pbxproj, the path of that project or of a script
+ * it runs through ${SRCROOT}/${PROJECT_DIR} or ./ that contains a Crashlytics upload marker; null when none does.
+ * Only walked files are read, one level deep; comment lines of a referenced script are ignored.
  */
-export function findRunScriptSource(root, projects, files) {
+export function createRunScriptFinder(root, files) {
   const fileIndex = buildFileIndex(files);
-  for (const project of projects) {
+  return (project) => {
     if (hasRunScriptMarker(project.content)) return project.path;
-    const script = findMarkedScript(root, referencedScripts(project, fileIndex));
-    if (script) return script;
-  }
-  return null;
+    return findMarkedScript(root, referencedScripts(project, fileIndex));
+  };
 }
