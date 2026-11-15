@@ -43,8 +43,23 @@ function detectAndroid(root, files) {
   };
 }
 
+function sortStrings(values) {
+  return values.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
 function extractDebugFormats(content) {
   return [...content.matchAll(DEBUG_FORMAT)].map((match) => match[1]);
+}
+
+function collectBuildConfigs(projects) {
+  const entries = [];
+  const unparsed = [];
+  for (const project of projects) {
+    const listed = listDebugFormatsByConfig(project.path, project.content);
+    if (listed === null) unparsed.push(project.path);
+    else entries.push(...listed);
+  }
+  return { entries: entries.sort(compareConfigEntries), unparsed: sortStrings(unparsed) };
 }
 
 function detectIos(root, files) {
@@ -52,11 +67,12 @@ function detectIos(root, files) {
   if (paths.length === 0) return null;
   const projects = readAll(root, paths).map((content, i) => ({ path: paths[i], content }));
   const formats = new Set(projects.flatMap((project) => extractDebugFormats(project.content)));
-  const byConfig = projects.flatMap((project) => listDebugFormatsByConfig(project.path, project.content));
+  const configs = collectBuildConfigs(projects);
   const runScriptSource = findRunScriptSource(root, projects, files);
   return {
-    debugInformationFormats: [...formats].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
-    debugInformationFormatsByConfig: byConfig.sort(compareConfigEntries),
+    debugInformationFormats: sortStrings([...formats]),
+    debugInformationFormatsByConfig: configs.entries,
+    unparsedPbxproj: configs.unparsed,
     crashlyticsRunScript: runScriptSource !== null,
     runScriptSource,
   };
@@ -65,4 +81,10 @@ function detectIos(root, files) {
 /** Detects whether mapping/dSYM upload is configured; discovery only, never throws. */
 export function detectSymbolUpload(root, files) {
   return { android: detectAndroid(root, files), ios: detectIos(root, files) };
+}
+
+/** One warning per pbxproj whose build configurations could not be parsed. */
+export function symbolUploadWarnings(symbolUpload) {
+  const unparsed = symbolUpload.ios?.unparsedPbxproj ?? [];
+  return unparsed.map((path) => `${path}: build configurations not parsed (larger than 2 MiB or unsupported syntax)`);
 }

@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { walkFiles } from '../scripts/lib/walk.js';
-import { detectSymbolUpload } from '../scripts/lib/discover-symbols.js';
+import { detectSymbolUpload, symbolUploadWarnings } from '../scripts/lib/discover-symbols.js';
+import { MAX_READ_BYTES } from '../scripts/lib/read-capped.js';
 
 const projects = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'projects');
 
@@ -67,6 +68,7 @@ test('ios formats are distinct, sorted, and script detected via upload-symbols',
   assert.deepEqual(ios, {
     debugInformationFormats: ['dwarf', 'dwarf-with-dsym'],
     debugInformationFormatsByConfig: [],
+    unparsedPbxproj: ['A.xcodeproj/project.pbxproj', 'B.xcodeproj/project.pbxproj'],
     crashlyticsRunScript: true,
     runScriptSource: 'B.xcodeproj/project.pbxproj',
   });
@@ -147,8 +149,10 @@ test('array-form shellScript calling an external script with a case-mismatched d
       ownerName: null,
       configuration: 'Release',
       value: 'dwarf-with-dsym',
+      unresolved: null,
       line: 34,
     }],
+    unparsedPbxproj: [],
     crashlyticsRunScript: true,
     runScriptSource: 'Scripts/upload-dsyms.sh',
   });
@@ -228,8 +232,8 @@ test('a script outside the walked files is not read', (t) => {
 
 const CONFIGS_PBX = 'App.xcodeproj/project.pbxproj';
 
-function byConfig(pbxproj, ownerKind, configuration, value, line) {
-  return { pbxproj, ownerKind, ownerName: ownerKind ? 'App' : null, configuration, value, line };
+function byConfig(pbxproj, ownerKind, configuration, value, line, unresolved = null) {
+  return { pbxproj, ownerKind, ownerName: ownerKind ? 'App' : null, configuration, value, unresolved, line };
 }
 
 test('each DEBUG_INFORMATION_FORMAT is attributed to its own configuration and owner', () => {
@@ -275,11 +279,51 @@ test('a quoted configuration name keeps its space', (t) => {
   assert.equal(ios.debugInformationFormatsByConfig[0].configuration, 'Ad Hoc');
 });
 
-test('an unbalanced or truncated pbxproj yields no per-configuration entries', (t) => {
+test('an unbalanced or truncated pbxproj yields no per-configuration entries and is listed as unparsed', (t) => {
   const whole = pbxWithObjects(configObject('E1', 'Release', '\t\t\t\tDEBUG_INFORMATION_FORMAT = dwarf;\n'));
   const { ios } = detectTree(t, { [PBX]: whole.slice(0, whole.indexOf('name = Release')) });
   assert.deepEqual(ios.debugInformationFormatsByConfig, []);
+  assert.deepEqual(ios.unparsedPbxproj, [PBX]);
   assert.deepEqual(ios.debugInformationFormats, ['dwarf']);
+});
+
+function releaseWithFormat(format) {
+  return pbxWithObjects(configObject('E1', 'Release', `\t\t\t\tDEBUG_INFORMATION_FORMAT = ${format};\n`));
+}
+
+test('$(inherited) and ${inherited} count as not set, keeping the line', (t) => {
+  for (const format of ['"$(inherited)"', '"${inherited}"']) {
+    const { ios } = detectTree(t, { [PBX]: releaseWithFormat(format) });
+    assert.deepEqual(ios.debugInformationFormatsByConfig, [byConfig(PBX, null, 'Release', null, 7)], format);
+  }
+});
+
+test('any other build-setting reference is reported as unresolved, never as a format', (t) => {
+  for (const format of ['"$(DSYM_FORMAT)"', '"${DSYM_FORMAT}"', '"dwarf$(SUFFIX)"']) {
+    const raw = format.slice(1, -1);
+    const { ios } = detectTree(t, { [PBX]: releaseWithFormat(format) });
+    assert.deepEqual(ios.debugInformationFormatsByConfig, [byConfig(PBX, null, 'Release', null, 7, raw)], format);
+  }
+});
+
+test('a garbled pbxproj and one cut at the read cap are listed next to a parsed one', (t) => {
+  const valid = releaseWithFormat('"dwarf-with-dsym"');
+  const oversized = valid.replace('{\n', `{\n/* ${'x'.repeat(MAX_READ_BYTES)} */\n`);
+  const { ios } = detectTree(t, {
+    'A.xcodeproj/project.pbxproj': valid,
+    'B.xcodeproj/project.pbxproj': '{ objects = { E1 = { isa = XCBuildConfiguration; }; };',
+    'C.xcodeproj/project.pbxproj': oversized,
+  });
+  assert.deepEqual(ios.unparsedPbxproj, ['B.xcodeproj/project.pbxproj', 'C.xcodeproj/project.pbxproj']);
+  assert.deepEqual(ios.debugInformationFormatsByConfig.map((entry) => entry.pbxproj), ['A.xcodeproj/project.pbxproj']);
+});
+
+test('each unparsed pbxproj becomes a warning', () => {
+  const ios = { unparsedPbxproj: ['B.xcodeproj/project.pbxproj'] };
+  assert.deepEqual(symbolUploadWarnings({ android: null, ios }), [
+    'B.xcodeproj/project.pbxproj: build configurations not parsed (larger than 2 MiB or unsupported syntax)',
+  ]);
+  assert.deepEqual(symbolUploadWarnings({ android: null, ios: null }), []);
 });
 
 test('per-configuration entries are sorted by pbxproj path first', (t) => {

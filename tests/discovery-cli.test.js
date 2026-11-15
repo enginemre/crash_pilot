@@ -103,3 +103,16 @@ test('warns about a declared flavor whose config is not in the repo', () => {
     "app: flavor 'prod' has no google-services.json in the repo (likely injected by CI)",
   ]);
 });
+
+test('warns about a pbxproj whose build configurations could not be parsed', () => {
+  const root = mkdtempSync(join(tmpdir(), 'crashpilot-discovery-'));
+  cpSync(fixture('ios-app'), root, { recursive: true });
+  mkdirSync(join(root, 'Kit.xcodeproj'));
+  writeFileSync(join(root, 'Kit.xcodeproj', 'project.pbxproj'), '{ objects = {');
+
+  const json = discover(root);
+  assert.deepEqual(json.symbolUpload.ios.unparsedPbxproj, ['Kit.xcodeproj/project.pbxproj']);
+  assert.deepEqual(json.warnings, [
+    'Kit.xcodeproj/project.pbxproj: build configurations not parsed (larger than 2 MiB or unsupported syntax)',
+  ]);
+});

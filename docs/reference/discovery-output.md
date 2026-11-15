@@ -30,13 +30,13 @@ tags: [discovery, schema, json, doctor]
 | `testStack` | object | Detected test frameworks per platform. |
 | `symbolUpload` | object | Detected crash symbol upload settings per platform. |
 | `config` | object or null | Validated `.crashpilot.json`, or `null` when absent or invalid. |
-| `warnings` | string[] | Warnings from the file walk (skipped directories), Android discovery, declared flavors, iOS discovery and config loading, in that order. |
+| `warnings` | string[] | Warnings from the file walk (skipped directories), Android discovery, declared flavors, iOS discovery, symbol upload and config loading, in that order. |
 
 ## Scanned files
 
 Discovery walks `root` to a depth of 10 directories and never follows symlinks.
 
-- These directories are never entered: `node_modules`, `build`, `.gradle`, `Pods`, `DerivedData`, `.git`, `.idea`, `.dart_tool`, `Carthage`, `.build`, `.cxx`, `.claude`.
+- These directories are never entered: `node_modules`, `build`, `.gradle`, `Pods`, `DerivedData`, `.git`, `.idea`, `.dart_tool`, `Carthage`, `.build`, `.cxx`, `.claude`, `.crashpilot`.
 - A directory below `root` that contains a `.git` entry is classified by that entry:
 
 | `.git` entry | Meaning | Scanned | Warning |
@@ -173,6 +173,7 @@ Limits:
 | `ios` | object or null | `null` when no Xcode project settings are detected. |
 | `ios.debugInformationFormats` | string[] | `DEBUG_INFORMATION_FORMAT` values, for example `dwarf-with-dsym`. |
 | `ios.debugInformationFormatsByConfig` | object[] | `DEBUG_INFORMATION_FORMAT` per build configuration and owner; see [iOS build configurations](#ios-build-configurations). |
+| `ios.unparsedPbxproj` | string[] | Sorted POSIX paths, relative to `root`, of `project.pbxproj` files whose build configurations could not be parsed. They have no `debugInformationFormatsByConfig` entries. |
 | `ios.crashlyticsRunScript` | boolean | A Crashlytics upload marker was found; see [iOS run script](#ios-run-script). |
 | `ios.runScriptSource` | string or null | POSIX path, relative to `root`, of the first file holding the marker: a `project.pbxproj` or a script it runs. `null` when `crashlyticsRunScript` is `false`. |
 
@@ -201,10 +202,11 @@ Each `project.pbxproj` is parsed as a whole, and every `XCBuildConfiguration` ob
 | `ownerKind` | `"project"`, `"target"` or null | Owner of the `XCConfigurationList` that lists the configuration. `PBXProject` is `"project"`; `PBXNativeTarget`, `PBXAggregateTarget` and `PBXLegacyTarget` are `"target"`. |
 | `ownerName` | string or null | Name from the list's comment, `/* Build configuration list for PBXNativeTarget "<name>" */`. |
 | `configuration` | string | The object's own `name`, which Xcode writes after its `buildSettings` block. Quoted names keep their spaces (`App Store`). |
-| `value` | string or null | `DEBUG_INFORMATION_FORMAT` from the object's own `buildSettings`. |
-| `line` | number or null | 1-based line of that setting in the `project.pbxproj`; `null` when `value` is `null`. |
+| `value` | string or null | `DEBUG_INFORMATION_FORMAT` from the object's own `buildSettings`. `null` when it is absent, `$(inherited)` or `${inherited}`, or a build-setting reference. |
+| `unresolved` | string or null | The raw value when it is a build-setting reference other than `$(inherited)`, for example `$(DSYM_FORMAT)` (any value containing `$`). Discovery does not resolve it, and `value` is then `null`. |
+| `line` | number or null | 1-based line of that setting in the `project.pbxproj`; `null` when the object does not set it. |
 
-`value: null` means the configuration does not set it, so it inherits from the project-level configuration of the same name (or Xcode default). A `.xcconfig` named by `baseConfigurationReference` can also supply the value; discovery does not read it.
+`value: null` with `unresolved: null` means the configuration does not set it (or sets `$(inherited)`), so it inherits from the project-level configuration of the same name (or Xcode default). A `.xcconfig` named by `baseConfigurationReference` can also supply the value; discovery does not read it.
 
 `ownerKind` and `ownerName` are `null` when no `XCConfigurationList` lists the object, or its comment is missing or names another owner type.
 
@@ -213,7 +215,7 @@ Entries are sorted by `pbxproj`, then `ownerKind` (`project`, `target`, then `nu
 Limits:
 - Conditional variants such as `"DEBUG_INFORMATION_FORMAT[sdk=iphoneos*]"` are not reported. Only the plain key sets `value`.
 - A configuration whose `name` or value is not a plain string gets no entry.
-- A `project.pbxproj` that cannot be parsed, for example one cut off at the 2 MiB read limit or with unbalanced braces, contributes no entries. `debugInformationFormats` still lists its values.
+- A `project.pbxproj` that cannot be parsed, for example one cut off at the 2 MiB read limit or with unbalanced braces, contributes no entries. It is listed in `ios.unparsedPbxproj`, and `warnings` gets `<path>: build configurations not parsed (larger than 2 MiB or unsupported syntax)`. `debugInformationFormats` still lists its values.
 
 `mappingFileUploadEnabled: "unset"` means the project does not set it, so the Crashlytics Gradle plugin default applies: the mapping upload is enabled for minified build types.
 

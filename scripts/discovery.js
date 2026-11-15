@@ -9,7 +9,7 @@ import { discoverDeclaredFlavors } from './lib/discover-flavors.js';
 import { discoverIosApps } from './lib/discover-ios.js';
 import { detectCrossPlatform } from './lib/discover-cross-platform.js';
 import { detectTestStack } from './lib/discover-test-stack.js';
-import { detectSymbolUpload } from './lib/discover-symbols.js';
+import { detectSymbolUpload, symbolUploadWarnings } from './lib/discover-symbols.js';
 import { loadConfig } from './lib/load-config.js';
 
 const PREFIX = 'crashpilot-discovery:';
@@ -42,6 +42,7 @@ export function discover(root) {
   const android = discoverAndroidApps(absoluteRoot, files);
   const flavors = discoverDeclaredFlavors(absoluteRoot, files);
   const ios = discoverIosApps(absoluteRoot, files);
+  const symbolUpload = detectSymbolUpload(absoluteRoot, files);
   const { config, warnings: configWarnings } = loadConfig(absoluteRoot);
   const apps = [...android.apps, ...ios.apps];
   return {
@@ -52,9 +53,9 @@ export function discover(root) {
     xcodeProjects: ios.xcodeProjects,
     crossPlatform: detectCrossPlatform(absoluteRoot, files),
     testStack: detectTestStack(absoluteRoot, files),
-    symbolUpload: detectSymbolUpload(absoluteRoot, files),
+    symbolUpload,
     config,
-    warnings: [...walkWarnings, ...android.warnings, ...flavors.warnings, ...ios.warnings, ...configWarnings],
+    warnings: [...walkWarnings, ...android.warnings, ...flavors.warnings, ...ios.warnings, ...symbolUploadWarnings(symbolUpload), ...configWarnings],
   };
 }
 

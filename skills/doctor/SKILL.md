@@ -126,7 +126,7 @@ Needs the chosen app and a sign-in. Missing: ⏭️ "needs an app choice" (Actio
 
 ## Step 6: Symbol upload
 
-**Scope.** Android: minified, non-debug build types, per app module. iOS: shipped configurations per target, from `debugInformationFormatsByConfig`. The other discovery flags are unscoped hints: read the Gradle or `project.pbxproj` lines yourself whenever there is more than one Android app module, `debugInformationFormatsByConfig` is empty while `debugInformationFormats` is not, `symbolUpload.<platform>` is `null`, or `runScriptSource` is a script. Record `file:line` for the report's Evidence.
+**Scope.** Android: minified, non-debug build types, per app module. iOS: shipped configurations per target, from `debugInformationFormatsByConfig`. The other discovery flags are unscoped hints: read the Gradle or `project.pbxproj` lines yourself whenever there is more than one Android app module, `unparsedPbxproj` lists a path, `symbolUpload.<platform>` is `null`, or `runScriptSource` is a script. Record `file:line` for the report's Evidence.
 
 **Evidence before an `inferred` ✅.** When `runScriptSource` is a script rather than a `project.pbxproj`, open it and find its `Crashlytics/run` or `upload-symbols` marker line; the same for a Fastlane or CI upload. ✅ only after you have seen that line in a project file, never in an earlier `.crashpilot/doctor-report.md`; otherwise ⚠️ "could not verify". Its `file:line` goes in the report's Evidence as the row's evidence line.
 
@@ -147,11 +147,12 @@ Needs the chosen app and a sign-in. Missing: ⏭️ "needs an app choice" (Actio
 
 Manual upload alternative: `./gradlew uploadCrashlyticsMappingFile<Variant>` (for example `…ProdRelease`) in the same build that produces the release artifact; a later upload from a fresh checkout won't deobfuscate shipped builds.
 
-**iOS:** judge each `debugInformationFormatsByConfig` entry by owner and configuration. A target entry with `value: null` inherits the project-level entry of the same configuration in the same `pbxproj`. Shipped builds are Release (and any custom configuration the user archives with); `dwarf` in Debug is expected and not a finding. Skip test targets (`testStack.ios.testTargets`). Judge entries with `ownerKind: null` by configuration alone. Evidence quotes the entry's `pbxproj:line`.
+**iOS:** judge each `debugInformationFormatsByConfig` entry by owner and configuration. A target entry with `value: null` and `unresolved: null` inherits the project-level entry of the same configuration in the same `pbxproj`. Shipped builds are Release (and any custom configuration the user archives with); `dwarf` in Debug is expected and not a finding. Skip test targets (`testStack.ios.testTargets`). Judge entries with `ownerKind: null` by configuration alone. Evidence quotes the entry's `pbxproj:line`. For each path in `unparsedPbxproj`, read its settings yourself (name each configuration as in step 1's fallback table) or mark Symbol upload ⚠️ "could not verify <path>"; never judge only the parsed projects as if they were complete.
 
 | Condition | Status and fix |
 | --- | --- |
 | Release is `null` at target and project level | ⚠️ could not verify; it may come from an `.xcconfig` or the Xcode default |
+| Release resolves to an entry with `unresolved` set | ⚠️ could not verify (`<unresolved>`), never ❌ |
 | A target's Release resolves to anything but `dwarf-with-dsym` | ❌ set `DEBUG_INFORMATION_FORMAT = dwarf-with-dsym` for that target's Release, or the project's when the target inherits |
 | No Run Script, but Fastlane or CI uploads dSYMs | ✅ (`inferred`; evidence line in the report) |
 | No Run Script and no Fastlane or CI upload | ⚠️ add a Run Script calling `"${BUILD_DIR%/Build/*}/SourcePackages/checkouts/firebase-ios-sdk/Crashlytics/run"` (SwiftPM) or `"${PODS_ROOT}/FirebaseCrashlytics/run"` (CocoaPods); upload missed dSYMs with `upload-symbols -gsp <GoogleService-Info.plist> -p ios <dSYMs>` |
