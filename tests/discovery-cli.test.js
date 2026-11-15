@@ -1,7 +1,7 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, mkdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,8 +12,17 @@ const here = dirname(fileURLToPath(import.meta.url));
 const cliPath = join(here, '..', 'scripts', 'discovery.js');
 const fixture = (name) => join(here, 'fixtures', 'projects', name);
 
-function runCli(args) {
-  return spawnSync(process.execPath, [cliPath, ...args], { encoding: 'utf8' });
+const tempDirs = [];
+after(() => tempDirs.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+
+function makeTempRoot() {
+  const dir = mkdtempSync(join(tmpdir(), 'crashpilot-discovery-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function runCli(args, options = {}) {
+  return spawnSync(process.execPath, [cliPath, ...args], { encoding: 'utf8', ...options });
 }
 
 function snapshot(root) {
@@ -56,8 +65,35 @@ test('exits 1 for missing root', () => {
 });
 
 test('exits 1 when root is a file', () => {
-  const result = runCli([fileURLToPath(import.meta.url)]);
+  const file = fileURLToPath(import.meta.url);
+  const result = runCli([file]);
   assert.equal(result.status, 1);
+  assert.equal(result.stderr, `crashpilot-discovery: root not found or not a directory: ${file}\n`);
+  assert.equal(result.stdout, '');
+});
+
+test('defaults the root to the current directory', () => {
+  const root = fixture('android-flavors');
+  const json = JSON.parse(runCli([], { cwd: root }).stdout);
+  assert.equal(json.root, realpathSync(root));
+  assert.equal(json.apps.length, 4);
+});
+
+test('reports only android for a Gradle-only project without configs', () => {
+  const root = makeTempRoot();
+  writeFileSync(join(root, 'build.gradle'), "plugins { id 'com.android.application' }\n");
+  const json = JSON.parse(runCli([root]).stdout);
+  assert.deepEqual(json.platforms, ['android']);
+  assert.deepEqual(json.apps, []);
+});
+
+test('reports only ios for an Xcode-only project without plists', () => {
+  const root = makeTempRoot();
+  mkdirSync(join(root, 'Kit.xcodeproj'));
+  writeFileSync(join(root, 'Kit.xcodeproj', 'project.pbxproj'), '// !$*UTF8*$!\n{ objects = { }; }\n');
+  const json = JSON.parse(runCli([root]).stdout);
+  assert.deepEqual(json.platforms, ['ios']);
+  assert.deepEqual(json.apps, []);
 });
 
 test('never writes into root', () => {
@@ -73,7 +109,7 @@ function copyFixtureInto(root, relDir, gitFile) {
 }
 
 test('reports each app once when the root contains linked worktree copies', () => {
-  const root = mkdtempSync(join(tmpdir(), 'crashpilot-discovery-'));
+  const root = makeTempRoot();
   cpSync(fixture('android-flavors'), root, { recursive: true });
   mkdirSync(join(root, '.claude', 'worktrees'), { recursive: true });
   copyFixtureInto(root, '.claude/worktrees/a', 'gitdir: /work/shop/.git/worktrees/a\n');
@@ -89,7 +125,7 @@ test('reports each app once when the root contains linked worktree copies', () =
 });
 
 test('warns about a declared flavor whose config is not in the repo', () => {
-  const root = mkdtempSync(join(tmpdir(), 'crashpilot-discovery-'));
+  const root = makeTempRoot();
   cpSync(fixture('android-flavors'), root, { recursive: true });
   rmSync(join(root, 'app', 'google-services.json'));
   rmSync(join(root, 'app', 'src', 'prod'), { recursive: true });
@@ -105,7 +141,7 @@ test('warns about a declared flavor whose config is not in the repo', () => {
 });
 
 test('warns about a pbxproj whose build configurations could not be parsed', () => {
-  const root = mkdtempSync(join(tmpdir(), 'crashpilot-discovery-'));
+  const root = makeTempRoot();
   cpSync(fixture('ios-app'), root, { recursive: true });
   mkdirSync(join(root, 'Kit.xcodeproj'));
   writeFileSync(join(root, 'Kit.xcodeproj', 'project.pbxproj'), '{ objects = {');

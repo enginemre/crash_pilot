@@ -1,12 +1,17 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { walkFiles } from '../scripts/lib/walk.js';
 
+const tempDirs = [];
+after(() => tempDirs.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+
 function makeTempDir() {
-  return mkdtempSync(join(tmpdir(), 'crashpilot-walk-'));
+  const dir = mkdtempSync(join(tmpdir(), 'crashpilot-walk-'));
+  tempDirs.push(dir);
+  return dir;
 }
 
 function writeTree(root, relPath, content = '') {
