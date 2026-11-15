@@ -74,9 +74,26 @@ iOS entry:
 | --- | --- | --- |
 | `platform` | `"ios"` | Discriminator. |
 | `appId` | string | Firebase `GOOGLE_APP_ID`. |
-| `bundleId` | string | `BUNDLE_ID` from `GoogleService-Info.plist`. |
-| `variant` | string or null | Name of the directory holding the plist when more than one plist exists; `null` otherwise. |
+| `bundleId` | string | `BUNDLE_ID` from the plist. |
+| `variant` | string or null | See [iOS plists](#ios-plists). |
 | `configPath` | string | POSIX path of the plist relative to `root`. |
+
+### iOS plists
+
+Discovery reads every file named `GoogleService-Info.plist` or `GoogleService-Info<sep><Suffix>.plist`, where `<sep>` is `-` or `_` and `<Suffix>` matches `[A-Za-z0-9._-]+`. Examples: `GoogleService-Info-Prod.plist`, `GoogleService-Info_Stage.plist`.
+
+`variant` is chosen per plist:
+
+| Plist | `variant` |
+| --- | --- |
+| Suffixed | The suffix, verbatim (`Prod`, `Stage`). |
+| Unsuffixed, with a suffixed plist in the same directory | `null` |
+| Unsuffixed, when more than one unsuffixed plist exists | Name of the directory holding the plist, for example `Prod` for `Config/Prod/GoogleService-Info.plist`. |
+| Unsuffixed, otherwise | `null` |
+
+**Build-time copies.** Many iOS projects keep one plist per environment and copy the chosen one over `GoogleService-Info.plist` in a run script. An unsuffixed plist whose `GOOGLE_APP_ID` and `BUNDLE_ID` both equal those of a suffixed plist in the same directory is that copy. It gets no `apps` entry. Instead `warnings` gets `<path>: same app as <suffixed path> (likely a build-time copy)`. When several suffixed plists match, the first in path order is named. An unsuffixed plist that differs from every readable suffixed sibling is reported as an app.
+
+A plist that cannot be read (binary format, missing `GOOGLE_APP_ID` or `BUNDLE_ID`) gets no entry and a `<path>: <reason>` warning.
 
 ## `declaredFlavors[]`
 

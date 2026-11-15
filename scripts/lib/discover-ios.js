@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 
-const PLIST_NAME = 'GoogleService-Info.plist';
+const PLIST_NAME = /^GoogleService-Info(?:[-_]([A-Za-z0-9._-]+))?\.plist$/;
 const BINARY_PLIST_MAGIC = 'bplist00';
 const BINARY_PLIST_REASON = 'binary plist not supported; convert with `plutil -convert xml1`';
 const WORKSPACE_FILE = 'contents.xcworkspacedata';
@@ -32,8 +32,11 @@ export function readPlistString(xml, key) {
   return match ? unwrapCdata(match[1]).trim() : null;
 }
 
-function isPlist(file) {
-  return file === PLIST_NAME || file.endsWith(`/${PLIST_NAME}`);
+/** Returns { configPath, dir, suffix } for a Firebase plist path, or null for any other file. */
+function parsePlistPath(configPath) {
+  const match = PLIST_NAME.exec(posix.basename(configPath));
+  if (!match) return null;
+  return { configPath, dir: posix.dirname(configPath), suffix: match[1] ?? null };
 }
 
 function readPlistText(root, configPath) {
@@ -79,17 +82,51 @@ function findXcodeProjects(files) {
   return projects.sort((a, b) => compareText(a.path, b.path));
 }
 
-export function discoverIosApps(root, files) {
-  const plists = files.filter(isPlist);
-  const apps = [];
+function readPlists(root, plists) {
+  const readable = [];
   const warnings = [];
-  for (const configPath of plists) {
+  for (const plist of plists) {
     try {
-      const variant = plists.length > 1 ? posix.basename(posix.dirname(configPath)) : null;
-      apps.push({ platform: 'ios', ...readIdentity(root, configPath), variant, configPath });
+      readable.push({ ...plist, ...readIdentity(root, plist.configPath) });
     } catch (error) {
-      warnings.push(`${configPath}: ${error.message}`);
+      warnings.push(`${plist.configPath}: ${error.message}`);
     }
+  }
+  return { readable, warnings };
+}
+
+function isSuffixedSibling(plist, other) {
+  return other.suffix !== null && other.dir === plist.dir;
+}
+
+/** The suffixed plist in the same directory that this unsuffixed plist was copied from at build time, if any. */
+function findBuildTimeSource(plist, readable) {
+  if (plist.suffix !== null) return null;
+  return readable.find((other) => (
+    isSuffixedSibling(plist, other) && other.appId === plist.appId && other.bundleId === plist.bundleId
+  )) ?? null;
+}
+
+function resolveVariant(plist, plists) {
+  if (plist.suffix !== null) return plist.suffix;
+  if (plists.some((other) => isSuffixedSibling(plist, other))) return null;
+  const unsuffixedCount = plists.filter((other) => other.suffix === null).length;
+  return unsuffixedCount > 1 ? posix.basename(plist.dir) : null;
+}
+
+function toApp(plist, plists) {
+  const { appId, bundleId, configPath } = plist;
+  return { platform: 'ios', appId, bundleId, variant: resolveVariant(plist, plists), configPath };
+}
+
+export function discoverIosApps(root, files) {
+  const plists = files.map(parsePlistPath).filter(Boolean);
+  const { readable, warnings } = readPlists(root, plists);
+  const apps = [];
+  for (const plist of readable) {
+    const source = findBuildTimeSource(plist, readable);
+    if (source) warnings.push(`${plist.configPath}: same app as ${source.configPath} (likely a build-time copy)`);
+    else apps.push(toApp(plist, plists));
   }
   apps.sort((a, b) => compareText(a.configPath, b.configPath));
   return { apps, xcodeProjects: findXcodeProjects(files), warnings };

@@ -107,3 +107,84 @@ test('readPlistString accepts CDATA', () => {
   const xml = '<key>K</key><string><![CDATA[a&b<c]]></string>';
   assert.equal(readPlistString(xml, 'K'), 'a&b<c');
 });
+
+const envFixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'projects', 'ios-env-plists');
+
+test('env-suffixed plists give one app each with the suffix as variant; the identical copy is a warning', () => {
+  const { apps, warnings } = discoverIosApps(envFixture, walkFiles(envFixture));
+  assert.deepEqual(apps, [
+    {
+      platform: 'ios',
+      appId: '1:123456789012:ios:cccc0000000000000001',
+      bundleId: 'com.example.crashpilot',
+      variant: 'Prod',
+      configPath: 'App/Config/GoogleService-Info-Prod.plist',
+    },
+    {
+      platform: 'ios',
+      appId: '1:210987654321:ios:cccc0000000000000002',
+      bundleId: 'com.example.crashpilot.stage',
+      variant: 'Stage',
+      configPath: 'App/Config/GoogleService-Info-Stage.plist',
+    },
+  ]);
+  assert.deepEqual(warnings, [
+    'App/Config/GoogleService-Info.plist: same app as App/Config/GoogleService-Info-Prod.plist (likely a build-time copy)',
+  ]);
+});
+
+test('unsuffixed plist that differs from its suffixed siblings is emitted with variant null', (t) => {
+  const root = makeTempDir(t);
+  writeTree(root, 'Config/GoogleService-Info.plist', plistXml('1:1:ios:local', 'com.example.local'));
+  writeTree(root, 'Config/GoogleService-Info-Prod.plist', plistXml('1:1:ios:prod', 'com.example.prod'));
+  const { apps, warnings } = discoverIosApps(root, walkFiles(root));
+  assert.deepEqual(warnings, []);
+  assert.deepEqual(apps.map((app) => [app.configPath, app.variant]), [
+    ['Config/GoogleService-Info-Prod.plist', 'Prod'],
+    ['Config/GoogleService-Info.plist', null],
+  ]);
+});
+
+test('same appId but different bundle id is not treated as a copy', (t) => {
+  const root = makeTempDir(t);
+  writeTree(root, 'GoogleService-Info.plist', plistXml('1:1:ios:same', 'com.example.other'));
+  writeTree(root, 'GoogleService-Info-Prod.plist', plistXml('1:1:ios:same', 'com.example.prod'));
+  const { apps, warnings } = discoverIosApps(root, walkFiles(root));
+  assert.deepEqual(warnings, []);
+  assert.equal(apps.length, 2);
+});
+
+test('an identical plist in another directory is not treated as a copy', (t) => {
+  const root = makeTempDir(t);
+  writeTree(root, 'A/GoogleService-Info.plist', plistXml('1:1:ios:p', 'com.example.p'));
+  writeTree(root, 'B/GoogleService-Info-Prod.plist', plistXml('1:1:ios:p', 'com.example.p'));
+  const { apps, warnings } = discoverIosApps(root, walkFiles(root));
+  assert.deepEqual(warnings, []);
+  assert.deepEqual(apps.map((app) => [app.configPath, app.variant]), [
+    ['A/GoogleService-Info.plist', null],
+    ['B/GoogleService-Info-Prod.plist', 'Prod'],
+  ]);
+});
+
+test('underscore separator and dotted suffixes are matched verbatim', (t) => {
+  const root = makeTempDir(t);
+  writeTree(root, 'GoogleService-Info_Dev.plist', plistXml('1:1:ios:dev', 'com.example.dev'));
+  writeTree(root, 'GoogleService-Info-qa.v2.plist', plistXml('1:1:ios:qa', 'com.example.qa'));
+  writeTree(root, 'GoogleService-Info-.plist', plistXml('1:1:ios:x', 'com.example.x'));
+  writeTree(root, 'MyGoogleService-Info-Dev.plist', plistXml('1:1:ios:y', 'com.example.y'));
+  const { apps } = discoverIosApps(root, walkFiles(root));
+  assert.deepEqual(apps.map((app) => [app.configPath, app.variant]), [
+    ['GoogleService-Info-qa.v2.plist', 'qa.v2'],
+    ['GoogleService-Info_Dev.plist', 'Dev'],
+  ]);
+});
+
+test('unsuffixed plist is emitted when its suffixed sibling cannot be read', (t) => {
+  const root = makeTempDir(t);
+  writeTree(root, 'GoogleService-Info.plist', plistXml('1:1:ios:p', 'com.example.p'));
+  writeTree(root, 'GoogleService-Info-Prod.plist', Buffer.from('bplist00\x00\x01'));
+  const { apps, warnings } = discoverIosApps(root, walkFiles(root));
+  assert.deepEqual(apps.map((app) => [app.configPath, app.variant]), [['GoogleService-Info.plist', null]]);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /^GoogleService-Info-Prod\.plist: binary plist/);
+});
