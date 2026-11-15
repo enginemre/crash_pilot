@@ -1,0 +1,14 @@
+# Superpowers working docs (specs/plans) stay local
+docs/superpowers/
+
+# Node
+node_modules/
+npm-debug.log*
+
+# CrashPilot local artifacts (saved RCA reports, snapshots)
+.crashpilot/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
