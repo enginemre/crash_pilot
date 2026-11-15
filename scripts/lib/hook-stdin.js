@@ -9,7 +9,7 @@ const MiB = 1024 * 1024;
 // V8's heap limit is the old generation plus three semi-spaces of young generation (32 MiB each by default on
 // 64-bit; `--max-semi-space-size` changes it). Only the old generation holds the parsed input.
 const DEFAULT_SEMI_SPACE_MIB = 32;
-const SEMI_SPACE_FLAG = /--max[-_]semi[-_]space[-_]size(?:=|\s+)(\d+)/g;
+const SEMI_SPACE_FLAG = /--max[-_]semi[-_]space[-_]size(?:=|\s+)(\S*)/g;
 // Old-generation heap the hook needs: a fixed base plus this much per input byte. Measured (Node 26) with adversarial
 // inputs (empty objects with one email, nested arrays, two-byte strings): 0.67 MiB crashed at a 32 MiB old space,
 // 0.83 MiB passed at 48 MiB, and 2, 4, 8.5 and 16 MiB were the largest safe sizes at 64, 128, 256 and 512 MiB.
@@ -17,10 +17,25 @@ const SEMI_SPACE_FLAG = /--max[-_]semi[-_]space[-_]size(?:=|\s+)(\d+)/g;
 const HEAP_BASE_BYTES = 24 * MiB;
 const HEAP_BYTES_PER_INPUT_BYTE = 64;
 
-/** The `--max-semi-space-size` in MiB from node flags (last one wins), or V8's 64-bit default. */
-export function semiSpaceMiB(flags = [...process.execArgv, process.env.NODE_OPTIONS ?? ''].join(' ')) {
-  const values = [...flags.matchAll(SEMI_SPACE_FLAG)].map((m) => Number(m[1]));
-  return values.length > 0 ? values.at(-1) : DEFAULT_SEMI_SPACE_MIB;
+function nextPowerOfTwo(n) {
+  let power = 1;
+  while (power < n) power *= 2;
+  return power;
+}
+
+// Measured on Node 26: V8 rounds a positive value up to a power of two, takes 0 as "use the default" and ignores a
+// negative value. Node refuses to start on any other value, so treating it as the default changes nothing.
+function semiSpaceFromFlag(raw, previous) {
+  if (/^-\d+$/.test(raw)) return previous;
+  const value = /^\+?\d+$/.test(raw) ? Number(raw) : 0;
+  return value > 0 ? nextPowerOfTwo(value) : DEFAULT_SEMI_SPACE_MIB;
+}
+
+/** The semi-space size V8 uses, in MiB, from the node flags: the last one wins, and the command line wins over NODE_OPTIONS. */
+export function semiSpaceMiB(flags = [process.env.NODE_OPTIONS ?? '', ...process.execArgv].join(' ')) {
+  let semi = DEFAULT_SEMI_SPACE_MIB;
+  for (const match of flags.matchAll(SEMI_SPACE_FLAG)) semi = semiSpaceFromFlag(match[1], semi);
+  return semi;
 }
 
 /** The read cap for this process: 16 MiB, lowered in proportion when the old generation is too small for it. */

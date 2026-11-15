@@ -101,30 +101,78 @@ test('the semi-space size is read from the node flags', () => {
   assert.equal(stdin.semiSpaceMiB('--max_semi_space_size=16 --max-semi-space-size 8'), 8);
 });
 
+test('the semi-space size mirrors V8: rounded up to a power of two, 0 means the default, a negative value is ignored', () => {
+  const cases = [
+    ['--max-semi-space-size=1', 1], ['--max-semi-space-size=3', 4], ['--max-semi-space-size=33', 64],
+    ['--max-semi-space-size=100', 128], ['--max-semi-space-size=129', 256], ['--max-semi-space-size=513', 1024],
+    ['--max-semi-space-size=1000', 1024], ['--max-semi-space-size 100', 128], ['--max-semi-space-size=0', 32],
+    ['--max-semi-space-size=64 --max-semi-space-size=0', 32], ['--max-semi-space-size=64 --max-semi-space-size=-5', 64],
+    ['--max-semi-space-size=abc', 32], ['--max-semi-space-size=64 --max-semi-space-size=1.5', 32],
+  ];
+  for (const [flags, expected] of cases) assert.equal(stdin.semiSpaceMiB(flags), expected, flags);
+});
+
+function childHeap(execArgv, nodeOptions) {
+  const probe = `import('${pathToFileURL(join(root, 'scripts', 'lib', 'hook-stdin.js')).href}').then((m) => console.log(JSON.stringify({ limit: require('node:v8').getHeapStatistics().heap_size_limit, semi: m.semiSpaceMiB() })))`;
+  const out = spawnSync(process.execPath, [...execArgv, '-e', probe], { encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: nodeOptions } });
+  return JSON.parse(out.stdout);
+}
+
+test('the parsed semi-space size matches the young generation V8 actually reserves', () => {
+  const MiB = 1024 * 1024;
+  const old32 = ['--max-old-space-size=32'];
+  const cases = [
+    [old32, '--max-semi-space-size=0'], [old32, '--max-semi-space-size=33'], [old32, '--max-semi-space-size=100'],
+    [old32, '--max-semi-space-size=129'], [old32, '--max-semi-space-size=513'], [old32, '--max-semi-space-size=1000'],
+    [old32, '--max-semi-space-size=64 --max-semi-space-size=0'], [old32, '--max-semi-space-size=64 --max-semi-space-size=-5'],
+    // A command-line flag wins over NODE_OPTIONS.
+    [[...old32, '--max-semi-space-size=1'], '--max-semi-space-size=64'],
+    [[...old32, '--max-semi-space-size=64'], '--max-semi-space-size=1'],
+  ];
+  for (const [execArgv, nodeOptions] of cases) {
+    const { limit, semi } = childHeap(execArgv, nodeOptions);
+    assert.equal(limit, (32 + 3 * semi) * MiB, `${execArgv.join(' ')} NODE_OPTIONS=${nodeOptions}: semi ${semi}`);
+  }
+});
+
 function childReadCap(nodeOptions) {
   const probe = `import('${pathToFileURL(join(root, 'scripts', 'lib', 'hook-stdin.js')).href}').then((m) => console.log(m.readCapBytes()))`;
   const out = spawnSync(process.execPath, ['-e', probe], { encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: nodeOptions } });
   return Number(out.stdout);
 }
 
-function emptyObjectsWithEmail(bytes, twoByte = false) {
+// An array of `unit` values with one email at the end, about `bytes` long: the shapes that ran the hook out of memory.
+function filledWithEmail(bytes, unit = '{}', email = '"a@b.co"') {
   const head = '{"tool_name":"mcp__x__crashlytics_get_issue","tool_response":[';
-  const tail = twoByte ? '"a@b.co €"]}' : '"a@b.co"]}';
-  const count = Math.max(0, Math.floor((bytes - head.length - tail.length - 16) / 3));
-  return `${head}${'{},'.repeat(count)}${tail}`;
+  const tail = `${email}]}`;
+  const count = Math.max(0, Math.floor((bytes - head.length - tail.length - 16) / (unit.length + 1)));
+  return `${head}${`${unit},`.repeat(count)}${tail}`;
+}
+
+const ADVERSARIAL_SHAPES = { emptyObjects: ['{}'], twoByte: ['{}', '"a@b.co €"'], nestedObjects: ['[{}]'] };
+
+function assertWithheldOrRedacted(nodeOptions) {
+  const cap = childReadCap(nodeOptions);
+  for (const [name, [unit, email]] of Object.entries(ADVERSARIAL_SHAPES)) {
+    const input = filledWithEmail(Math.max(cap, 64), unit, email);
+    const result = spawnSync(process.execPath, [cliPath], { input, encoding: 'utf8', maxBuffer: 64 << 20, env: { ...process.env, NODE_OPTIONS: nodeOptions } });
+    const label = `${nodeOptions} cap ${cap} ${name}`;
+    assert.equal(result.status, 0, `${label}: ${result.stderr.slice(-200)}`);
+    assert.ok(result.stdout.length > 0, `${label}: empty stdout`);
+    assert.ok(result.stdout.length <= 2 * input.length + 1024, `${label}: ${result.stdout.length} bytes for ${input.length}`);
+    assert.ok(!result.stdout.includes('a@b.co'), label);
+  }
 }
 
 test('tiny or inflated heaps withhold adversarial input just below the cap instead of crashing', () => {
   for (const nodeOptions of ['--max-old-space-size=16', '--max-old-space-size=32', '--max-old-space-size=32 --max-semi-space-size=64']) {
-    const cap = childReadCap(nodeOptions);
-    for (const twoByte of [false, true]) {
-      const input = emptyObjectsWithEmail(Math.max(cap, 64), twoByte);
-      const result = spawnSync(process.execPath, [cliPath], { input, encoding: 'utf8', maxBuffer: 64 << 20, env: { ...process.env, NODE_OPTIONS: nodeOptions } });
-      assert.equal(result.status, 0, `${nodeOptions} cap ${cap}: ${result.stderr.slice(-200)}`);
-      assert.ok(result.stdout.length > 0, `${nodeOptions}: empty stdout`);
-      assert.ok(!result.stdout.includes('a@b.co'), nodeOptions);
-    }
+    assertWithheldOrRedacted(nodeOptions);
   }
+});
+
+test('a semi-space flag that is not a power of two, or is 0, still withholds adversarial input just below the cap', () => {
+  for (const semi of [0, 33, 100, 513, 1000]) assertWithheldOrRedacted(`--max-old-space-size=32 --max-semi-space-size=${semi}`);
+  assertWithheldOrRedacted('--max-old-space-size=64 --max-semi-space-size=129');
 });
 
 test('a small heap limit lowers the cap so an adversarial input is withheld instead of crashing the hook', () => {
