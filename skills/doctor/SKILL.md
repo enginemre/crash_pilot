@@ -30,7 +30,7 @@ References (read when you can; the essentials are repeated below):
 ### Can you ask the user?
 
 - `AskUserQuestion` is in your tool list: use it for the app choice (step 2) and the config consent (step 7).
-- It is not (headless `claude -p`, evals, CI): do not choose an app, do not assume consent, write nothing. Run steps 1, 3, 4 and 6, skip 5 and 7, and end with the report: Selected app ⚠️ "none selected", one Details line listing the choosable apps with their appIds, and the To do item "Choose an app: run `/crashpilot:doctor` in an interactive session".
+- It is not (headless `claude -p`, evals, CI): do not choose an app, do not assume consent, write nothing. A saved `apps.<platform>` still counts (step 2) and gets step 5. For each platform without one, skip steps 5 and 7: Selected app ⚠️ "none selected", one Details line listing the choosable apps with their appIds, and the To do item "Choose an app: run `/crashpilot:doctor` in an interactive session".
 
 ## Step 1: Discovery
 
@@ -40,7 +40,11 @@ Run it exactly in this form, quotes included; the skill pre-approves only this c
 node "${CLAUDE_PLUGIN_ROOT}/scripts/discovery.js" "<root>"
 ```
 
-The output schema is `${CLAUDE_PLUGIN_ROOT}/docs/reference/discovery-output.md`. Values from it are `script`. Keep its `warnings[]` for the report.
+The output schema is `${CLAUDE_PLUGIN_ROOT}/docs/reference/discovery-output.md`. Values from it are `script`. Every `warnings[]` entry reaches the report:
+- `<config file>: <reason>` for a `google-services.json` or plist (unreadable, unparseable, no client with app id and package name): that app may be missing, so Apps is ⚠️, never ✅, with one Details line per file.
+- `.crashpilot.json: <reason>`, or a `.crashpilot.json` that exists but `config` is `null` (invalid JSON): Config ⚠️ with the reason in Details. An `apps.<platform>` value it rejected is not a saved choice.
+- Skipped worktrees, build-time copies and missing flavor configs: handled in step 2.
+- Any other warning: one Details line.
 
 **Fallback.** If Bash is unavailable, the call is denied, or it exits non-zero, discover with read-only Bash `find`, `grep`, `ls` and Read (Glob/Grep only if they are in your tool list). The Apps row becomes ⚠️ "found by reading files; discovery.js could not run (<reason>)". Skip `build`, `.gradle`, `Pods`, `DerivedData`, `node_modules`, `.git` and `.claude`, and any subdirectory with its own `.git` entry unless that `.git` file points into `.git/modules/` (a submodule). Every value is `inferred`.
 
@@ -66,17 +70,18 @@ Flutter (`pubspec.yaml`), React Native (`package.json` with `react-native`) or K
 - A build-time-copy plist warning (`same app as <path>`) is not an entry.
 - For every `declaredFlavors[]` entry with `hasConfig: false` (fallback: a Gradle flavor with no config file), read the module's `plugins {}` and the flavor block:
   - Test, library or dynamic-feature module, or a flavor whose variants get their config from another dimension's or a build type's `src/` dir: not an entry; at most one Details line "no own config needed".
-  - Otherwise it is a **CI-injected flavor**, and always its own entry: label `<flavor> — paste appId`, description "config not in repo; choose Other and paste its appId". Never leave it out or call it "not listed". Do not search git-ignored files, worktrees, CI scripts or secrets for its config.
+  - Otherwise it is a **CI-injected flavor**, and always its own entry: label `<flavor> — paste appId`, description "config not in repo (<applicationId>); choose Other and paste its appId" (leave out the parenthesis when `applicationId` is unknown). Never leave it out or call it "not listed". Do not search git-ignored files, worktrees, CI scripts or secrets for its config.
 - Skipped nested worktrees or repositories (`warnings[]`): not entries; at most one Details line.
 
-**Saved choice.** If `.crashpilot.json` has `apps.<platform>`, use it and do not ask for that platform.
+**Saved choice.** A valid `apps.<platform>` in `.crashpilot.json` is the selection, in interactive and non-interactive runs: Selected app ✅ "saved in .crashpilot.json", step 5 reads it, Config ✅, no "choose an app" To do. Do not ask for that platform; the user changes it by editing the file.
 
 **Ask** (interactive only) before step 4, so the choice survives a sign-in failure. One AskUserQuestion call, one question per platform without a saved app. Each question has at most 4 options; the tool adds "Other" itself, where a pasted appId or a number goes.
 - Up to 3 entries: one option per entry, plus `Skip <platform>`.
 - 4 or more entries: put a compact numbered list in the question text (`1. dev — 1:…:android:…`), options `Skip <platform>` and `None of these`, and ask for the number or a pasted appId under Other. Still in the dialog, never as plain text.
-- A pasted appId is `user`. `Skip <platform>` or `None of these` is an answer: no app for that platform (Selected app ⚠️ "skipped"), no re-ask, no To do item.
+- The user picks a CI-injected entry (its option, or its number under Other) without pasting an appId: ask one follow-up AskUserQuestion, "Paste the `<flavor>` appId (`1:<projectNumber>:android:<hash>`) using Other", options `Skip <flavor>` / `Choose another app`. `Choose another app` repeats the app question once. Never ask in plain text. Dismissed: as below.
+- A pasted appId is `user`. `Skip <platform>`, `Skip <flavor>` or `None of these` is an answer: no app for that platform (Selected app ⚠️ "skipped"), no re-ask, no To do item.
 
-**Dismissed or rejected dialog.** This is not a permission denial and not an answer. Continue with steps 3, 4 and 6. Right before the final report, ask once more, only for the platforms still open. If an app is chosen then, run step 5 (when signed in) and step 7 for it before the report. Dismissed again: Selected app ⚠️ "none selected", To do "Choose an app: run `/crashpilot:doctor` again".
+**Dismissed or rejected dialog.** This is not a permission denial and not an answer, even when the tool result says to stop: stop asking, not checking. Continue with steps 3, 4 and 6. Right before the final report, ask once more, only for the platforms still open. If an app is chosen then, run step 5 (when signed in) and step 7 for it before the report. Dismissed again: Selected app ⚠️ "none selected", To do "Choose an app: run `/crashpilot:doctor` again".
 
 **Every run asks.** Each `/crashpilot:doctor` invocation asks again while `.crashpilot.json` has no `apps.<platform>`, whatever happened in earlier runs of this conversation.
 
@@ -123,6 +128,8 @@ Needs the chosen app and a sign-in. Missing: ⏭️ "needs an app choice" or "ne
 
 **Scope.** Android: minified, non-debug build types, per app module. iOS: the Release configuration. Discovery flags are unscoped hints: read the Gradle or `project.pbxproj` lines yourself whenever there is more than one Android app module, `debugInformationFormats` is empty or has several values, `symbolUpload.<platform>` is `null`, or `runScriptSource` is a script. Record `file:line` for the report's Details.
 
+**Evidence before an `inferred` ✅.** When `runScriptSource` is a script rather than a `project.pbxproj`, open it and find its `Crashlytics/run` or `upload-symbols` marker line; the same for a Fastlane or CI upload. ✅ only after you have seen that line; otherwise ⚠️ "could not verify". Its `file:line` goes in Details as the row's evidence line.
+
 ⚠️ "could not verify" (not ❌), with what to check, when the files you can read do not settle it: `symbolUpload.<platform>` is `null` and reading did not settle it, or iOS settings live in an `.xcconfig` (`baseConfigurationReference`) or a generated, gitignored project (XcodeGen `project.yml`, Tuist `Project.swift`).
 
 **Android**, per app module, first matching row wins:
@@ -143,7 +150,7 @@ Manual upload alternative: `./gradlew uploadCrashlyticsMappingFile<Variant>` (fo
 | Condition | Status and fix |
 | --- | --- |
 | No `dwarf-with-dsym` for Release | ❌ set `DEBUG_INFORMATION_FORMAT = dwarf-with-dsym` for Release |
-| No Run Script, but Fastlane or CI uploads dSYMs | ✅ (`inferred`) |
+| No Run Script, but Fastlane or CI uploads dSYMs | ✅ (`inferred`; evidence line in Details) |
 | No Run Script and no Fastlane or CI upload | ⚠️ add a Run Script calling `"${BUILD_DIR%/Build/*}/SourcePackages/checkouts/firebase-ios-sdk/Crashlytics/run"` (SwiftPM) or `"${PODS_ROOT}/FirebaseCrashlytics/run"` (CocoaPods); upload missed dSYMs with `upload-symbols -gsp <GoogleService-Info.plist> -p ios <dSYMs>` |
 | Both present | ✅ |
 
@@ -157,11 +164,11 @@ Ask only when an app was chosen in step 2, whatever the sign-in result. One AskU
 { "apps": { "android": "<chosen Android appId>", "ios": "<chosen iOS appId>" } }
 ```
 
-Config row: saved, or an existing valid file with `apps`: ✅. No app chosen: ⏭️ "needs an app choice". `Don't save` or dismissed: ⚠️ "not saved", no re-ask, no To do item.
+Config row (per platform): saved, or an existing valid file with `apps.<platform>`: ✅. A file with warnings or invalid JSON (step 1): ⚠️ with the reason. Otherwise, no app chosen: ⏭️ "needs an app choice". `Don't save` or dismissed: ⚠️ "not saved", no re-ask, no To do item.
 
 ## Output
 
-Print exactly this and nothing else: no preamble, no text after it. Write the labels and Result text in the user's conversation language; keep icons, commands, code and appIds verbatim. The example is English:
+Print exactly this shape (plus To do and Details when needed) and nothing else: no preamble, no text after it. Write the labels and Result text in the user's conversation language; keep icons, commands, code and appIds verbatim. The example is English:
 
 ```markdown
 ### CrashPilot doctor · <root folder name>
@@ -179,13 +186,16 @@ Print exactly this and nothing else: no preamble, no text after it. Write the la
 
 **To do**
 1. `npx -y firebase-tools@latest login`, then reconnect `firebase` in `/mcp`, then run `/crashpilot:doctor` again.
+
+**Details**
+- Skipped 1 nested git worktree: `<path>`
 ```
 
-**Table.** Always these 8 rows in this order. When the repo has both Android and iOS, Selected app, Real read, Symbol upload and Test stack get `Android:` / `iOS:` prefixes in the cell, or two rows each. Result cells are short (aim for 60 characters or less), with no file paths. Status icons: ✅ verified · ⚠️ works with a caveat, or could not verify (say why) · ❌ verified broken · ⏭️ not run because a prerequisite is missing (say which).
+**Table.** Always these 8 checks in this order. When the repo has both Android and iOS, Apps, Selected app, Real read, Symbol upload, Test stack and Config each get one row per platform (`Selected app · Android`, `Selected app · iOS`), one status icon per row; never put two platforms in one cell. Firebase MCP and Sign-in stay single rows. A single-platform repo keeps the 8 rows. Result cells are short (aim for 60 characters or less), with no file paths. Status icons: ✅ verified · ⚠️ works with a caveat, or could not verify (say why) · ❌ verified broken · ⏭️ not run because a prerequisite is missing (say which).
 
 **To do.** Numbered, only for ⚠️/❌/⏭️ rows the user can act on, most blocking first, one line each with the exact command or a pointer to the Details snippet. Omit the section when nothing is actionable.
 
-**Details** (optional, after To do). Only for ⚠️/❌ rows, at most one line each, with `file:line` and the provenance when it is `inferred` or `user`. A long fix snippet (Gradle block, Xcode run script) goes here in one fenced block per platform, only when that row is ⚠️/❌. Skipped nested worktrees, build-time-copy plists, no-own-config flavors and "no active project" get at most one short line each.
+**Details** (after To do, omitted when empty). For ⚠️/❌ rows and for the evidence of an `inferred` ✅: at most one line each, with `file:line` and the provenance when it is `inferred` or `user`. A long fix snippet (Gradle block, Xcode run script) goes here in one fenced block per platform, only when that row is ⚠️/❌. Plus these one-liners even when every row is ✅: skipped nested worktrees, build-time-copy plists, no-own-config flavors, "no active project", and any other discovery warning.
 
 ## Common mistakes
 
@@ -205,4 +215,7 @@ Print exactly this and nothing else: no preamble, no text after it. Write the la
 | Retrying a denied command in another form | Use the fallback, or report "could not verify" |
 | ⚠️ for `mappingFileUploadEnabled` "unset" | The plugin default uploads mapping for minified builds: ✅ |
 | Advice from discovery flags alone | Read the Gradle or pbxproj lines first when scope is unclear |
+| ✅ from an external run script or CI upload you did not open | Find the marker line first; quote it in Details |
+| Apps ✅ when a config file failed to parse | Apps ⚠️, one Details line per file |
+| "Choose an app" when `.crashpilot.json` already has `apps.<platform>` | The saved app is the selection, also in headless runs |
 | ⚠️ "no Run Script" without checking Fastlane and CI | Look for `upload_symbols_to_crashlytics` or `upload-symbols` there first |
