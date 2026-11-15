@@ -24,15 +24,22 @@ function nextPowerOfTwo(n) {
 }
 
 // Measured on Node 26: V8 rounds a positive value up to a power of two, takes 0 as "use the default" and ignores a
-// negative value. Node refuses to start on any other value, so treating it as the default changes nothing.
+// negative value. Node refuses to start on any other value once its quotes are stripped (see nodeFlags), so treating
+// it as the default changes nothing.
 function semiSpaceFromFlag(raw, previous) {
   if (/^-\d+$/.test(raw)) return previous;
   const value = /^\+?\d+$/.test(raw) ? Number(raw) : 0;
   return value > 0 ? nextPowerOfTwo(value) : DEFAULT_SEMI_SPACE_MIB;
 }
 
+// Node drops every double quote in NODE_OPTIONS, so `"--max-semi-space-size=100"` and `--max-semi-space-size=1""00`
+// both set 100.
+function nodeFlags() {
+  return [(process.env.NODE_OPTIONS ?? '').replaceAll('"', ''), ...process.execArgv].join(' ');
+}
+
 /** The semi-space size V8 uses, in MiB, from the node flags: the last one wins, and the command line wins over NODE_OPTIONS. */
-export function semiSpaceMiB(flags = [process.env.NODE_OPTIONS ?? '', ...process.execArgv].join(' ')) {
+export function semiSpaceMiB(flags = nodeFlags()) {
   let semi = DEFAULT_SEMI_SPACE_MIB;
   for (const match of flags.matchAll(SEMI_SPACE_FLAG)) semi = semiSpaceFromFlag(match[1], semi);
   return semi;

@@ -128,6 +128,8 @@ test('the parsed semi-space size matches the young generation V8 actually reserv
     // A command-line flag wins over NODE_OPTIONS.
     [[...old32, '--max-semi-space-size=1'], '--max-semi-space-size=64'],
     [[...old32, '--max-semi-space-size=64'], '--max-semi-space-size=1'],
+    // Node strips double quotes anywhere in NODE_OPTIONS.
+    [old32, '"--max-semi-space-size=100"'], [old32, '--max-semi-space-size="100"'], [old32, '--max-semi-space-size=1""00'],
   ];
   for (const [execArgv, nodeOptions] of cases) {
     const { limit, semi } = childHeap(execArgv, nodeOptions);
@@ -173,6 +175,14 @@ test('tiny or inflated heaps withhold adversarial input just below the cap inste
 test('a semi-space flag that is not a power of two, or is 0, still withholds adversarial input just below the cap', () => {
   for (const semi of [0, 33, 100, 513, 1000]) assertWithheldOrRedacted(`--max-old-space-size=32 --max-semi-space-size=${semi}`);
   assertWithheldOrRedacted('--max-old-space-size=64 --max-semi-space-size=129');
+});
+
+test('a double-quoted semi-space flag in NODE_OPTIONS still withholds adversarial input just below the cap', () => {
+  for (const nodeOptions of ['--max-old-space-size=32 "--max-semi-space-size=100"',
+    '--max-old-space-size=32 "--max-semi-space-size=64"', '--max-old-space-size=32 --max-semi-space-size="64"',
+    '"--max-semi-space-size=64" --max-old-space-size=64']) {
+    assertWithheldOrRedacted(nodeOptions);
+  }
 });
 
 test('a small heap limit lowers the cap so an adversarial input is withheld instead of crashing the hook', () => {
