@@ -45,7 +45,7 @@ The output schema is `${CLAUDE_PLUGIN_ROOT}/docs/reference/discovery-output.md`.
 | Find | Extract |
 | --- | --- |
 | `**/google-services.json` | **One app per `client[]` entry**, not per file: `client_info.mobilesdk_app_id` (appId) and `client_info.android_client_info.package_name`. Module = the Gradle module dir. Variant = `<v>` in `<module>/src/<v>/`, or `null` for the module root. |
-| `productFlavors { }` in `build.gradle(.kts)` | Flavor names (`name { }`, `create("name")`, `register("name")`) and their literal `applicationId`. A flavor has a config when `<module>/src/<flavor>/google-services.json` or `<module>/google-services.json` exists. |
+| `productFlavors { }` in `build.gradle(.kts)` | Flavor names (`name { }`, `create("name")`, `register("name")`) and their literal `applicationId`. A flavor has a config when `<module>/google-services.json`, a `src/` dir naming it (`<flavor>`, `<flavor>Release`, `<flavor>/<x>`), or a build-type dir (`src/debug/`) holds one. Skip test and library modules. |
 | `**/GoogleService-Info.plist` | `GOOGLE_APP_ID` (appId) and `BUNDLE_ID`. Variant = the parent directory name when there is more than one plist. |
 | `*.xcodeproj`, `*.xcworkspace` | Xcode containers. |
 | `build.gradle(.kts)`, `gradle/libs.versions.toml` | Crashlytics Gradle plugin (`com.google.firebase.crashlytics`), `isMinifyEnabled`/`minifyEnabled` outside `debug`, `mappingFileUploadEnabled`, test dependencies. |
@@ -70,7 +70,12 @@ Show every app. Never drop or merge rows:
 
 Write a `null` variant as `(default)`.
 
-**Flavors without a config.** For every `declaredFlavors[]` entry with `hasConfig: false` (fallback: a Gradle flavor with no config file), add a row: platform android, appId "not in repo (likely CI-injected)", package = the flavor's `applicationId` if known, module, variant = the flavor, config file "—". It is a choosable row: the user may paste its appId (label it `user`) or skip it. Do not search git-ignored files, worktree copies, CI scripts or secrets for it.
+**Flavors without a config.** For every `declaredFlavors[]` entry with `hasConfig: false` (fallback: a Gradle flavor with no config file), first read the module's `plugins {}` and the flavor block (`inferred`):
+
+- The module is a test, library or dynamic-feature module, or the flavor belongs to a dimension whose variants get their config from another dimension's or a build type's `src/` dir: one line, "`<module>` flavor `<flavor>`: no own config needed (<reason>)". No row.
+- Otherwise add a row: platform android, appId "not in repo (likely CI-injected)", package = the flavor's `applicationId` if known, module, variant = the flavor, config file "—". It is a choosable row: the user may paste its appId (label it `user`) or skip it.
+
+Do not search git-ignored files, worktree copies, CI scripts or secrets for the missing config.
 
 **Skipped directories.** If `warnings[]` has `skipped nested git worktree` or `skipped nested git repository` entries, say so in one line ("skipped N nested worktrees/repositories: <paths>"). They are not apps.
 
@@ -189,7 +194,7 @@ Include only the platforms the user chose. No choice or no consent: write nothin
 
 ✅ ran and verified. ⚠️ works with a caveat, or could not verify (say why). ❌ verified broken or missing.
 
-Under the checklist, one ⚠️ notice per flavor without a config in the repo: "`<module>` flavor `<flavor>`: no google-services.json in the repo (likely CI-injected); appId pasted / not given".
+Under the checklist, one ⚠️ notice per CI-injected flavor row from step 2: "`<module>` flavor `<flavor>`: no google-services.json in the repo (likely CI-injected); appId pasted / not given".
 
 4. Non-interactive only: end with "Choose an app to continue:" followed by the numbered app list. Then stop.
 

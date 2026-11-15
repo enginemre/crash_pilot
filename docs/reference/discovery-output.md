@@ -82,6 +82,8 @@ iOS entry:
 
 One entry per flavor declared in a `productFlavors { }` block of a `build.gradle` or `build.gradle.kts`, comments stripped. Entries follow the build file's path order, then declaration order.
 
+Build files that apply a test or library plugin are skipped, because those modules mirror the app's flavors but never own a `google-services.json`. Detected references: `id(...)`, `alias(...)` and `apply plugin:` whose plugin id or catalog alias ends in `android.test` or `android.library`, or contains one of them followed by a dot. Examples: `com.android.test`, `com.android.library`, `libs.plugins.android.library`, `libs.plugins.<org>.android.library`. Modules are not required to apply `com.android.application`, so app modules set up by a convention plugin still count.
+
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `platform` | `"android"` | Discriminator. |
@@ -89,18 +91,31 @@ One entry per flavor declared in a `productFlavors { }` block of a `build.gradle
 | `flavor` | string | Flavor name. |
 | `applicationId` | string or null | Literal `applicationId` set in the flavor block; `null` when absent or built from a variable or template. |
 | `applicationIdSuffix` | string or null | Literal `applicationIdSuffix` set in the flavor block, as written. The full id is not computed. |
+| `dimension` | string or null | Literal `dimension` set in the flavor block; `null` when absent or not a literal. |
 | `buildFile` | string | POSIX path of the build file relative to `root`. |
-| `hasConfig` | boolean | `true` when `<module>/src/<flavor>/google-services.json` or `<module>/google-services.json` exists in the scanned files. |
+| `hasConfig` | boolean | `true` when a `google-services.json` in the scanned files serves the flavor; see [Config coverage](#config-coverage). |
 
 Recognised declarations inside `productFlavors { }`: `name { }` (Groovy), `create("name") { }`, `register("name") { }` and `maybeCreate("name") { }`, each optionally followed by `.apply`. Blocks named `all`, `configureEach`, `getByName(...)` or `named(...)` declare no flavor and are passed over.
 
 A build file contributes no entries when its `productFlavors` block is unbalanced or contains anything else at the top level, for example an `if` block. Discovery emits nothing rather than guess.
 
+### Config coverage
+
+A flavor's `hasConfig` is `true` when one of these holds, checked against `google-services.json` files under the same module:
+
+1. `<module>/google-services.json` exists. It serves every flavor.
+2. A directory between `<module>/src/` and the file names the flavor: `src/<flavor>/`, a combined variant that starts with it or contains it as a camel-case word (`src/<flavor>Release/`, `src/free<Flavor>Debug/`), or a nested directory (`src/<flavor>/<x>/`, `src/<x>/<flavor>/`).
+3. A config sits directly in `src/<dir>/` where `<dir>` names no declared flavor of the module, for example a build-type directory such as `src/debug/` or `src/release/`. It serves every flavor.
+4. The module has several flavor dimensions, no flavor of this flavor's dimension has a config by rules 2–3, and a flavor of another dimension does. The configs of that other dimension serve every variant built with this flavor.
+
+For rule 4, a flavor without a literal `dimension` belongs to the only named dimension when the module names exactly one. When the module names several, flavors without a literal `dimension` form a group of their own.
+
 For each entry with `hasConfig: false`, `warnings` gets `<module>: flavor '<flavor>' has no google-services.json in the repo (likely injected by CI)`. Discovery never looks in git-ignored files or skipped directories for it.
 
 Limits:
-- A config in `src/<flavor><BuildType>/` or another combined variant directory does not count for the flavor.
-- Library modules that declare flavors get entries and warnings too.
+- Dimensions are read only from literal `dimension` values in the flavor blocks; `flavorDimensions` itself is not parsed.
+- A module with several dimensions and no config at all gets `hasConfig: false` and a warning for every flavor of every dimension.
+- Modules that apply other non-app plugins (for example `com.android.dynamic-feature`) are not skipped.
 
 ## `xcodeProjects[]`
 
@@ -178,6 +193,7 @@ The validated content of `.crashpilot.json`. Field definitions are in [crashpilo
       "flavor": "prod",
       "applicationId": "com.example.shop.prod",
       "applicationIdSuffix": null,
+      "dimension": "env",
       "buildFile": "app/build.gradle.kts",
       "hasConfig": true
     },
@@ -187,6 +203,7 @@ The validated content of `.crashpilot.json`. Field definitions are in [crashpilo
       "flavor": "staging",
       "applicationId": null,
       "applicationIdSuffix": ".staging",
+      "dimension": "env",
       "buildFile": "app/build.gradle.kts",
       "hasConfig": false
     }

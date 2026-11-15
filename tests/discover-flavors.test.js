@@ -236,3 +236,135 @@ test('reports a flavor of the root project with module "."', () => {
   const { declaredFlavors } = run(root);
   assert.deepEqual(declaredFlavors.map((f) => [f.module, f.hasConfig]), [['.', true], ['.', true], ['.', true]]);
 });
+
+const MIRRORED_FLAVORS = `
+    productFlavors {
+        create("development") { dimension = "env" }
+        create("production") { dimension = "env" }
+    }
+`;
+
+test('skips a com.android.test module that mirrors the app flavors', () => {
+  const root = makeTempDir();
+  writeTree(root, 'benchmark/build.gradle.kts', `plugins { id("com.android.test") }\nandroid {${MIRRORED_FLAVORS}}\n`);
+  const { declaredFlavors, warnings } = run(root);
+  assert.deepEqual(declaredFlavors, []);
+  assert.deepEqual(warnings, []);
+});
+
+test('skips library modules applied by id, catalog alias or Groovy apply plugin', () => {
+  const root = makeTempDir();
+  writeTree(root, 'core/build.gradle.kts', `plugins { id("com.android.library") }\nandroid {${MIRRORED_FLAVORS}}\n`);
+  writeTree(root, 'data/build.gradle.kts', `plugins { alias(libs.plugins.android.library) }\nandroid {${MIRRORED_FLAVORS}}\n`);
+  writeTree(root, 'ui/build.gradle', `apply plugin: 'com.android.library'\nandroid {${MIRRORED_FLAVORS}}\n`);
+  writeTree(root, 'macro/build.gradle.kts', `plugins { alias(libs.plugins.android.test) }\nandroid {${MIRRORED_FLAVORS}}\n`);
+  writeTree(root, 'feature/build.gradle.kts', `plugins { alias(libs.plugins.example.android.library) }\nandroid {${MIRRORED_FLAVORS}}\n`);
+  const { declaredFlavors, warnings } = run(root);
+  assert.deepEqual(declaredFlavors, []);
+  assert.deepEqual(warnings, []);
+});
+
+test('still counts an app module applied through a convention plugin', () => {
+  const root = makeTempDir();
+  writeTree(root, 'app/build.gradle.kts', `plugins { alias(libs.plugins.example.android.application) }\nandroid {${MIRRORED_FLAVORS}}\n`);
+  writeConfig(root, 'app/src/development/google-services.json');
+  const { declaredFlavors } = run(root);
+  assert.deepEqual(declaredFlavors.map((f) => [f.module, f.flavor, f.hasConfig]), [
+    ['app', 'development', true],
+    ['app', 'production', false],
+  ]);
+});
+
+const TWO_DIMENSIONS = `
+android {
+    flavorDimensions "env", "tier"
+    productFlavors {
+        dev { dimension "env" }
+        prod { dimension "env" }
+        free { dimension "tier" }
+        paid { dimension "tier" }
+    }
+}
+`;
+
+test('a secondary dimension is served by the configs of the dimension that holds them', () => {
+  const root = makeTempDir();
+  writeTree(root, 'app/build.gradle', TWO_DIMENSIONS);
+  writeConfig(root, 'app/src/dev/google-services.json');
+  writeConfig(root, 'app/src/prod/google-services.json');
+  const { declaredFlavors, warnings } = run(root);
+  assert.deepEqual(declaredFlavors.map((f) => [f.flavor, f.dimension, f.hasConfig]), [
+    ['dev', 'env', true],
+    ['prod', 'env', true],
+    ['free', 'tier', true],
+    ['paid', 'tier', true],
+  ]);
+  assert.deepEqual(warnings, []);
+});
+
+test('with several dimensions, still warns for a flavor whose dimension siblings have configs', () => {
+  const root = makeTempDir();
+  writeTree(root, 'app/build.gradle', TWO_DIMENSIONS);
+  writeConfig(root, 'app/src/dev/google-services.json');
+  const { declaredFlavors, warnings } = run(root);
+  assert.deepEqual(declaredFlavors.map((f) => [f.flavor, f.hasConfig]), [
+    ['dev', true], ['prod', false], ['free', true], ['paid', true],
+  ]);
+  assert.deepEqual(warnings, [
+    "app: flavor 'prod' has no google-services.json in the repo (likely injected by CI)",
+  ]);
+});
+
+test('a flavor without a dimension joins the only named dimension', () => {
+  const root = makeTempDir();
+  writeTree(root, 'app/build.gradle', `
+android {
+    flavorDimensions "env"
+    productFlavors {
+        dev { dimension "env" }
+        prod { applicationId "com.example.crashpilot" }
+    }
+}
+`);
+  writeConfig(root, 'app/src/dev/google-services.json');
+  const { declaredFlavors } = run(root);
+  assert.deepEqual(declaredFlavors.map((f) => [f.flavor, f.dimension, f.hasConfig]), [
+    ['dev', 'env', true],
+    ['prod', null, false],
+  ]);
+});
+
+test('configs in build-type dirs serve every flavor', () => {
+  const root = makeTempDir();
+  writeTree(root, 'app/build.gradle', GROOVY_FLAVORS);
+  writeConfig(root, 'app/src/debug/google-services.json');
+  writeConfig(root, 'app/src/release/google-services.json');
+  const { declaredFlavors, warnings } = run(root);
+  assert.deepEqual(declaredFlavors.map((f) => f.hasConfig), [true, true, true]);
+  assert.deepEqual(warnings, []);
+});
+
+test('combined and nested variant dirs count for the flavor they name', () => {
+  const root = makeTempDir();
+  writeTree(root, 'app/build.gradle', GROOVY_FLAVORS);
+  writeConfig(root, 'app/src/developmentDebug/google-services.json');
+  writeConfig(root, 'app/src/stage/release/google-services.json');
+  const { declaredFlavors, warnings } = run(root);
+  assert.deepEqual(declaredFlavors.map((f) => [f.flavor, f.hasConfig]), [
+    ['development', true], ['stage', true], ['production', false],
+  ]);
+  assert.deepEqual(warnings, [
+    "app: flavor 'production' has no google-services.json in the repo (likely injected by CI)",
+  ]);
+});
+
+test('a build-type dir nesting a flavor dir counts for that flavor only', () => {
+  const root = makeTempDir();
+  writeTree(root, 'app/build.gradle', TWO_DIMENSIONS);
+  writeConfig(root, 'app/src/release/prod/google-services.json');
+  writeConfig(root, 'app/src/freeDevDebug/google-services.json');
+  const { declaredFlavors } = run(root);
+  assert.deepEqual(declaredFlavors.map((f) => [f.flavor, f.hasConfig]), [
+    ['dev', true], ['prod', true], ['free', true], ['paid', false],
+  ]);
+});

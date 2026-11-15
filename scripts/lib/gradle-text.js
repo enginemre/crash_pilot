@@ -77,6 +77,7 @@ function stringAssignment(property) {
 
 const APPLICATION_ID = stringAssignment('applicationId');
 const APPLICATION_ID_SUFFIX = stringAssignment('applicationIdSuffix');
+const DIMENSION = stringAssignment('dimension');
 
 /** Literal string assigned to a property; null when absent or interpolated. */
 function readLiteral(body, pattern) {
@@ -101,6 +102,7 @@ function toFlavor(name, block) {
     name,
     applicationId: readLiteral(block, APPLICATION_ID),
     applicationIdSuffix: readLiteral(block, APPLICATION_ID_SUFFIX),
+    dimension: readLiteral(block, DIMENSION),
   };
 }
 
