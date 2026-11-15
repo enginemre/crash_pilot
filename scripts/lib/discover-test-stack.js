@@ -1,5 +1,6 @@
 import { posix } from 'node:path';
 import { readCapped } from './read-capped.js';
+import { readAll as readAllFiles, sortedUnique } from './files.js';
 import { normalizeCatalogEntries, stripGradleComments } from './gradle-text.js';
 
 const ANDROID_BUILD_FILES = ['build.gradle', 'build.gradle.kts', 'libs.versions.toml'];
@@ -15,10 +16,6 @@ const LIBRARY_MARKERS = {
   robolectric: 'org.robolectric',
   truth: 'com.google.truth',
 };
-
-function sortedUnique(values) {
-  return [...new Set(values)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-}
 
 function matchesMarker(marker, text) {
   return marker instanceof RegExp ? marker.test(text) : text.includes(marker);

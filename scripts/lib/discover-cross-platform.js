@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import { readCapped } from './read-capped.js';
+import { GRADLE_BUILD_NAMES } from './files.js';
 
-const GRADLE_FILES = ['build.gradle.kts', 'build.gradle'];
 const KMP_MARKERS = [
   'kotlin("multiplatform")',
   'org.jetbrains.kotlin.multiplatform',
@@ -43,6 +43,6 @@ export function detectCrossPlatform(root, files) {
   return {
     flutter: anyFileMatches(root, filesNamed(files, ['pubspec.yaml']), isFlutterPubspec),
     reactNative: anyFileMatches(root, filesNamed(files, ['package.json']), declaresReactNative),
-    kmp: anyFileMatches(root, filesNamed(files, GRADLE_FILES), declaresKmp),
+    kmp: anyFileMatches(root, filesNamed(files, GRADLE_BUILD_NAMES), declaresKmp),
   };
 }

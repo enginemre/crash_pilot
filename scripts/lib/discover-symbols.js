@@ -1,19 +1,15 @@
 import { posix } from 'node:path';
-import { MAX_PBXPROJ_BYTES, readCapped } from './read-capped.js';
+import { MAX_PBXPROJ_BYTES } from './read-capped.js';
+import { GRADLE_BUILD_NAMES, compareText, isGradleBuildFile, readAll } from './files.js';
 import { removeDebugBlocks, stripGradleComments } from './gradle-text.js';
 import { findRunScriptSource } from './ios-run-script.js';
 import { compareConfigEntries, listDebugFormatsByConfig } from './ios-build-configs.js';
 
-const GRADLE_FILES = ['build.gradle', 'build.gradle.kts'];
 const PLUGIN_MARKERS = ['com.google.firebase.crashlytics', 'libs.plugins.firebase.crashlytics'];
 const MINIFY_ENABLED = /\b(?:isMinifyEnabled|minifyEnabled)\s*(?:=\s*)?true\b/;
 const MAPPING_TRUE = /\bmappingFileUploadEnabled\s*(?:=\s*)?true\b/;
 const MAPPING_FALSE = /\bmappingFileUploadEnabled\s*(?:=\s*)?false\b/;
 const DEBUG_FORMAT = /DEBUG_INFORMATION_FORMAT\s*=\s*"?([\w-]+)"?\s*;/g;
-
-function readAll(root, files, maxBytes) {
-  return files.map((file) => readCapped(root, file, maxBytes) ?? '');
-}
 
 function readGradle(root, files) {
   return readAll(root, files).map(stripGradleComments);
@@ -32,7 +28,7 @@ function resolveMappingUpload(contents) {
 }
 
 function detectAndroid(root, files) {
-  const gradleFiles = files.filter((file) => GRADLE_FILES.includes(posix.basename(file)));
+  const gradleFiles = files.filter(isGradleBuildFile);
   if (gradleFiles.length === 0) return null;
   const contents = readGradle(root, gradleFiles);
   const releaseContents = contents.map(removeDebugBlocks);
@@ -44,7 +40,7 @@ function detectAndroid(root, files) {
 }
 
 function sortStrings(values) {
-  return values.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return values.sort(compareText);
 }
 
 function extractDebugFormats(content) {

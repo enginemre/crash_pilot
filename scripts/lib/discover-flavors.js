@@ -1,8 +1,8 @@
 import { posix } from 'node:path';
 import { readCapped } from './read-capped.js';
+import { isGradleBuildFile } from './files.js';
 import { parseProductFlavors, stripGradleComments } from './gradle-text.js';
 
-const GRADLE_BUILD_FILE = /(?:^|\/)build\.gradle(?:\.kts)?$/;
 const CONFIG_NAME = 'google-services.json';
 const PLUGIN_REFERENCE = /\bid\s*\(?\s*["']([\w.-]+)["']|\balias\s*\(\s*(libs\.plugins\.[\w.]+)\s*\)|\bapply\s+plugin\s*:\s*["']([\w.-]+)["']/g;
 const NON_APP_ANDROID_PLUGIN = /(?:^|\.)android\.(?:test|library)(?:\.|$)/;
@@ -104,7 +104,7 @@ function missingConfigWarning({ module, flavor }) {
 export function discoverDeclaredFlavors(root, files) {
   const fileSet = new Set(files);
   const declaredFlavors = files
-    .filter((file) => GRADLE_BUILD_FILE.test(file))
+    .filter((file) => isGradleBuildFile(file))
     .flatMap((buildFile) => toDeclaredFlavors(root, buildFile, files, fileSet));
   const warnings = declaredFlavors.filter((f) => !f.hasConfig).map(missingConfigWarning);
   return { declaredFlavors, warnings };

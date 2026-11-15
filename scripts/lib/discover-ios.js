@@ -1,5 +1,6 @@
 import { posix } from 'node:path';
 import { readCappedBuffer } from './read-capped.js';
+import { compareText } from './files.js';
 
 const PLIST_NAME = /^GoogleService-Info(?:[-_]([A-Za-z0-9._-]+))?\.plist$/;
 const BINARY_PLIST_MAGIC = 'bplist00';
@@ -61,11 +62,6 @@ function readIdentity(root, configPath) {
   const bundleId = readPlistString(xml, 'BUNDLE_ID');
   if (!appId || !bundleId) throw new Error('missing GOOGLE_APP_ID or BUNDLE_ID');
   return { appId, bundleId };
-}
-
-function compareText(a, b) {
-  if (a < b) return -1;
-  return a > b ? 1 : 0;
 }
 
 function findXcodeProjects(files) {

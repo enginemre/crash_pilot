@@ -1,10 +1,10 @@
 import { posix } from 'node:path';
 import { readCapped } from './read-capped.js';
+import { GRADLE_BUILD_NAMES, compareText } from './files.js';
 
 const CONFIG_NAME = 'google-services.json';
 // `<module>/src/<variant>/<file>`, or `src/<variant>/<file>` for a single-module project at the root.
 const VARIANT_PATTERN = /^(?:(.*)\/)?src\/([^/]+)\/[^/]+$/;
-const BUILD_FILE_NAMES = ['build.gradle', 'build.gradle.kts'];
 
 function isConfigFile(file) {
   return file === CONFIG_NAME || file.endsWith(`/${CONFIG_NAME}`);
@@ -12,7 +12,7 @@ function isConfigFile(file) {
 
 function hasBuildFile(dir, fileSet) {
   const prefix = dir === '.' ? '' : `${dir}/`;
-  return BUILD_FILE_NAMES.some((name) => fileSet.has(`${prefix}${name}`));
+  return GRADLE_BUILD_NAMES.some((name) => fileSet.has(`${prefix}${name}`));
 }
 
 /** Nearest ancestor of the config (its own dir included) holding a Gradle build file; else the config's dir. */
@@ -46,7 +46,7 @@ function toApp(client, location) {
 }
 
 function compareApps(a, b) {
-  return a.configPath.localeCompare(b.configPath) || a.packageName.localeCompare(b.packageName);
+  return compareText(a.configPath, b.configPath) || compareText(a.packageName, b.packageName);
 }
 
 export function discoverAndroidApps(root, files) {

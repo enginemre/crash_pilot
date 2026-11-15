@@ -11,14 +11,14 @@ import { detectCrossPlatform } from './lib/discover-cross-platform.js';
 import { detectTestStack } from './lib/discover-test-stack.js';
 import { detectSymbolUpload, symbolUploadWarnings } from './lib/discover-symbols.js';
 import { loadConfig } from './lib/load-config.js';
+import { isGradleBuildFile } from './lib/files.js';
 
 const PREFIX = 'crashpilot-discovery:';
-const GRADLE_BUILD_FILE = /(?:^|\/)build\.gradle(?:\.kts)?$/;
 const ANDROID_PLUGIN = /com\.android\.(?:application|library)|libs\.plugins\.android\.(?:application|library)/;
 
 function hasAndroidGradle(root, files) {
   return files
-    .filter((file) => GRADLE_BUILD_FILE.test(file))
+    .filter(isGradleBuildFile)
     .some((file) => ANDROID_PLUGIN.test(stripGradleComments(readCapped(root, file) ?? '')));
 }
 
