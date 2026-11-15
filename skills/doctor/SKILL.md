@@ -174,9 +174,9 @@ Config row (per platform): saved, or an existing valid file with `apps.<platform
 
 Run it after steps 1–7, the final re-ask of step 2 and any step 5 or 7 that follows it, so the report shows the final state. It needs no consent: it is CrashPilot's own scratch output, git-ignored by construction. Interactive and non-interactive runs both write it.
 
-1. Read `<root>/.crashpilot/.gitignore`. Missing, or its content is not exactly `*`: Write it with the single line `*`, so the directory ignores itself. Never touch the project's own `.gitignore`.
+1. First the `.gitignore`. Read `<root>/.crashpilot/.gitignore`. Missing, or its content is not exactly `*`: Write it with the single line `*`, so the directory ignores itself. Never touch the project's own `.gitignore`. If this Write is denied or fails, stop here: do not write the report, so it never sits in a folder that does not ignore itself. Go to 3.
 2. Read `<root>/.crashpilot/doctor-report.md` (Write refuses to overwrite a file you have not read; a missing file is fine), then Write the new report over it. Write creates the directory.
-3. Write unavailable or denied: no retry and no other route (Rule 5). Under the table, instead of the path line, print one line: "Report not saved (<reason>); ask me for details."
+3. Any Write in 1 or 2 unavailable, denied or failed: no retry and no other route (Rule 5). Under the table, instead of the path line, print one line: "Report not saved (<reason>); ask me for details."
 
 **Content.** Terse markdown in the user's conversation language, no timestamp. Write "none" under an empty section.
 
@@ -227,7 +227,11 @@ Details: `.crashpilot/doctor-report.md` — ask "show the doctor report" to see 
 
 ## Follow-up questions
 
-When the user later asks about the result ("why ⚠️?", "what should I do for symbols?"), Read `<root>/.crashpilot/doctor-report.md` and answer concisely with only the relevant part. Print the whole report only when asked to show it ("show the doctor report"). Do not rerun the checks unless asked.
+When the user later asks about the result ("why ⚠️?", "what should I do for symbols?"), answer concisely with only the relevant part:
+- This run saved the report: Read `<root>/.crashpilot/doctor-report.md` and answer from it. Print the whole report only when asked to show it ("show the doctor report").
+- This run printed "Report not saved": answer from this run's own findings in the conversation. Never read an older `.crashpilot/doctor-report.md`; it is from an earlier run and may contradict the table just printed.
+
+Do not rerun the checks unless asked.
 
 ## Common mistakes
 
