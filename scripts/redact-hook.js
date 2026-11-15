@@ -185,7 +185,8 @@ async function readAndRedact(readInput, deps, session) {
     process.stderr.write(`${PREFIX} ${describeReadFailure(error)}; output withheld\n`);
     return serialise(unknownShapeOutput());
   }
-  if (deps.deadline.remainingMs() < deps.deadline.ms * SYNC_RESERVE_SHARE) {
+  const reserveMs = deps.deadline.ms * (deps.syncReserveShare ?? SYNC_RESERVE_SHARE);
+  if (reserveMs > 0 && deps.deadline.remainingMs() < reserveMs) {
     process.stderr.write(`${PREFIX} stdin ended too close to the deadline; output withheld\n`);
     return serialise(unknownShapeOutput());
   }
