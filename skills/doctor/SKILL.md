@@ -46,7 +46,7 @@ The output schema is `${CLAUDE_PLUGIN_ROOT}/docs/reference/discovery-output.md`.
 - Skipped worktrees, build-time copies and missing flavor configs: handled in step 2.
 - Any other warning: one Notes line.
 
-**Fallback.** If Bash is unavailable, the call is denied, or it exits non-zero, discover with read-only Bash `find`, `grep`, `ls` and Read (Glob/Grep only if they are in your tool list). The Apps row becomes ⚠️ "found by reading files; discovery.js could not run (<reason>)". Skip `build`, `.gradle`, `Pods`, `DerivedData`, `node_modules`, `.git` and `.claude`, and any subdirectory with its own `.git` entry unless that `.git` file points into `.git/modules/` (a submodule). Every value is `inferred`.
+**Fallback.** If Bash is unavailable, the call is denied, or it exits non-zero, discover with read-only Bash `find`, `grep`, `ls` and Read (Glob/Grep only if they are in your tool list). The Apps row becomes ⚠️ "found by reading files; discovery.js could not run (<reason>)". Skip `build`, `.gradle`, `Pods`, `DerivedData`, `node_modules`, `.git`, `.claude` and `.crashpilot`, and any subdirectory with its own `.git` entry unless that `.git` file points into `.git/modules/` (a submodule). Every value is `inferred`.
 
 | Find | Extract |
 | --- | --- |
@@ -128,7 +128,7 @@ Needs the chosen app and a sign-in. Missing: ⏭️ "needs an app choice" (Actio
 
 **Scope.** Android: minified, non-debug build types, per app module. iOS: shipped configurations per target, from `debugInformationFormatsByConfig`. The other discovery flags are unscoped hints: read the Gradle or `project.pbxproj` lines yourself whenever there is more than one Android app module, `debugInformationFormatsByConfig` is empty while `debugInformationFormats` is not, `symbolUpload.<platform>` is `null`, or `runScriptSource` is a script. Record `file:line` for the report's Evidence.
 
-**Evidence before an `inferred` ✅.** When `runScriptSource` is a script rather than a `project.pbxproj`, open it and find its `Crashlytics/run` or `upload-symbols` marker line; the same for a Fastlane or CI upload. ✅ only after you have seen that line; otherwise ⚠️ "could not verify". Its `file:line` goes in the report's Evidence as the row's evidence line.
+**Evidence before an `inferred` ✅.** When `runScriptSource` is a script rather than a `project.pbxproj`, open it and find its `Crashlytics/run` or `upload-symbols` marker line; the same for a Fastlane or CI upload. ✅ only after you have seen that line in a project file, never in an earlier `.crashpilot/doctor-report.md`; otherwise ⚠️ "could not verify". Its `file:line` goes in the report's Evidence as the row's evidence line.
 
 ⚠️ "could not verify" (not ❌), with what to check, when the files you can read do not settle it: `symbolUpload.<platform>` is `null` and reading did not settle it, or iOS settings live in an `.xcconfig` (`baseConfigurationReference`) or a generated, gitignored project (XcodeGen `project.yml`, Tuist `Project.swift`).
 
@@ -189,7 +189,7 @@ Run it after steps 1–7, the final re-ask of step 2 and any step 5 or 7 that fo
 ## Notes
 ```
 
-- **Summary:** the table exactly as printed.
+- **Summary:** the table you print under Output.
 - **Apps:** every discovered app per platform with appId, package or bundle ID and variants (merged variants joined); CI-injected flavors; no-own-config flavors; skipped worktrees and nested repositories; build-time-copy plists; in non-interactive runs, the choosable apps.
 - **Evidence:** one line per `inferred` ✅, ⚠️ and ❌ row: `file:line`, the provenance when `inferred` or `user`, and what you saw there (for example the marker line of an external run script).
 - **Fixes:** for each ⚠️/❌/⏭️ row the user can act on, the full fix: exact commands and one fenced block per snippet (Gradle mapping block, Xcode Run Scripts for SwiftPM and CocoaPods, `upload-symbols` command, sign-in steps with the `/mcp` reconnect).
@@ -257,3 +257,4 @@ When the user later asks about the result ("why ⚠️?", "what should I do for 
 | Apps ✅ when a config file failed to parse | Apps ⚠️, one Evidence line per file |
 | "Choose an app" when `.crashpilot.json` already has `apps.<platform>` | The saved app is the selection, also in headless runs |
 | ⚠️ "no Run Script" without checking Fastlane and CI | Look for `upload_symbols_to_crashlytics` or `upload-symbols` there first |
+| ✅ or an app from an earlier `doctor-report.md` (its Fixes hold `Crashlytics/run` snippets) | `.crashpilot/` is never discovery input or evidence; read the report only in step 8 and for follow-up questions |
