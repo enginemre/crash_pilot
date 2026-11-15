@@ -1,12 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdtempSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { walkFiles } from '../scripts/lib/walk.js';
-import { discover } from '../scripts/discovery.js';
+import { discover, hasAndroidGradle, main, step } from '../scripts/discovery.js';
+import { discoverDeclaredFlavors } from '../scripts/lib/discover-flavors.js';
+import { detectSymbolUpload } from '../scripts/lib/discover-symbols.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cliPath = join(here, '..', 'scripts', 'discovery.js');
@@ -113,6 +115,63 @@ test('warns about a pbxproj whose build configurations could not be parsed', () 
   const json = discover(root);
   assert.deepEqual(json.symbolUpload.ios.unparsedPbxproj, ['Kit.xcodeproj/project.pbxproj']);
   assert.deepEqual(json.warnings, [
-    'Kit.xcodeproj/project.pbxproj: build configurations not parsed (larger than 32 MiB or unsupported syntax)',
+    'Kit.xcodeproj/project.pbxproj: build configurations not parsed (unsupported syntax)',
   ]);
+});
+
+function captureIo() {
+  const io = { out: '', err: '' };
+  io.stdout = { write: (text) => { io.out += text; } };
+  io.stderr = { write: (text) => { io.err += text; } };
+  return io;
+}
+
+test('exits 1 with "root not readable" for a directory that cannot be listed', (t) => {
+  if (process.getuid?.() === 0) return t.skip('permissions are not enforced for root');
+  const root = mkdtempSync(join(tmpdir(), 'crashpilot-discovery-'));
+  chmodSync(root, 0o000);
+  t.after(() => {
+    chmodSync(root, 0o755);
+    rmSync(root, { recursive: true, force: true });
+  });
+  const result = runCli([root]);
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /^crashpilot-discovery: root not readable: /);
+});
+
+test('turns a detector failure into a one-line stderr message and exit code 2', () => {
+  const io = captureIo();
+  const failing = () => { throw Object.assign(new Error('boom'), { detector: 'testStack' }); };
+  const status = main([fixture('android-flavors')], { ...io, discover: failing });
+  assert.equal(status, 2);
+  assert.equal(io.out, '');
+  assert.equal(io.err, 'crashpilot-discovery: testStack: boom\n');
+});
+
+test('detectors use the Gradle sources they are given instead of re-reading the files', () => {
+  const root = fixture('android-flavors');
+  const files = walkFiles(root);
+  const sources = new Map([['app/build.gradle.kts', 'android { productFlavors { create("only") { } } }']]);
+  assert.deepEqual(discoverDeclaredFlavors(root, files, sources).declaredFlavors.map((f) => f.flavor), ['only']);
+  const noPlugin = new Map([['build.gradle', 'plugins { id("com.google.firebase.crashlytics") }']]);
+  assert.equal(detectSymbolUpload(root, files, noPlugin).android.crashlyticsPlugin, true);
+});
+
+test('names the discovery step when a failure carries no detector', () => {
+  const io = captureIo();
+  const status = main([fixture('android-flavors')], { ...io, discover: () => { throw new Error('boom'); } });
+  assert.equal(status, 2);
+  assert.equal(io.err, 'crashpilot-discovery: discovery: boom\n');
+});
+
+test('step() tags an untagged failure with the detector name and wraps non-errors', () => {
+  assert.throws(() => step('ios', () => { throw new Error('boom'); }), (error) => error.detector === 'ios' && error.message === 'boom');
+  assert.throws(() => step('walk', () => { throw 'plain'; }), (error) => error.detector === 'walk' && error.message === 'plain');
+  assert.equal(step('x', () => 7), 7);
+});
+
+test('hasAndroidGradle judges the shared Gradle sources, not the disk', () => {
+  assert.equal(hasAndroidGradle(new Map([['a/build.gradle', 'plugins { id("com.android.application") }']])), true);
+  assert.equal(hasAndroidGradle(new Map([['a/build.gradle', 'plugins { }']])), false);
 });

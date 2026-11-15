@@ -1,9 +1,10 @@
 import { posix } from 'node:path';
 import { readCapped } from './read-capped.js';
+import { sortedUnique } from './files.js';
 import { normalizeCatalogEntries, stripGradleComments } from './gradle-text.js';
 
 const ANDROID_BUILD_FILES = ['build.gradle', 'build.gradle.kts', 'libs.versions.toml'];
-const TEST_SOURCE_SET = /^(?:(.+)\/)?src\/((?:test|androidTest)[^/]*)\//;
+const TEST_SOURCE_SET = /^(?:(.+)\/)?src\/((?:test|androidTest)(?!Fixtures)(?:[A-Z][^/]*)?)\//;
 const XCTEST_SWIFT = /^\s*(?:@testable\s+)?import\s+XCTest\b/m;
 const SWIFT_TESTING = /^\s*(?:@testable\s+)?import\s+Testing\b/m;
 
@@ -16,10 +17,6 @@ const LIBRARY_MARKERS = {
   truth: 'com.google.truth',
 };
 
-function sortedUnique(values) {
-  return [...new Set(values)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-}
-
 function matchesMarker(marker, text) {
   return marker instanceof RegExp ? marker.test(text) : text.includes(marker);
 }
@@ -30,7 +27,9 @@ function matchingKeys(markers, text) {
 
 function readBuildFile(root, file) {
   const content = readCapped(root, file) ?? '';
-  return file.endsWith('.toml') ? normalizeCatalogEntries(content) : stripGradleComments(content);
+  if (!file.endsWith('.toml')) return stripGradleComments(content);
+  const { text, coordinates } = normalizeCatalogEntries(content);
+  return [text, ...coordinates].join('\n');
 }
 
 function readAll(root, files) {
@@ -62,14 +61,21 @@ function frameworksInSource(file, content) {
   return [content.includes('XCTest') && 'xctest'];
 }
 
+/** `AppTests/X.swift` names target AppTests; a SwiftPM `Tests/CoreTests/X.swift` names CoreTests. */
+function testTargetName(file) {
+  const [top, second] = file.split('/');
+  if (top === 'Tests' && file.split('/').length > 2) return second;
+  return file.includes('/') && top.endsWith('Tests') ? top : null;
+}
+
 function detectIos(root, files) {
   const frameworks = [];
   const targets = [];
   for (const file of files.filter((f) => f.endsWith('.swift') || f.endsWith('.m'))) {
     const found = frameworksInSource(file, readCapped(root, file) ?? '').filter(Boolean);
     frameworks.push(...found);
-    const [top] = file.split('/');
-    if (found.length > 0 && file.includes('/') && top.endsWith('Tests')) targets.push(top);
+    const target = testTargetName(file);
+    if (found.length > 0 && target) targets.push(target);
   }
   const hasProject = files.some((file) => posix.basename(file) === 'project.pbxproj');
   if (frameworks.length === 0 && !hasProject) return null;

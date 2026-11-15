@@ -198,3 +198,36 @@ test('a plist beyond the read cap is reported, not read in full', (t) => {
   assert.deepEqual(apps, []);
   assert.deepEqual(warnings, ['App/GoogleService-Info.plist: missing GOOGLE_APP_ID or BUNDLE_ID']);
 });
+
+test('gives a root-level unsuffixed plist no variant even when another unsuffixed plist exists', (t) => {
+  const root = makeTempDir(t);
+  writeTree(root, 'GoogleService-Info.plist', plistXml('1:123456789012:ios:bbbb0000000000000001', 'com.example.crashpilot'));
+  writeTree(root, 'Prod/GoogleService-Info.plist', plistXml('1:123456789012:ios:bbbb0000000000000002', 'com.example.crashpilot.prod'));
+  const { apps } = discoverIosApps(root, walkFiles(root));
+  assert.deepEqual(apps.map((app) => [app.configPath, app.variant]), [
+    ['GoogleService-Info.plist', null],
+    ['Prod/GoogleService-Info.plist', 'Prod'],
+  ]);
+});
+
+test('an unreadable unsuffixed plist does not count toward the several-unsuffixed variant rule', (t) => {
+  const root = makeTempDir(t);
+  writeTree(root, 'A/GoogleService-Info.plist', plistXml('1:123456789012:ios:bbbb0000000000000001', 'com.example.crashpilot'));
+  writeTree(root, 'B/GoogleService-Info.plist', 'garbage');
+  const { apps, warnings } = discoverIosApps(root, walkFiles(root));
+  assert.deepEqual(apps.map((app) => [app.configPath, app.variant]), [['A/GoogleService-Info.plist', null]]);
+  assert.equal(warnings.length, 1);
+});
+
+test('decodes plist strings: trims before entity decoding, unwraps every CDATA section', () => {
+  assert.equal(readPlistString('<key>K</key><string>  &#32;a&#32;  </string>', 'K'), ' a ');
+  assert.equal(readPlistString('<key>K</key><string>a<![CDATA[b<c]]>d<![CDATA[e]]></string>', 'K'), 'ab<cde');
+  assert.equal(readPlistString('<key>K</key><string> <![CDATA[x]]> </string>', 'K'), 'x');
+});
+
+test('rejects NUL and lone surrogate character references in plist strings', () => {
+  assert.equal(readPlistString('<key>K</key><string>a&#0;b</string>', 'K'), null);
+  assert.equal(readPlistString('<key>K</key><string>a&#xD800;b</string>', 'K'), null);
+  assert.equal(readPlistString('<key>K</key><string>a&#57343;b</string>', 'K'), null);
+  assert.equal(readPlistString('<key>K</key><string>a&#x1F600;b</string>', 'K'), 'a\u{1F600}b');
+});

@@ -8,7 +8,8 @@ export const IGNORED_DIRS = [
 
 const DEFAULT_MAX_DEPTH = 10;
 const GITDIR_LINE = /^gitdir:\s*(.+?)\s*$/m;
-const WORKTREE_GITDIR = /(?:^|\/)\.git\/worktrees\//;
+// `…/.git/worktrees/<name>`, `…/.git/modules/<sub>/worktrees/<name>` and `<bare>.git/worktrees/<name>` all end like this.
+const WORKTREE_GITDIR = /\/worktrees\/[^/]+\/?$/;
 const SUBMODULE_GITDIR = /(?:^|\/)\.git\/modules\//;
 
 const SKIP_REASONS = {
@@ -47,8 +48,8 @@ function hasGitEntry(dir) {
 function nestedGitSkipReason(dir) {
   if (!hasGitEntry(dir)) return null;
   const gitdir = readGitdir(join(dir, '.git'));
-  if (gitdir && SUBMODULE_GITDIR.test(gitdir)) return null;
   if (gitdir && WORKTREE_GITDIR.test(gitdir)) return SKIP_REASONS.worktree;
+  if (gitdir && SUBMODULE_GITDIR.test(gitdir)) return null;
   return SKIP_REASONS.repository;
 }
 

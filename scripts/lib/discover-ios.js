@@ -1,5 +1,6 @@
 import { posix } from 'node:path';
 import { readCappedBuffer } from './read-capped.js';
+import { compareText } from './files.js';
 
 const PLIST_NAME = /^GoogleService-Info(?:[-_]([A-Za-z0-9._-]+))?\.plist$/;
 const BINARY_PLIST_MAGIC = 'bplist00';
@@ -12,24 +13,38 @@ function escapeRegExp(text) {
 }
 
 const NAMED_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+const ENTITY = /&(?:#x([0-9a-fA-F]+)|#(\d+)|(amp|lt|gt|quot|apos));/g;
+const CDATA_SECTION = /<!\[CDATA\[([\s\S]*?)\]\]>/;
 
-function decodeEntities(text) {
-  return text.replace(/&(?:#x([0-9a-fA-F]+)|#(\d+)|(amp|lt|gt|quot|apos));/g, (whole, hex, dec, name) => {
-    if (name) return NAMED_ENTITIES[name];
-    const code = hex ? parseInt(hex, 16) : parseInt(dec, 10);
-    return code <= 0x10ffff ? String.fromCodePoint(code) : whole;
-  });
+function isStorableCode(code) {
+  return code > 0 && !(code >= 0xd800 && code <= 0xdfff);
 }
 
-function unwrapCdata(raw) {
-  const match = /^\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*$/.exec(raw);
-  return match ? match[1] : decodeEntities(raw);
+/** Decodes the five XML entities and numeric references; null when a reference is NUL or a lone surrogate. */
+function decodeEntities(text) {
+  let valid = true;
+  const decoded = text.replace(ENTITY, (whole, hex, dec, name) => {
+    if (name) return NAMED_ENTITIES[name];
+    const code = hex ? parseInt(hex, 16) : parseInt(dec, 10);
+    if (code > 0x10ffff) return whole;
+    if (isStorableCode(code)) return String.fromCodePoint(code);
+    valid = false;
+    return whole;
+  });
+  return valid ? decoded : null;
+}
+
+/** Text parts decode entities; the captured parts between them are CDATA and stay raw. */
+function decodeStringBody(body) {
+  const parts = body.split(CDATA_SECTION);
+  const decoded = parts.map((part, index) => (index % 2 === 1 ? part : decodeEntities(part)));
+  return decoded.includes(null) ? null : decoded.join('');
 }
 
 export function readPlistString(xml, key) {
   const pattern = new RegExp(`<key>${escapeRegExp(key)}</key>\\s*<string>((?:(?!</string>)[\\s\\S])*)</string>`);
   const match = pattern.exec(xml);
-  return match ? unwrapCdata(match[1]).trim() : null;
+  return match ? decodeStringBody(match[1].trim()) : null;
 }
 
 /** Returns { configPath, dir, suffix } for a Firebase plist path, or null for any other file. */
@@ -39,13 +54,14 @@ function parsePlistPath(configPath) {
   return { configPath, dir: posix.dirname(configPath), suffix: match[1] ?? null };
 }
 
+/** Plist text, or `{ error }` when the file is unreadable or in the unsupported binary format. */
 function readPlistText(root, configPath) {
   const buffer = readCappedBuffer(root, configPath);
-  if (buffer === null) throw new Error('unreadable');
+  if (buffer === null) return { error: 'unreadable' };
   if (buffer.subarray(0, BINARY_PLIST_MAGIC.length).toString('latin1') === BINARY_PLIST_MAGIC) {
-    throw new Error(BINARY_PLIST_REASON);
+    return { error: BINARY_PLIST_REASON };
   }
-  return decodeText(buffer);
+  return { text: decodeText(buffer) };
 }
 
 function decodeText(buffer) {
@@ -55,17 +71,14 @@ function decodeText(buffer) {
   return buffer.toString('utf8');
 }
 
+/** `{ appId, bundleId }`, or `{ error }` when the plist cannot supply both. */
 function readIdentity(root, configPath) {
-  const xml = readPlistText(root, configPath);
-  const appId = readPlistString(xml, 'GOOGLE_APP_ID');
-  const bundleId = readPlistString(xml, 'BUNDLE_ID');
-  if (!appId || !bundleId) throw new Error('missing GOOGLE_APP_ID or BUNDLE_ID');
+  const { text, error } = readPlistText(root, configPath);
+  if (error) return { error };
+  const appId = readPlistString(text, 'GOOGLE_APP_ID');
+  const bundleId = readPlistString(text, 'BUNDLE_ID');
+  if (!appId || !bundleId) return { error: 'missing GOOGLE_APP_ID or BUNDLE_ID' };
   return { appId, bundleId };
-}
-
-function compareText(a, b) {
-  if (a < b) return -1;
-  return a > b ? 1 : 0;
 }
 
 function findXcodeProjects(files) {
@@ -87,11 +100,9 @@ function readPlists(root, plists) {
   const readable = [];
   const warnings = [];
   for (const plist of plists) {
-    try {
-      readable.push({ ...plist, ...readIdentity(root, plist.configPath) });
-    } catch (error) {
-      warnings.push(`${plist.configPath}: ${error.message}`);
-    }
+    const identity = readIdentity(root, plist.configPath);
+    if (identity.error) warnings.push(`${plist.configPath}: ${identity.error}`);
+    else readable.push({ ...plist, ...identity });
   }
   return { readable, warnings };
 }
@@ -108,26 +119,28 @@ function findBuildTimeSource(plist, readable) {
   )) ?? null;
 }
 
-function resolveVariant(plist, plists) {
+/** `unsuffixedCount` counts readable plists only; a plist at the root has no directory name to use. */
+function resolveVariant(plist, readable, unsuffixedCount) {
   if (plist.suffix !== null) return plist.suffix;
-  if (plists.some((other) => isSuffixedSibling(plist, other))) return null;
-  const unsuffixedCount = plists.filter((other) => other.suffix === null).length;
+  if (readable.some((other) => isSuffixedSibling(plist, other))) return null;
+  if (plist.dir === '.') return null;
   return unsuffixedCount > 1 ? posix.basename(plist.dir) : null;
 }
 
-function toApp(plist, plists) {
+function toApp(plist, readable, unsuffixedCount) {
   const { appId, bundleId, configPath } = plist;
-  return { platform: 'ios', appId, bundleId, variant: resolveVariant(plist, plists), configPath };
+  return { platform: 'ios', appId, bundleId, variant: resolveVariant(plist, readable, unsuffixedCount), configPath };
 }
 
 export function discoverIosApps(root, files) {
   const plists = files.map(parsePlistPath).filter(Boolean);
   const { readable, warnings } = readPlists(root, plists);
+  const unsuffixedCount = readable.filter((plist) => plist.suffix === null).length;
   const apps = [];
   for (const plist of readable) {
     const source = findBuildTimeSource(plist, readable);
     if (source) warnings.push(`${plist.configPath}: same app as ${source.configPath} (likely a build-time copy)`);
-    else apps.push(toApp(plist, plists));
+    else apps.push(toApp(plist, readable, unsuffixedCount));
   }
   apps.sort((a, b) => compareText(a.configPath, b.configPath));
   return { apps, xcodeProjects: findXcodeProjects(files), warnings };

@@ -158,3 +158,24 @@ test('a google-services.json beyond the read cap is reported, not read in full',
   assert.equal(warnings.length, 1);
   assert.ok(warnings[0].startsWith('app/google-services.json: '));
 });
+
+test('orders apps by code-unit order of the config path, not the locale', () => {
+  const root = makeTempDir();
+  writeTree(root, 'a/google-services.json', clientJson('1:123456789012:android:aaaa0000000000000001', 'com.example.crashpilot.a'));
+  writeTree(root, 'B/google-services.json', clientJson('1:123456789012:android:aaaa0000000000000002', 'com.example.crashpilot.b'));
+  const { apps } = discoverAndroidApps(root, ['a/google-services.json', 'B/google-services.json']);
+  assert.deepEqual(apps.map((app) => app.configPath), ['B/google-services.json', 'a/google-services.json']);
+});
+
+test('warns about each dropped client when other clients of the same file are valid', () => {
+  const root = makeTempDir();
+  const good = { client_info: { mobilesdk_app_id: '1:123456789012:android:aaaa0000000000000001', android_client_info: { package_name: 'com.example.crashpilot' } } };
+  const noPackage = { client_info: { mobilesdk_app_id: '1:123456789012:android:aaaa0000000000000002' } };
+  writeTree(root, 'app/google-services.json', JSON.stringify({ client: [good, noPackage, null] }));
+  const { apps, warnings } = discoverAndroidApps(root, ['app/google-services.json']);
+  assert.equal(apps.length, 1);
+  assert.deepEqual(warnings, [
+    'app/google-services.json: client[1] has no app id or package name',
+    'app/google-services.json: client[2] has no app id or package name',
+  ]);
+});

@@ -16,7 +16,7 @@ Refer to tools by short name. Find them under whichever prefix is loaded:
 - `mcp__plugin_firebase_firebase__*` (Firebase's own plugin `firebase@firebase`)
 - `mcp__firebase__*`
 
-If more than one server provides them, pick one prefix, use it consistently, and tell the user which one.
+If more than one server provides them, pick one prefix in this order: `mcp__plugin_crashpilot_firebase__`, then Firebase's own plugin, then `mcp__firebase__`. Use it consistently and name it (the doctor's Firebase MCP row shows it).
 
 ## Read-only rule
 
@@ -72,7 +72,8 @@ Report metrics, per interval:
 
 - Always present: `eventsCount`, `impactedUsersCount`
 - `sessionsCount`: deprecated and web-only. Never use it for mobile apps. Use the optional `impactedSessionsCount` and `totalSessionsCount` for session metrics.
-- Optional: `totalUsersCount`, `crashFreeUsersPercentage`, `impactedSessionsCount`, `totalSessionsCount`
+- Optional: `totalUsersCount`, `impactedSessionsCount`, `totalSessionsCount`
+- Optional, mobile only: `crashFreeUsersPercentage`, `crashFreeSessionsPercentage`
 - Granularity values: `TIME_GRANULARITY_NONE`, `TIME_GRANULARITY_HOUR`, `TIME_GRANULARITY_DAY`
 
 ## Output format
@@ -82,7 +83,7 @@ Tool results are YAML text in a single text content block.
 - Events are dumped with `lineWidth` 200.
 - Logs: lines of `[<logTime>] <message>`. Only the last 100 are kept.
 - Breadcrumbs: `[<eventTime>] <title> { k: v, k2: v2 }`. Only the last 10 are kept.
-- Exceptions: `<type>: <message>` followed by `at ...` frames. Max 20 frames by default.
+- Exceptions: `<type>: <message>` followed by `at ...` frames. Up to 19 frames, then a `... frames omitted ...` marker.
 - For FATAL and ANR, only crashed or blamed threads are shown.
 
 Anything cut by those limits is unavailable. Do not infer it.

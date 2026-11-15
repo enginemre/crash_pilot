@@ -103,3 +103,24 @@ test('junit-bom alone is junit5, not junit4', (t) => {
   });
   assert.deepEqual(android.frameworks, ['junit5']);
 });
+
+test('does not report testFixtures or lower-case lookalikes as test source sets', (t) => {
+  const { android } = detectTree(t, {
+    'app/build.gradle': 'plugins { id "com.android.application" }',
+    'app/src/test/A.kt': '',
+    'app/src/testDebug/A.kt': '',
+    'app/src/androidTestRelease/A.kt': '',
+    'app/src/testFixtures/A.kt': '',
+    'app/src/testFixturesDebug/A.kt': '',
+    'app/src/testing/A.kt': '',
+  });
+  assert.deepEqual(android.testSourceSets, ['app/src/androidTestRelease', 'app/src/test', 'app/src/testDebug']);
+});
+
+test('names a SwiftPM test target after the directory below Tests/', (t) => {
+  const { ios } = detectTree(t, {
+    'Tests/CoreTests/CoreTests.swift': 'import XCTest\n',
+    'Tests/UITests/Flow.swift': 'import XCTest\n',
+  });
+  assert.deepEqual(ios.testTargets, ['CoreTests', 'UITests']);
+});

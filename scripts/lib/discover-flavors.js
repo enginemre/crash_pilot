@@ -1,24 +1,27 @@
 import { posix } from 'node:path';
-import { readCapped } from './read-capped.js';
-import { parseProductFlavors, stripGradleComments } from './gradle-text.js';
+import { readGradleSources } from './files.js';
+import { parseBuildTypeNames, parseFlavorDimensions, parseProductFlavors } from './gradle-text.js';
 
-const GRADLE_BUILD_FILE = /(?:^|\/)build\.gradle(?:\.kts)?$/;
 const CONFIG_NAME = 'google-services.json';
-const PLUGIN_REFERENCE = /\bid\s*\(?\s*["']([\w.-]+)["']|\balias\s*\(\s*(libs\.plugins\.[\w.]+)\s*\)|\bapply\s+plugin\s*:\s*["']([\w.-]+)["']/g;
-const NON_APP_ANDROID_PLUGIN = /(?:^|\.)android\.(?:test|library)(?:\.|$)/;
+const PLUGIN_REFERENCE = /\bid\s*\(?\s*["']([\w.-]+)["']|\balias\s*\(\s*(libs\.plugins\.[\w.]+)\s*\)|\bapply\s+plugin\s*:\s*["']([\w.-]+)["']|\bapply\s*\(\s*plugin\s*=\s*["']([\w.-]+)["']/g;
+const NON_APP_ANDROID_PLUGIN = /(?:^|\.)android\.(?:test|library|dynamic-feature|dynamicFeature)(?:\.|$)/;
+// A single `src/<dir>/` serves every flavor only when it is the main source set or a build type.
+const IMPLICIT_MODULE_WIDE_DIRS = ['main', 'debug', 'release'];
 
-/** Test and library modules mirror app flavors but never own a google-services.json. */
+/** Test, library and dynamic-feature modules mirror app flavors but never own a google-services.json. */
 function appliesNonAppAndroidPlugin(text) {
   return [...text.matchAll(PLUGIN_REFERENCE)]
-    .map((match) => match[1] ?? match[2] ?? match[3])
+    .map((match) => match[1] ?? match[2] ?? match[3] ?? match[4])
     .some((plugin) => NON_APP_ANDROID_PLUGIN.test(plugin));
 }
 
-function readFlavors(root, buildFile) {
-  const raw = readCapped(root, buildFile);
-  if (raw === null) return [];
-  const text = stripGradleComments(raw);
+function readFlavors(text) {
   return appliesNonAppAndroidPlugin(text) ? [] : parseProductFlavors(text) ?? [];
+}
+
+/** `src/<dir>` names that serve every flavor of the module: `main`, `debug`, `release` and declared build types. */
+function moduleWideDirs(text) {
+  return new Set([...IMPLICIT_MODULE_WIDE_DIRS, ...parseBuildTypeNames(text)]);
 }
 
 /** Directory segments between `<module>/src/` and each google-services.json of that module. */
@@ -50,19 +53,20 @@ function containsCamelWord(segment, word) {
   return false;
 }
 
-/** A single `src/<dir>/` naming no declared flavor is a build-type dir, which serves every flavor. */
-function isModuleWideDir(segments, flavorNames) {
-  return segments.length === 1 && !flavorNames.some((name) => segmentNamesFlavor(segments[0], name));
+/** A single `src/<dir>/` that is `main` or a build type (and names no declared flavor) serves every flavor. */
+function isModuleWideDir(segments, flavorNames, wideDirs) {
+  return segments.length === 1 && wideDirs.has(segments[0])
+    && !flavorNames.some((name) => segmentNamesFlavor(segments[0], name));
 }
 
-function directlyCovered(flavorName, configDirs, flavorNames) {
+function directlyCovered(flavorName, configDirs, flavorNames, wideDirs) {
   return configDirs.some((segments) =>
-    segments.some((segment) => segmentNamesFlavor(segment, flavorName)) || isModuleWideDir(segments, flavorNames));
+    segments.some((segment) => segmentNamesFlavor(segment, flavorName)) || isModuleWideDir(segments, flavorNames, wideDirs));
 }
 
 /** Flavors without a dimension belong to the only named dimension; with several, they form their own group. */
-function dimensionKeys(flavors) {
-  const named = [...new Set(flavors.map((f) => f.dimension).filter(Boolean))];
+function dimensionKeys(flavors, declaredDimensions) {
+  const named = [...new Set([...declaredDimensions, ...flavors.map((f) => f.dimension).filter(Boolean)])];
   return flavors.map((f) => f.dimension ?? (named.length === 1 ? named[0] : null));
 }
 
@@ -70,20 +74,18 @@ function dimensionKeys(flavors) {
  * A flavor has a config when one serves it directly, or when its dimension holds no configs
  * while another dimension does (those configs then serve every variant built with this flavor).
  */
-function resolveCoverage(flavors, files, fileSet, module) {
+function resolveCoverage(flavors, files, fileSet, module, text) {
   if (hasModuleRootConfig(fileSet, module)) return flavors.map(() => true);
   const configDirs = configDirSegments(files, module);
   const names = flavors.map((f) => f.name);
-  const direct = names.map((name) => directlyCovered(name, configDirs, names));
-  const keys = dimensionKeys(flavors);
+  const wideDirs = moduleWideDirs(text);
+  const direct = names.map((name) => directlyCovered(name, configDirs, names, wideDirs));
+  const keys = dimensionKeys(flavors, parseFlavorDimensions(text));
   const ownsConfigs = new Set(keys.filter((key, i) => direct[i]));
   return direct.map((covered, i) => covered || (!ownsConfigs.has(keys[i]) && ownsConfigs.size > 0));
 }
 
-function toDeclaredFlavors(root, buildFile, files, fileSet) {
-  const module = posix.dirname(buildFile);
-  const flavors = readFlavors(root, buildFile);
-  const coverage = resolveCoverage(flavors, files, fileSet, module);
+function toEntries(module, buildFile, flavors, coverage) {
   return flavors.map((flavor, i) => ({
     platform: 'android',
     module,
@@ -100,12 +102,26 @@ function missingConfigWarning({ module, flavor }) {
   return `${module}: flavor '${flavor}' has no google-services.json in the repo (likely injected by CI)`;
 }
 
+function unresolvedDimensionsWarning(module) {
+  return `${module}: flavor dimensions not resolved (a flavor sets dimension from a non-literal value); config coverage not checked`;
+}
+
+/** Entries and warnings of one build file; coverage warnings are withheld when a dimension cannot be read. */
+function describeModule(buildFile, text, files, fileSet) {
+  const module = posix.dirname(buildFile);
+  const flavors = readFlavors(text);
+  const coverage = resolveCoverage(flavors, files, fileSet, module, text);
+  const entries = toEntries(module, buildFile, flavors, coverage);
+  if (flavors.some((flavor) => flavor.dimensionUnresolved)) return { entries, warnings: [unresolvedDimensionsWarning(module)] };
+  return { entries, warnings: entries.filter((entry) => !entry.hasConfig).map(missingConfigWarning) };
+}
+
 /** Product flavors declared in app-module Gradle files, and whether a google-services.json in the repo serves each. */
-export function discoverDeclaredFlavors(root, files) {
+export function discoverDeclaredFlavors(root, files, gradleSources = readGradleSources(root, files)) {
   const fileSet = new Set(files);
-  const declaredFlavors = files
-    .filter((file) => GRADLE_BUILD_FILE.test(file))
-    .flatMap((buildFile) => toDeclaredFlavors(root, buildFile, files, fileSet));
-  const warnings = declaredFlavors.filter((f) => !f.hasConfig).map(missingConfigWarning);
-  return { declaredFlavors, warnings };
+  const modules = [...gradleSources].map(([buildFile, text]) => describeModule(buildFile, text, files, fileSet));
+  return {
+    declaredFlavors: modules.flatMap((module) => module.entries),
+    warnings: modules.flatMap((module) => module.warnings),
+  };
 }

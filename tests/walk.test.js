@@ -126,3 +126,23 @@ test('works without an onSkip callback', () => {
   writeTree(root, 'top.txt');
   assert.deepEqual(walkFiles(root), ['top.txt']);
 });
+
+test('skips a linked worktree of a submodule (gitdir under .git/modules/<name>/worktrees/)', () => {
+  const root = makeTempDir();
+  writeTree(root, 'sub/.git', 'gitdir: ../.git/modules/sub\n');
+  writeTree(root, 'sub/app/google-services.json', '{}');
+  writeTree(root, 'wt/sub/.git', 'gitdir: /work/shop/.git/modules/sub/worktrees/x\n');
+  writeTree(root, 'wt/sub/app/google-services.json', '{}');
+  const { files, skipped } = walkWithSkips(root);
+  assert.deepEqual(files, ['sub/.git', 'sub/app/google-services.json']);
+  assert.deepEqual(skipped, ['wt/sub: skipped nested git worktree']);
+});
+
+test('labels a linked worktree of a bare repository as a worktree', () => {
+  const root = makeTempDir();
+  writeTree(root, 'bare/.git', 'gitdir: /srv/shop.git/worktrees/bare\n');
+  writeTree(root, 'bare/build.gradle');
+  const { files, skipped } = walkWithSkips(root);
+  assert.deepEqual(files, []);
+  assert.deepEqual(skipped, ['bare: skipped nested git worktree']);
+});

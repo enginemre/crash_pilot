@@ -25,6 +25,8 @@ Optional JSON file at the project root. Loaded by `loadConfig(root)` in `scripts
 
 `testing` and `apps` are objects; every key is optional.
 
+Only chosen apps are saved. A platform the user skipped has no `apps.<platform>` key, so the next doctor run asks for it again until an app is chosen or saved; to stop the question, set the appId by hand.
+
 ## Validation
 
 | Condition | Warning | Effect |

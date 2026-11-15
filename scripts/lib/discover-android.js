@@ -1,10 +1,10 @@
 import { posix } from 'node:path';
 import { readCapped } from './read-capped.js';
+import { GRADLE_BUILD_NAMES, compareText } from './files.js';
 
 const CONFIG_NAME = 'google-services.json';
 // `<module>/src/<variant>/<file>`, or `src/<variant>/<file>` for a single-module project at the root.
 const VARIANT_PATTERN = /^(?:(.*)\/)?src\/([^/]+)\/[^/]+$/;
-const BUILD_FILE_NAMES = ['build.gradle', 'build.gradle.kts'];
 
 function isConfigFile(file) {
   return file === CONFIG_NAME || file.endsWith(`/${CONFIG_NAME}`);
@@ -12,7 +12,7 @@ function isConfigFile(file) {
 
 function hasBuildFile(dir, fileSet) {
   const prefix = dir === '.' ? '' : `${dir}/`;
-  return BUILD_FILE_NAMES.some((name) => fileSet.has(`${prefix}${name}`));
+  return GRADLE_BUILD_NAMES.some((name) => fileSet.has(`${prefix}${name}`));
 }
 
 /** Nearest ancestor of the config (its own dir included) holding a Gradle build file; else the config's dir. */
@@ -46,7 +46,18 @@ function toApp(client, location) {
 }
 
 function compareApps(a, b) {
-  return a.configPath.localeCompare(b.configPath) || a.packageName.localeCompare(b.packageName);
+  return compareText(a.configPath, b.configPath) || compareText(a.packageName, b.packageName);
+}
+
+/** Apps of one config; every dropped client is named when others are valid, else one summary warning. */
+function readApps(root, configPath, location) {
+  const clients = readClients(root, configPath);
+  const apps = clients.map((client) => toApp(client, location)).filter(Boolean);
+  if (apps.length === 0) return { apps, warnings: [`${configPath}: no client with app id and package name`] };
+  const warnings = clients
+    .map((client, index) => (toApp(client, location) ? null : `${configPath}: client[${index}] has no app id or package name`))
+    .filter(Boolean);
+  return { apps, warnings };
 }
 
 export function discoverAndroidApps(root, files) {
@@ -56,9 +67,9 @@ export function discoverAndroidApps(root, files) {
   for (const configPath of files.filter(isConfigFile)) {
     const location = { ...locateModule(configPath, fileSet), configPath };
     try {
-      const found = readClients(root, configPath).map((c) => toApp(c, location)).filter(Boolean);
-      if (found.length === 0) warnings.push(`${configPath}: no client with app id and package name`);
-      apps.push(...found);
+      const found = readApps(root, configPath, location);
+      warnings.push(...found.warnings);
+      apps.push(...found.apps);
     } catch (error) {
       warnings.push(`${configPath}: ${error.message}`);
     }
