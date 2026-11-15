@@ -1,8 +1,8 @@
 // The hook's stdin, read asynchronously so the hook deadline can stop a stalled read,
 // and capped so an input too large to parse safely never reaches JSON.parse.
 
-// Above this the input is not parsed, so its shape is unknown. Parsing 64 MiB took under 1 s and 1 GB (Node 26).
-export const MAX_INPUT_BYTES = 64 * 1024 * 1024;
+// Above this the input is not parsed and the hook writes the constant-size unknown-shape output (Ruling 43).
+export const MAX_INPUT_BYTES = 16 * 1024 * 1024;
 
 export class InputTooLargeError extends Error {
   constructor(maxBytes) {

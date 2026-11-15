@@ -9,13 +9,11 @@ const DEADLINE_ENV = 'CRASHPILOT_HOOK_DEADLINE_MS';
 const DEFAULT_WORKER = new URL('./redact-worker.js', import.meta.url);
 // A worker that outgrows this heap fails with ERR_WORKER_OUT_OF_MEMORY, which the hook withholds.
 export const WORKER_RESOURCE_LIMITS = Object.freeze({ maxOldGenerationSizeMb: 1024 });
-// Larger input is withheld in its own shape without redaction; this bounds the worker clone and the redaction.
-export const MAX_REDACT_BYTES = 16 * 1024 * 1024;
 
-export class InputTooLargeToRedactError extends Error {
-  constructor(maxBytes) {
-    super(`input exceeds the ${maxBytes}-byte redaction cap`);
-    this.name = 'InputTooLargeToRedactError';
+export class AbortedBeforeStartError extends Error {
+  constructor() {
+    super('redaction not started: the hook deadline has passed');
+    this.name = 'AbortedBeforeStartError';
   }
 }
 
@@ -44,6 +42,7 @@ export function hookDeadlineMs(env = process.env) {
 
 /** Redacts in a worker thread, so an abort can stop even a synchronous runaway regex. */
 export function redactInWorker(value, signal, workerUrl = DEFAULT_WORKER) {
+  if (signal?.aborted) return Promise.reject(new AbortedBeforeStartError());
   return new Promise((resolve, reject) => {
     const worker = new Worker(workerUrl, { workerData: value, resourceLimits: WORKER_RESOURCE_LIMITS });
     const stop = () => worker.terminate();
@@ -67,6 +66,7 @@ export function redactInWorker(value, signal, workerUrl = DEFAULT_WORKER) {
  * An abort of `signal` (the hook deadline) stops the redaction as well.
  */
 export async function redactWithinBudget(value, { redact, budgetMs, signal }) {
+  if (signal?.aborted) throw new AbortedBeforeStartError();
   const controller = new AbortController();
   const abort = () => controller.abort();
   signal?.addEventListener('abort', abort, { once: true });

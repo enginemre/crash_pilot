@@ -77,10 +77,10 @@ A key is also sensitive when its last token is `token` (`fcmToken`, `pushToken`,
 
 ## Key rules in text
 
-- On a `key: value` or `key=value` pair, on a line or inside `{ … }` breadcrumb parameters, a sensitive or identifier key has its value replaced. Inside `{ … }` the value ends at a comma of its own bracket level only when every later segment up to the closing bracket is itself `<key>: …` (or `<key>= …`; the key may be quoted, as in inline JSON `,"frame":`). Otherwise it runs to the closing `}` or `]` of its level, or to the end of the line when that bracket never closes. No comma is trusted in a level that never closes on its line, or whose `}` also closes a stray `[` inside it, because that bracket may hide the value's own commas (`{ address: Flat 2, Floor: 3 [x, 12 Baker St }`). So `{ full_name: Jane Example, Esq, method: password }` keeps `method: password` and masks the whole name, `{ address: Flat 2, Floor: 3, 12 Baker St }` masks everything up to `}`, and in `{"email":"a@b.co","frames":[{"f":"A.kt:1"},{"f":"B.kt:2"}]}` the commas inside `[…]` do not count, so the frames are kept. A later non-sensitive value that contains a comma is masked with the sensitive one, because it cannot be told apart from a comma inside the sensitive value: `{ email: a@b.co, stack: at A(A.kt:1), at B(B.kt:2) }` loses both frames. A pair-shaped tail inside the sensitive value, such as `Floor: 3` in `{ address: Flat 2, Floor: 3 }`, is kept for the same reason. On a plain line it runs to the end of the line, so `home_address: 221B Baker St, London` is fully masked.
+- On a `key: value` or `key=value` pair, on a line or inside `{ … }` breadcrumb parameters, a sensitive or identifier key has its value replaced. Inside `{ … }` the value ends at a comma of its own bracket level only when every later segment up to the closing bracket is itself `<key>: …` (or `<key>= …`; the key may be quoted, as in inline JSON `,"frame":`). Otherwise it runs to the closing `}` or `]` of its level, or to the end of the line when that bracket never closes. No comma is trusted in a level that never closes on its line, in a `[` level that a `}` closes, or in the `{` level whose `}` closes such a `[`, because the stray bracket may hide the value's own commas (`{ address: Flat 2, Floor: 3 [x, 12 Baker St }`, `{ items: [ address: Flat 2, Floor: 3 [x, 12 Baker St }`). So `{ full_name: Jane Example, Esq, method: password }` keeps `method: password` and masks the whole name, `{ address: Flat 2, Floor: 3, 12 Baker St }` masks everything up to `}`, and in `{"email":"a@b.co","frames":[{"f":"A.kt:1"},{"f":"B.kt:2"}]}` the commas inside `[…]` do not count, so the frames are kept. A later non-sensitive value that contains a comma is masked with the sensitive one, because it cannot be told apart from a comma inside the sensitive value: `{ email: a@b.co, stack: at A(A.kt:1), at B(B.kt:2) }` loses both frames. A pair-shaped tail inside the sensitive value, such as `Floor: 3` in `{ address: Flat 2, Floor: 3 }`, is kept for the same reason. On a plain line it runs to the end of the line, so `home_address: 221B Baker St, London` is fully masked.
 - When a sensitive or identifier key's value is a YAML block header, the header is kept and every following line indented deeper than the key is replaced with `[REDACTED]` (indentation kept). A block header is `|` or `>` followed by an optional indentation digit (1-9) and chomping sign (`+` or `-`) in either order: `|`, `|-`, `>+`, `|2-`, `|-2`. `firebase-tools` emits `|2-` when a value starts with spaces. Blank lines pass through, and the block ends at the first non-blank line that is not indented deeper than the key. For a list item (`- token: |`) the key's indentation includes the `- ` markers, so the sibling key `other:` on the next item line ends the block.
 - A `user:` line (optionally followed by a block header) followed by an indented `id: <value>` line has that `id` value replaced. Only an `id` at the first indentation level of the block is replaced. When the `id` value is itself a block header, its body is masked like a sensitive key's block.
-- Pair scanning, the braced-value terminator, the card rule and the `Basic` rule run in time linear in the line length; the braced-value terminator is computed for the whole line in one pass. Measured on Node 26 for the worst shapes in the tests (colon-hex runs, whitespace-padded or unclosed braces, inline JSON, key pairs followed by a non-pair tail, nested brackets, long digit runs, a long `Basic` token): under 0.5 s per MB. Linear time does not bound arbitrarily large output; the hook's time budget does (see [Fail-closed behaviour](#fail-closed-behaviour)).
+- Pair scanning, the braced-value terminator, the card rule and the `Basic` rule run in time linear in the line length; the braced-value terminator is computed for the whole line in one pass. Measured on Node 26 for the worst shapes in the tests (colon-hex runs, whitespace-padded or unclosed braces, inline JSON, key pairs followed by a non-pair tail, nested brackets, long digit runs, a long `Basic` token): under 0.5 s per MB of long lines. Many very short lines cost more per MB (each line is set up separately), so a large input made of them can exhaust the time budget and is then withheld. Linear time does not bound arbitrarily large output; the hook's time budget does (see [Fail-closed behaviour](#fail-closed-behaviour)).
 
 ## Key rules in objects
 
@@ -91,7 +91,7 @@ A key is also sensitive when its last token is `token` (`fcmToken`, `pushToken`,
 
 Implemented in `scripts/redact-hook.js`. `hooks/hooks.json` registers `scripts/redact-hook-cli.js` as a `PostToolUse` hook limited to Crashlytics MCP tools. The CLI entry has no main-module check, so it cannot turn into a silent no-op; it imports the hook module and runs it. The hook redacts in a worker thread (`scripts/lib/redact-worker.js`) under a time budget (`scripts/lib/redact-budget.js`).
 
-- Input: the hook reads one JSON object from stdin, asynchronously and capped at 64 MiB (`scripts/lib/hook-stdin.js`), and redacts its `tool_response` with `redactValue` when the input is at most 16 MiB.
+- Input: the hook reads one JSON object from stdin, asynchronously and capped at 16 MiB (`scripts/lib/hook-stdin.js`), and redacts its `tool_response` with `redactValue`.
 - Observed `tool_response` for an MCP tool: an array of content blocks, `[{ "type": "text", "text": "<YAML>" }]`. The `text` value holds the tool output as YAML text.
 - Output: when at least one value is masked, the hook writes `{ "hookSpecificOutput": { "hookEventName": "PostToolUse", "updatedToolOutput": <redacted tool_response> } }` to stdout. `updatedToolOutput` has the same shape as the input `tool_response`. When nothing is masked, the hook writes nothing. The output is built in full and written once.
 - Shape requirement: the Claude Code hooks reference says `updatedToolOutput` "must match the tool's output shape", that a mismatching value is ignored for built-in tools, and that "MCP tool output is passed through without schema validation". In a real Claude Code 2.1.325 run, a mismatching replacement was logged as not matching the output shape and the original output was used. Which applies to MCP tools depends on the Claude Code version, so the hook always replies in the input's shape.
@@ -108,8 +108,9 @@ On any failure the hook replaces the output with the `WITHHELD` message, `[Crash
 | Redaction throws, `tool_response` is `{ "content": [blocks] }` | `{ "content": [withheld blocks] }`, plus `isError` when it is a boolean. Other keys, such as `structuredContent`, are dropped because they can carry the same data. |
 | Unknown shape: stdin cannot be read, stdin is not JSON, `tool_response` is missing, or it is none of the shapes above | No same-shape value can be built. The hook writes the `WITHHELD` string as `updatedToolOutput`, plus `decision: "block"` with the message as `reason`, and `continue: false` with a `stopReason`. |
 | Redaction exceeds the time budget | The same-shape value as for a redaction error. |
-| stdin is larger than 16 MiB, up to 64 MiB | The same-shape value as for a redaction error. The input is parsed but not redacted. |
-| stdin is larger than 64 MiB | The unknown-shape output. The input is not parsed, so this is the one size at which its shape cannot be known. |
+| stdin is larger than 16 MiB | The unknown-shape output, a constant of under 1 KB. The hook stops reading at the cap and never parses the input. |
+| Withholding an array of more than 1000 content blocks | The unknown-shape output: one withheld block per input block would multiply a flood of tiny blocks. Real Crashlytics output is one block. |
+| The output cannot be serialised | The unknown-shape output: a value rebuilt from the input could fail the same way. |
 | The whole hook exceeds its 25 s deadline (for example a stdin read that never ends) | The same-shape value when stdin was already parsed, otherwise the unknown-shape output. |
 | The redaction worker outgrows its 1024 MB heap | The same-shape value as for a redaction error. |
 | The hook module cannot be loaded | `scripts/redact-hook-cli.js` writes the unknown-shape output itself. |
@@ -120,17 +121,22 @@ Time budget: redaction runs in a worker thread and gets 20 s, below the 30 s hoo
 
 Deadline: one 25 s deadline covers the whole hook, from the start of the stdin read to the single write. When it passes, the hook destroys stdin, terminates the worker, writes the withheld output and exits, 5 s before the hook timeout. A result that arrives later is dropped. `CRASHPILOT_HOOK_BUDGET_MS` and `CRASHPILOT_HOOK_DEADLINE_MS` lower the budget and the deadline for tests; a value that is not a positive integer below the default (20000 and 25000) is ignored, so neither can be raised.
 
-Size caps: the caps bound the synchronous steps the deadline cannot interrupt (`JSON.parse`, the copy into the worker, `JSON.stringify`).
+Size cap: the hook reads at most 16 MiB of stdin. When more arrives, it stops reading and writes the constant unknown-shape output. The cap bounds the synchronous steps the deadline cannot interrupt (`JSON.parse`, the copy into the worker, `JSON.stringify`) and the hook's memory. The withheld output is bounded too: at most 1000 withheld blocks, otherwise the unknown shape.
 
-- Input above 16 MiB is parsed but not redacted, and is withheld in its own shape.
-- Input above 64 MiB is withheld as an unknown shape while it is read, before `JSON.parse`.
+Measured on Node 26 (macOS, default heap limit) with inputs just below 16 MiB, whole hook including the worker:
 
-Measured on Node 26:
+| Input | Time | Peak resident memory |
+| --- | --- | --- |
+| Array of 5.6 million empty objects | 3.4 s | 1.9 GB |
+| Array of 5.6 million empty arrays | 2.6 s | 1.5 GB |
+| 8.4 million nested `[` | 0.7 s (worker `RangeError`, withheld) | 1.3 GB |
+| 1.3 million tiny content blocks | 4.2 s | 0.6 GB |
+| 0.5 million content blocks holding an email (output 18 MB) | 3.8 s | 0.4 GB |
+| One text block of stack lines with emails | 2.8 s | 0.3 GB |
 
-- Just below 16 MiB: `JSON.parse` took at most 0.15 s, the copy into the worker 0.6 s and `JSON.stringify` 0.04 s. The whole hook took at most 4.6 s and peaked at 0.8 GB resident memory (an array of 2 million small objects; a text block took 2.8 s and 0.3 GB).
-- Just below 64 MiB (8 million small objects): the hook took 0.9 s and peaked at 0.9 GB.
+Memory failure depends on the V8 heap limit of the hook's `node`, not on free RAM. Node derives that limit from physical memory, and `NODE_OPTIONS=--max-old-space-size` in the user's environment overrides it. At a 1024 or 512 MB limit every input above was redacted or withheld. At 256 MB the empty-objects and nested-`[` inputs ran the main thread out of memory: the hook crashed with no output, which passes the original.
 
-Cases the hook cannot cover at all: the hook process itself being killed or running out of memory (for example a machine with less than about 1 GB of free memory for a near-cap input), a start-up so slow that the hook still reaches the 30 s timeout, the hook being cancelled, or `node` missing from the hook's environment. Claude Code then treats the hook as a non-blocking error and passes the original output.
+Cases the hook cannot cover at all: the hook process itself being killed or running out of memory (a V8 heap limit of about 256 MB or less with an adversarial input near the cap), a start-up so slow that the hook still reaches the 30 s timeout, the hook being cancelled, or `node` missing from the hook's environment. Claude Code then treats the hook as a non-blocking error and passes the original output.
 
 ### Verification status
 

@@ -70,41 +70,82 @@ test('stdin above the size cap is rejected while it is read', async () => {
   assert.equal(await stdin.readStdin({ stream: Readable.from([Buffer.from('{"a":'), Buffer.from('1}')]), maxBytes: 25 }), '{"a":1}');
 });
 
-test('an input above the redaction cap is withheld in its own shape without redaction', async () => {
-  let redacted = false;
-  const { chunks, stderr } = await captureMain({
-    readInput: () => hookInput([{ type: 'text', text: `${PII_YAML}${'a'.repeat(200)}` }]),
-    redact: () => { redacted = true; return { value: null, count: 0 }; },
-    maxRedactBytes: 100,
-  });
-  assert.equal(chunks.length, 1);
-  const output = JSON.parse(chunks[0]);
-  assert.deepEqual(output.hookSpecificOutput.updatedToolOutput, [{ type: 'text', text: WITHHELD }]);
-  assert.equal(output.decision, undefined);
-  assert.equal(redacted, false);
-  assert.match(stderr, /exceeds/);
+test('the read cap is 16 MiB', () => {
+  assert.equal(stdin.MAX_INPUT_BYTES, 16 * 1024 * 1024);
 });
 
-test('the redaction cap sits below the read cap', () => {
-  assert.ok(budget.MAX_REDACT_BYTES >= 16 * 1024 * 1024);
-  assert.ok(budget.MAX_REDACT_BYTES < stdin.MAX_INPUT_BYTES);
-});
-
-test('the CLI withholds an input above the redaction cap in its own shape', () => {
-  const big = hookInput([{ type: 'text', text: `${PII_YAML}${'a'.repeat(budget.MAX_REDACT_BYTES)}` }]);
-  const result = spawnSync(process.execPath, [cliPath], { input: big, encoding: 'utf8', maxBuffer: 1 << 20 });
+test('the CLI answers stdin above the read cap with the constant-size unknown-shape output', () => {
+  const big = hookInput([{ type: 'text', text: `${PII_YAML}${'a'.repeat(16 * 1024 * 1024)}` }]);
+  const result = spawnSync(process.execPath, [cliPath], { input: big, encoding: 'utf8', maxBuffer: 64 << 20 });
   assert.equal(result.status, 0);
-  assert.deepEqual(JSON.parse(result.stdout).hookSpecificOutput.updatedToolOutput, [{ type: 'text', text: WITHHELD }]);
-  assert.match(result.stderr, /exceeds/);
-});
-
-test('the CLI withholds an input above the read cap as an unknown shape without parsing it', () => {
-  const big = hookInput([{ type: 'text', text: `${PII_YAML}${'a'.repeat(stdin.MAX_INPUT_BYTES)}` }]);
-  const result = spawnSync(process.execPath, [cliPath], { input: big, encoding: 'utf8', maxBuffer: 1 << 20 });
-  assert.equal(result.status, 0);
+  assert.ok(result.stdout.length < 1024, `${result.stdout.length} bytes of output`);
   assertUnknownShape(JSON.parse(result.stdout));
   assert.match(result.stderr, /stdin exceeds/);
-  assert.ok(!result.stdout.includes('u-1'));
+});
+
+test('withholding a flood of blocks falls back to the unknown shape instead of one block per block', async () => {
+  const flood = Array.from({ length: 5000 }, () => ({ type: 't' }));
+  const { chunks } = await captureMain({ readInput: () => hookInput(flood), redact: () => { throw new Error('boom'); } });
+  assert.equal(chunks.length, 1);
+  assert.ok(chunks[0].length < 1024, `${chunks[0].length} bytes of output`);
+  assertUnknownShape(JSON.parse(chunks[0]));
+});
+
+test('an output that cannot be serialised falls back to the unknown shape', async () => {
+  const unserialisable = { toJSON() { throw new RangeError('Invalid string length'); } };
+  const { chunks } = await captureMain({
+    readInput: () => hookInput([{ type: 'text', text: PII_YAML }]),
+    redact: () => ({ value: unserialisable, count: 1 }),
+  });
+  assert.equal(chunks.length, 1);
+  assertUnknownShape(JSON.parse(chunks[0]));
+});
+
+function blockFlood(text) {
+  const block = JSON.stringify({ type: 'text', text });
+  const count = Math.floor((stdin.MAX_INPUT_BYTES - 4096) / (block.length + 1));
+  return hookInput(Array.from({ length: count }, () => ({ type: 'text', text })));
+}
+
+test('the CLI keeps the output bounded for a PII block flood just under the read cap', () => {
+  const input = blockFlood('a@b.co');
+  const result = spawnSync(process.execPath, [cliPath], { input, encoding: 'utf8', maxBuffer: 256 << 20 });
+  assert.equal(result.status, 0);
+  assert.ok(result.stdout.length > 0, 'empty stdout');
+  assert.ok(result.stdout.length < 2 * input.length, `${result.stdout.length} bytes for ${input.length}`);
+  assert.ok(!result.stdout.includes('a@b.co'));
+});
+
+test('the CLI withholds a block flood whose redaction fails with a bounded output', () => {
+  const input = blockFlood('a@b.co');
+  const result = spawnSync(process.execPath, [cliPath], {
+    input, encoding: 'utf8', maxBuffer: 256 << 20, env: { ...process.env, CRASHPILOT_HOOK_BUDGET_MS: '1' },
+  });
+  assert.equal(result.status, 0);
+  assert.ok(result.stdout.length > 0 && result.stdout.length < 1024, `${result.stdout.length} bytes of output`);
+  assertUnknownShape(JSON.parse(result.stdout));
+});
+
+test('a redaction never starts once the deadline has passed', async () => {
+  let redactCalls = 0;
+  const { chunks } = await captureMain({
+    readInput: () => new Promise((resolve) => { setTimeout(() => resolve(hookInput([{ type: 'text', text: PII_YAML }])), 200); }),
+    redact: () => { redactCalls++; return new Promise(() => {}); },
+    deadlineMs: 50,
+  });
+  await sleep(400);
+  assert.equal(chunks.length, 1);
+  assert.equal(redactCalls, 0);
+});
+
+test('redactWithinBudget rejects an already aborted signal without redacting', async () => {
+  const controller = new AbortController();
+  controller.abort();
+  let called = false;
+  await assert.rejects(budget.redactWithinBudget('x', {
+    redact: () => { called = true; return { value: 'x', count: 0 }; }, budgetMs: 1000, signal: controller.signal,
+  }));
+  assert.equal(called, false);
 });
 
 test('a stalled stdin read is withheld at the hook deadline with one write', async () => {

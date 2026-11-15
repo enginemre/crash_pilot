@@ -1,7 +1,6 @@
 import { appendFileSync } from 'node:fs';
 import {
-  BudgetExceededError, InputTooLargeToRedactError, MAX_REDACT_BYTES, hookBudgetMs, hookDeadlineMs, redactInWorker,
-  redactWithinBudget,
+  BudgetExceededError, hookBudgetMs, hookDeadlineMs, redactInWorker, redactWithinBudget,
 } from './lib/redact-budget.js';
 import { InputTooLargeError, readStdin } from './lib/hook-stdin.js';
 import { redactText } from './lib/redact-core.js';
@@ -44,8 +43,12 @@ function withholdBlock() {
   return { type: 'text', text: WITHHELD };
 }
 
+// Real Crashlytics output is one block; withholding block by block would multiply a flood of tiny blocks.
+const MAX_WITHHELD_BLOCKS = 1000;
+
 function withholdBlocks(blocks) {
-  return Array.isArray(blocks) && blocks.every(isContentBlock) ? blocks.map(() => withholdBlock()) : undefined;
+  if (!Array.isArray(blocks) || blocks.length > MAX_WITHHELD_BLOCKS || !blocks.every(isContentBlock)) return undefined;
+  return blocks.map(() => withholdBlock());
 }
 
 function withholdCallToolResult(result) {
@@ -56,7 +59,8 @@ function withholdCallToolResult(result) {
 
 /**
  * The WITHHELD replacement in the tool output's own shape: a string, an array of content blocks,
- * or `{ content: [...] }`. Returns undefined for any other shape. Never recurses, never throws on JSON input.
+ * or `{ content: [...] }`. Returns undefined for any other shape and for more than 1000 blocks.
+ * Never recurses, never throws on JSON input.
  */
 export function withholdToolResponse(toolResponse) {
   if (typeof toolResponse === 'string') return WITHHELD;
@@ -70,10 +74,9 @@ function withheldOutput(toolResponse) {
   return value === undefined ? unknownShapeOutput() : toHookOutput(value);
 }
 
-const defaultDeps = () => ({ redact: redactInWorker, budgetMs: hookBudgetMs(), maxRedactBytes: MAX_REDACT_BYTES });
+const defaultDeps = () => ({ redact: redactInWorker, budgetMs: hookBudgetMs() });
 
-export async function buildHookOutput(hookInput, { redact, budgetMs, signal, inputBytes = 0, maxRedactBytes }) {
-  if (inputBytes > maxRedactBytes) throw new InputTooLargeToRedactError(maxRedactBytes);
+export async function buildHookOutput(hookInput, { redact, budgetMs, signal }) {
   const { value, count } = await redactWithinBudget(hookInput.tool_response, { redact, budgetMs, signal });
   return count > 0 ? toHookOutput(value) : null;
 }
@@ -104,10 +107,9 @@ function errorName(error) {
   return error instanceof Error ? error.name : typeof error;
 }
 
-// Only our own messages are logged in full; any other error message may quote the tool output.
+// Only our own budget message is logged in full; any other error message may quote the tool output.
 function describeFailure(error) {
-  const ownMessage = error instanceof BudgetExceededError || error instanceof InputTooLargeToRedactError;
-  return ownMessage ? error.message : `redaction failed (${errorName(error)})`;
+  return error instanceof BudgetExceededError ? error.message : `redaction failed (${errorName(error)})`;
 }
 
 export async function run(input, deps = {}) {
@@ -146,8 +148,9 @@ async function computeOutput(input, deps) {
   try {
     return serialise(await run(input, deps));
   } catch (error) {
+    // The constant unknown-shape output: rebuilding a value from the input could fail the same way again.
     process.stderr.write(`${PREFIX} ${errorName(error)}; output withheld\n`);
-    return serialise(isObject(input) ? withheldOutput(input.tool_response) : unknownShapeOutput());
+    return serialise(unknownShapeOutput());
   }
 }
 
@@ -166,7 +169,7 @@ async function readAndRedact(readInput, deps, session) {
   const input = parseInput(raw);
   if (input === undefined) return serialise(unknownShapeOutput());
   session.input = input;
-  return computeOutput(input, { ...deps, inputBytes: Buffer.byteLength(raw) });
+  return computeOutput(input, deps);
 }
 
 const DEADLINE_PASSED = Symbol('deadline passed');
