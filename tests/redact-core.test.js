@@ -370,3 +370,15 @@ test('braced terminator search stays linear when the last segment is not a key p
     assert.ok(perMb < 1000, `${line.slice(0, 14)}: ${Math.round(perMb)} ms/MB`);
   }
 });
+
+test('a stray or unclosed bracket never turns a comma tail into a trusted terminator', () => {
+  assert.equal(
+    redactText('[t] p { address: Flat 2, Floor: 3 [x, 12 Baker St }').text,
+    `[t] p { address: ${REDACTED} }`,
+  );
+  assert.equal(
+    redactText('[t] p { address: Flat 2, Floor: 3 {x, 12 Baker St }').text,
+    `[t] p { address: ${REDACTED}`,
+  );
+  assert.equal(redactText('stray { email: a@b.co, method: password').text, `stray { email: ${REDACTED}`);
+});
