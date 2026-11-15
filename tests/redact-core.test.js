@@ -310,3 +310,63 @@ test('card rule is linear on a long digit run', () => {
 test('a space-separated run of 10-15 digits is masked as a grouped phone (accepted over-redaction)', () => {
   assert.equal(redactText('pid 12345 67890 4321').text, `pid ${REDACTED}`);
 });
+
+test('a sensitive block scalar in a list item ends at its sibling key', () => {
+  // Shape emitted by js-yaml 4.3.2 dump() for `items: [{ token: 'abc\ndef\n', other: 'keep-me' }, …]`.
+  const input = 'items:\n  - token: |\n      abc\n      def\n    other: keep-me\n  - token: |2\n        lead\n    other: x\n';
+  assert.equal(
+    redactText(input).text,
+    `items:\n  - token: |\n      ${REDACTED}\n      ${REDACTED}\n    other: keep-me\n  - token: |2\n        ${REDACTED}\n    other: x\n`,
+  );
+});
+
+test('a block header after a mid-line key still masks every deeper line', () => {
+  const { text } = redactText('note: x token: |\n  secret-body\nnext: kept\n');
+  assert.ok(!text.includes('secret-body'));
+  assert.ok(text.includes('next: kept'));
+});
+
+test('a braced value keeps a later comma tail unless every later segment is a key pair', () => {
+  assert.equal(
+    redactText('[t] profile_saved { address: Flat 2, Floor: 3, 12 Baker St }').text,
+    `[t] profile_saved { address: ${REDACTED} }`,
+  );
+  assert.equal(
+    redactText('[t] profile_saved { address: Flat 2, Floor: 3, 12 Baker St, method: password }').text,
+    `[t] profile_saved { address: ${REDACTED}, method: password }`,
+  );
+  assert.equal(
+    redactText('note { address: Flat 2, Floor: 3, 12 Baker St').text,
+    `note { address: ${REDACTED}`,
+  );
+  assert.equal(
+    redactText('crumb { a: 1 } then { address: Flat 2, Floor: 3, 12 Baker St }').text,
+    `crumb { a: 1 } then { address: ${REDACTED} }`,
+  );
+});
+
+test('a braced value ends before later pairs whose values hold nested brackets', () => {
+  assert.equal(
+    redactText('message: {"email":"a@b.co","frames":[{"f":"A.kt:1"},{"f":"B.kt:2"}]}').text,
+    `message: {"email":${REDACTED},"frames":[{"f":"A.kt:1"},{"f":"B.kt:2"}]}`,
+  );
+  assert.equal(
+    redactText('[t] login { email: a@b.co, meta: { screen: cart, step: 2 }, user_tier: gold }').text,
+    `[t] login { email: ${REDACTED}, meta: { screen: cart, step: 2 }, user_tier: gold }`,
+  );
+});
+
+test('braced terminator search stays linear when the last segment is not a key pair', () => {
+  const lines = [
+    `{ ${'email: x, '.repeat(100000)}12 Baker St }`,
+    `{ ${'ab: x, '.repeat(140000)}12 Baker St }`,
+    `{ ${'ab: [1, 2], '.repeat(80000)}tail`,
+    `{ ${'ab: x, 3, '.repeat(100000)}}`,
+  ];
+  for (const line of lines) {
+    const start = performance.now();
+    redactText(line);
+    const perMb = (performance.now() - start) / (line.length / 1e6);
+    assert.ok(perMb < 1000, `${line.slice(0, 14)}: ${Math.round(perMb)} ms/MB`);
+  }
+});

@@ -1,14 +1,11 @@
 import {
   VALUE_RULES, VERSION_KEY, USER_HEADER, BLOCK_INDICATOR, isRedactablePair,
 } from './redact-rules.js';
+import { bracedLayout, findValueEnd } from './redact-braced.js';
 
 export const REDACTED = '[REDACTED]';
 
 const KEY_PAIR = /(?<![\w.-])([A-Za-z_][\w.-]*)(["']?\s*[:=]\s*)/g;
-// Inside `{ … }` a value ends at `, <key>:` (the key may be quoted, as in inline JSON) or at `}`.
-// No `\s*` before `}`: the caller trims, and a leading `\s*` backtracks over every whitespace run.
-const BRACED_VALUE_END = /,\s*["']?[A-Za-z_][\w.-]*["']?\s*[:=]|\}/;
-const BRACED_SEARCH_WINDOW = 4096;
 const ID_LINE = /^(\s*id\s*:\s*)(\S.*?)(\s*)$/;
 
 const unchanged = (text) => ({ text, count: 0 });
@@ -24,34 +21,11 @@ function parseJsonContainer(text) {
   }
 }
 
-// Brace depth before each position, so a long line costs one pass instead of one pass per pair.
-function braceDepths(line) {
-  const depths = new Int32Array(line.length + 1);
-  let depth = 0;
-  for (let i = 0; i < line.length; i++) {
-    depths[i] = depth;
-    if (line[i] === '{') depth++;
-    else if (line[i] === '}') depth--;
-  }
-  depths[line.length] = depth;
-  return depths;
-}
-
-// Only inside `{ … }` breadcrumb params does anything but the line end close a value.
-// The search window bounds the cost; without a terminator in it the value runs to the line end.
-function findValueEnd(line, start, layout) {
-  const lineEnd = Math.max(start, layout.trimmedLength);
-  if (layout.depths[start] <= 0) return lineEnd;
-  const window = line.slice(start, start + BRACED_SEARCH_WINDOW);
-  const stop = window.search(BRACED_VALUE_END);
-  return stop === -1 ? lineEnd : start + window.slice(0, stop).trimEnd().length;
-}
-
 function scanPairs(line) {
-  const layout = { depths: braceDepths(line), trimmedLength: line.trimEnd().length };
+  const layout = bracedLayout(line);
   return [...line.matchAll(KEY_PAIR)].map((m) => {
     const start = m.index + m[0].length;
-    return { key: m[1], start, end: findValueEnd(line, start, layout) };
+    return { key: m[1], start, end: findValueEnd(layout, start) };
   });
 }
 
@@ -121,6 +95,9 @@ function redactValuePatterns(line, { versionKey }) {
 }
 
 const indentOf = (line) => line.length - line.trimStart().length;
+// A block scalar opened on a list item (`- token: |`) belongs to the key, which sits after the `- ` markers.
+const LIST_ITEM_INDENT = /^\s*(?:-\s+)*/;
+const blockIndentOf = (line) => LIST_ITEM_INDENT.exec(line)[0].length;
 
 // Redacts a body line of a sensitive block scalar; returns null once the block ended.
 function redactBlockBody(line, state) {
@@ -140,7 +117,7 @@ function redactLine(line, state, options) {
   }
   const user = redactUserBlockId(line, state);
   const keys = redactSensitivePairs(user.text);
-  if (keys.blockOpen) state.block = { indent: indentOf(line) };
+  if (keys.blockOpen) state.block = { indent: blockIndentOf(line) };
   const values = redactValuePatterns(keys.text, options);
   return { text: values.text, count: user.count + keys.count + values.count };
 }
