@@ -1,0 +1,89 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { walkFiles } from '../scripts/lib/walk.js';
+import { discoverIosApps, readPlistString } from '../scripts/lib/discover-ios.js';
+
+const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'projects', 'ios-app');
+
+function makeTempDir(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'crashpilot-ios-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function writeTree(root, relPath, content) {
+  const full = join(root, relPath);
+  mkdirSync(dirname(full), { recursive: true });
+  writeFileSync(full, content);
+}
+
+function plistXml(appId, bundleId) {
+  return `<plist><dict><key>GOOGLE_APP_ID</key><string>${appId}</string><key>BUNDLE_ID</key><string>${bundleId}</string></dict></plist>`;
+}
+
+test('finds both plists with variants Prod and Staging', () => {
+  const { apps, warnings } = discoverIosApps(fixture, walkFiles(fixture));
+  assert.deepEqual(warnings, []);
+  assert.deepEqual(apps, [
+    {
+      platform: 'ios',
+      appId: '1:123456789012:ios:bbbb0000000000000001',
+      bundleId: 'com.example.crashpilot',
+      variant: 'Prod',
+      configPath: 'App/Config/Prod/GoogleService-Info.plist',
+    },
+    {
+      platform: 'ios',
+      appId: '1:123456789012:ios:bbbb0000000000000002',
+      bundleId: 'com.example.crashpilot.staging',
+      variant: 'Staging',
+      configPath: 'App/Config/Staging/GoogleService-Info.plist',
+    },
+  ]);
+});
+
+test('lists workspace and project, excluding the nested project.xcworkspace', () => {
+  const { xcodeProjects } = discoverIosApps(fixture, walkFiles(fixture));
+  assert.deepEqual(xcodeProjects, [
+    { kind: 'project', path: 'App.xcodeproj' },
+    { kind: 'workspace', path: 'App.xcworkspace' },
+  ]);
+});
+
+test('variant is null for a single plist', (t) => {
+  const root = makeTempDir(t);
+  writeTree(root, 'GoogleService-Info.plist', plistXml('1:1:ios:a', 'com.example.one'));
+  const { apps } = discoverIosApps(root, walkFiles(root));
+  assert.equal(apps.length, 1);
+  assert.equal(apps[0].variant, null);
+});
+
+test('warns on binary plist and continues', (t) => {
+  const root = makeTempDir(t);
+  writeTree(root, 'A/GoogleService-Info.plist', Buffer.from('bplist00\x00\x01'));
+  writeTree(root, 'B/GoogleService-Info.plist', plistXml('1:1:ios:b', 'com.example.b'));
+  const { apps, warnings } = discoverIosApps(root, walkFiles(root));
+  assert.equal(apps.length, 1);
+  assert.equal(apps[0].bundleId, 'com.example.b');
+  assert.deepEqual(warnings, [
+    'A/GoogleService-Info.plist: binary plist not supported; convert with `plutil -convert xml1`',
+  ]);
+});
+
+test('warns when GOOGLE_APP_ID or BUNDLE_ID is missing', (t) => {
+  const root = makeTempDir(t);
+  writeTree(root, 'GoogleService-Info.plist', '<plist><dict><key>BUNDLE_ID</key><string>x.y</string></dict></plist>');
+  const { apps, warnings } = discoverIosApps(root, walkFiles(root));
+  assert.deepEqual(apps, []);
+  assert.deepEqual(warnings, ['GoogleService-Info.plist: missing GOOGLE_APP_ID or BUNDLE_ID']);
+});
+
+test('readPlistString returns the value or null', () => {
+  const xml = '<dict><key>K</key>\n\t<string>v</string></dict>';
+  assert.equal(readPlistString(xml, 'K'), 'v');
+  assert.equal(readPlistString(xml, 'Missing'), null);
+});
