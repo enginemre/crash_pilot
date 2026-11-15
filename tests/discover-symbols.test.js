@@ -64,7 +64,11 @@ test('ios formats are distinct, sorted, and script detected via upload-symbols',
     'A.xcodeproj/project.pbxproj': 'DEBUG_INFORMATION_FORMAT = dwarf;\nDEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";\n',
     'B.xcodeproj/project.pbxproj': 'DEBUG_INFORMATION_FORMAT = dwarf;\nshellScript = "upload-symbols -gsp x";\n',
   });
-  assert.deepEqual(ios, { debugInformationFormats: ['dwarf', 'dwarf-with-dsym'], crashlyticsRunScript: true });
+  assert.deepEqual(ios, {
+    debugInformationFormats: ['dwarf', 'dwarf-with-dsym'],
+    crashlyticsRunScript: true,
+    runScriptSource: 'B.xcodeproj/project.pbxproj',
+  });
 });
 
 test('empty project yields null platforms', (t) => {
@@ -104,4 +108,111 @@ test('root plugin with apply false does not count', (t) => {
   assert.equal(detectTree(t, root).android.crashlyticsPlugin, false);
   const withApp = { ...root, 'app/build.gradle.kts': 'plugins { id("com.google.firebase.crashlytics") }\n' };
   assert.equal(detectTree(t, withApp).android.crashlyticsPlugin, true);
+});
+
+const PBX = 'A.xcodeproj/project.pbxproj';
+
+function phase(shellScript) {
+  return `objects = {\n\t\tX = {\n\t\t\tisa = PBXShellScriptBuildPhase;\n\t\t\tshellScript = ${shellScript};\n\t\t};\n\t};\n`;
+}
+
+test('SwiftPM Crashlytics run script is detected', (t) => {
+  const { ios } = detectTree(t, {
+    [PBX]: phase('"\\"${BUILD_DIR%/Build/*}/SourcePackages/checkouts/firebase-ios-sdk/Crashlytics/run\\"\\n"'),
+  });
+  assert.equal(ios.crashlyticsRunScript, true);
+  assert.equal(ios.runScriptSource, PBX);
+});
+
+test('Xcode 15 SwiftPM variant without the leading slash is detected', (t) => {
+  const { ios } = detectTree(t, {
+    [PBX]: phase('"\\"${BUILD_DIR%Build/*}SourcePackages/checkouts/firebase-ios-sdk/Crashlytics/run\\"\\n"'),
+  });
+  assert.equal(ios.crashlyticsRunScript, true);
+});
+
+test('CocoaPods Crashlytics run script is detected', (t) => {
+  const { ios } = detectTree(t, { [PBX]: phase('"\\"${PODS_ROOT}/FirebaseCrashlytics/run\\"\\n"') });
+  assert.equal(ios.crashlyticsRunScript, true);
+});
+
+test('array-form shellScript calling an external script with a case-mismatched dir is followed', () => {
+  const { ios } = detectFixture('ios-env-plists');
+  assert.deepEqual(ios, {
+    debugInformationFormats: ['dwarf-with-dsym'],
+    crashlyticsRunScript: true,
+    runScriptSource: 'Scripts/upload-dsyms.sh',
+  });
+});
+
+test('string-form shellScript calling an external script is followed', (t) => {
+  const { ios } = detectTree(t, {
+    [PBX]: phase('"sh \\"$SRCROOT/Scripts/upload.sh\\"\\n"'),
+    'Scripts/upload.sh': 'upload-symbols -gsp x -p ios y\n',
+  });
+  assert.equal(ios.crashlyticsRunScript, true);
+  assert.equal(ios.runScriptSource, 'Scripts/upload.sh');
+});
+
+test('SRCROOT is the directory that contains the .xcodeproj', (t) => {
+  const { ios } = detectTree(t, {
+    'ios/App.xcodeproj/project.pbxproj': phase('"${PROJECT_DIR}/tools/dsym.sh\\n"'),
+    'ios/tools/dsym.sh': '"${PODS_ROOT}/FirebaseCrashlytics/run"\n',
+    'tools/dsym.sh': 'echo nothing\n',
+  });
+  assert.equal(ios.runScriptSource, 'ios/tools/dsym.sh');
+});
+
+test('array-form elements containing parentheses do not end the array early', (t) => {
+  const { ios } = detectTree(t, {
+    [PBX]: phase('(\n\t\t\t\t"echo \\"$(date)\\"",\n\t\t\t\t"sh \\"$PROJECT_DIR/Scripts/up.sh\\"",\n\t\t\t)'),
+    'Scripts/up.sh': 'upload-symbols\n',
+  });
+  assert.equal(ios.runScriptSource, 'Scripts/up.sh');
+});
+
+test('external script without markers leaves the run script undetected', (t) => {
+  const { ios } = detectTree(t, {
+    [PBX]: phase('"sh \\"${SRCROOT}/Scripts/lint.sh\\"\\n"'),
+    'Scripts/lint.sh': 'swiftlint\n',
+  });
+  assert.equal(ios.crashlyticsRunScript, false);
+  assert.equal(ios.runScriptSource, null);
+});
+
+test('a reference escaping the root is not read', (t) => {
+  const parent = mkdtempSync(join(tmpdir(), 'crashpilot-symbols-'));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  const root = join(parent, 'project');
+  mkdirSync(join(root, 'A.xcodeproj'), { recursive: true });
+  writeFileSync(join(root, PBX), phase('"sh \\"${SRCROOT}/../outside.sh\\"\\n"'));
+  writeFileSync(join(parent, 'outside.sh'), 'upload-symbols\n');
+  const { ios } = detectSymbolUpload(root, walkFiles(root));
+  assert.equal(ios.crashlyticsRunScript, false);
+});
+
+test('references containing other variables or globs are skipped', (t) => {
+  const { ios } = detectTree(t, {
+    [PBX]: phase('"sh \\"${SRCROOT}/Scripts/${CONFIGURATION}.sh\\"\\nsh ${SRCROOT}/Scripts/*.sh\\n"'),
+    'Scripts/Release.sh': 'upload-symbols\n',
+  });
+  assert.equal(ios.crashlyticsRunScript, false);
+});
+
+test('a reference with several case-insensitive matches is skipped', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'crashpilot-symbols-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'A.xcodeproj'));
+  writeFileSync(join(root, PBX), phase('"sh ${SRCROOT}/run.sh\\n"'));
+  writeFileSync(join(root, 'RUN.sh'), 'upload-symbols\n');
+  const { ios } = detectSymbolUpload(root, [PBX, 'RUN.sh', 'Run.sh']);
+  assert.equal(ios.crashlyticsRunScript, false);
+});
+
+test('a script outside the walked files is not read', (t) => {
+  const { ios } = detectTree(t, {
+    [PBX]: phase('"sh ${SRCROOT}/Pods/dsym.sh\\n"'),
+    'Pods/dsym.sh': 'upload-symbols\n',
+  });
+  assert.equal(ios.crashlyticsRunScript, false);
 });

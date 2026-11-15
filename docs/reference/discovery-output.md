@@ -172,13 +172,29 @@ Limits:
 | `android.mappingFileUploadEnabled` | `"true"`, `"false"` or `"unset"` | Value of `mappingFileUploadEnabled`. |
 | `ios` | object or null | `null` when no Xcode project settings are detected. |
 | `ios.debugInformationFormats` | string[] | `DEBUG_INFORMATION_FORMAT` values, for example `dwarf-with-dsym`. |
-| `ios.crashlyticsRunScript` | boolean | A Crashlytics upload-symbols run script phase is present. |
+| `ios.crashlyticsRunScript` | boolean | A Crashlytics upload marker was found; see [iOS run script](#ios-run-script). |
+| `ios.runScriptSource` | string or null | POSIX path, relative to `root`, of the first file holding the marker: a `project.pbxproj` or a script it runs. `null` when `crashlyticsRunScript` is `false`. |
+
+### iOS run script
+
+The markers are `Crashlytics/run` and `upload-symbols`. `Crashlytics/run` covers the CocoaPods path (`${PODS_ROOT}/FirebaseCrashlytics/run`) and the Swift Package Manager paths (`${BUILD_DIR%/Build/*}/SourcePackages/checkouts/firebase-ios-sdk/Crashlytics/run`, and the Xcode 15+ form with `${BUILD_DIR%Build/*}`).
+
+Each `project.pbxproj` is checked in path order:
+
+1. The whole file is searched for a marker.
+2. Otherwise each `shellScript` value is parsed, in both the string form (`shellScript = "...";`) and the array form (`shellScript = ( "...", "..." );`). Paths that start with `${SRCROOT}/`, `${PROJECT_DIR}/`, `$SRCROOT/` or `$PROJECT_DIR/` are resolved against the directory that contains the `.xcodeproj`, and the referenced files are searched for a marker.
+
+Limits on referenced scripts:
+- Only files in the scanned file list are read. A path that leaves `root`, or points into a skipped directory or a symlink, is not read.
+- A path that matches no file exactly is matched case-insensitively (`scripts/` vs `Scripts/`). It is skipped when several files match.
+- A path that contains another variable or a glob (`$`, `{`, `}`, `*`, `?`, `[`, `]`) is skipped, as is a `shellScript` value that cannot be parsed.
+- Scripts are followed one level deep. A script that a referenced script calls is not read.
 
 `mappingFileUploadEnabled: "unset"` means the project does not set it, so the Crashlytics Gradle plugin default applies: the mapping upload is enabled for minified build types.
 
 ## Detection scope
 
-- `testStack` and `symbolUpload` come from static text scans of Gradle and `project.pbxproj` files. They are advisory.
+- `testStack` and `symbolUpload` come from static text scans of Gradle and `project.pbxproj` files, plus the scripts a `project.pbxproj` run script references. They are advisory.
 - Comments are stripped, and assignments inside `debug {` or `getByName("debug")` blocks are ignored.
 - Other build-type, flavor or module scoping is not resolved.
 - Files are read up to 2 MiB each.
