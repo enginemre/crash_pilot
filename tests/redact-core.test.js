@@ -495,7 +495,8 @@ test('version values stay linear on long adversarial lines', () => {
   const fill = (prefix, unit) => prefix + unit.repeat(Math.floor((MiB - prefix.length) / unit.length));
   for (const line of [fill('version: ', '1.1, '), fill('version: ', 'a 1, '), fill('appVersion: 4.12.0 ', '('),
     fill('', 'appVersion: 4.12.0.1 '), fill('version: ', 'a'), fill('version: Chrome/', '1.'), fill('version: 1.2', '-a'),
-    fill('version: 1.2', ', a/1.2'), fill('version: "1.2" ', '(1')]) {
+    fill('version: 1.2', ', a/1.2'), fill('version: "1.2" ', '(1'), fill('version: 1.2', '-4111111111111'),
+    fill('version: 1.2', '_3'), fill('', 'a-4111111111111111 '), fill('', 'x_')]) {
     const start = performance.now();
     redactText(line);
     const ms = performance.now() - start;
@@ -504,4 +505,64 @@ test('version values stay linear on long adversarial lines', () => {
   const start = performance.now();
   redactValue({ appVersion: fill('', '1.1, ') });
   assert.ok(performance.now() - start < 600);
+});
+
+test('PII glued with `+` and a digit after a version token is masked', () => {
+  const text = [
+    ['webview_version: Chrome/120.0.0.0+020-7946-0958', '7946-0958'],
+    ['versions: [Chrome/10.1.2.3+020-7946-0958]', '7946-0958'],
+    ['app_version: 4.12.0, Chrome/10.1.2.3+44.20.7946.0958', '44.20.7946.0958'],
+  ];
+  for (const [line, pii] of text) {
+    const out = redactText(line).text;
+    assert.ok(!out.includes(pii), `leaked: ${out}`);
+  }
+  const objects = [
+    [{ appVersion: '10.0.0.2+378282246310005 x' }, '378282246310005'],
+    [{ appVersion: '4.2.0.1+44.20.7946.0958,' }, '44.20.7946.0958'],
+  ];
+  for (const [value, pii] of objects) {
+    const out = JSON.stringify(redactValue(value).value);
+    assert.ok(!out.includes(pii), `leaked: ${out}`);
+  }
+  assert.equal(redactText('version: 2.0.0+build.7').text, 'version: 2.0.0+build.7');
+});
+
+test('a card glued with `_`, or with `-` after a letter or digit, is masked and the version kept', () => {
+  const text = [
+    ['app_version: 4.12.0_4111111111111111', '4.12.0_'],
+    ['app_version: 4.12.0_debug_4111111111111111', '4.12.0_debug_'],
+    ['app_version: 4.12.0-4111111111111111', '4.12.0-'],
+    ['note: x_4111111111111111', 'x_'],
+    ['note: x-4111111111111111', 'x-'],
+  ];
+  for (const [line, kept] of text) {
+    const out = redactText(line).text;
+    assert.ok(!out.includes('4111111111111111'), `leaked: ${out}`);
+    assert.ok(out.includes(kept), `version lost: ${out}`);
+  }
+  for (const value of [{ appVersion: '4.12.0_4111111111111111' }, { appVersion: '4.12.0-4111111111111111 x' }]) {
+    const out = JSON.stringify(redactValue(value).value);
+    assert.ok(!out.includes('4111111111111111') && out.includes('4.12.0'), out);
+  }
+  // A grouped card is not matched after `-`: a rejected match started there would swallow the start of this card.
+  const swallowed = redactText('appVersion = 4.12.0 (4120) 020-7946-0958 4111 1111 1111 1111').text;
+  assert.ok(!swallowed.includes('1111 1111 1111') && !swallowed.includes('7946-0958'), swallowed);
+  // A leading `-` with nothing glued before it is a sign, as in a negative 64-bit id.
+  assert.equal(redactText('n: -4111111111111111').text, 'n: -4111111111111111');
+});
+
+test('build parts and `_` or `-` glued ids that are not PII stay whole', () => {
+  for (const line of ['app_version: 4.12.0_debug', 'app_version: 4.12.0-beta1', 'app_version: 4.12.0_rc2',
+    'app_version: 4.12.0_20251030065648', 'note: id_1700000000000000', 'note: x_20251030065648',
+    'app_version: 4.12.0_2024.11.15.1030', 'versions: [4.12.0, 4.13.0_rc2]',
+    'os_version: 4.12.0-20251030065648, Chrome/120.0.0.0', 'versions: [4.12.0, 4.13.0_2024.11.15.1030]']) {
+    assert.equal(redactText(line).text, line);
+  }
+});
+
+test('Ruling 49: a `Name/a.b.c.d` item of a version-key comma list is kept', () => {
+  for (const line of ['app_version: 4.12.0, Chrome/10.1.2.3', 'versions: [Chrome/10.1.2.3]']) {
+    assert.equal(redactText(line).text, line);
+  }
 });

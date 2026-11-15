@@ -93,6 +93,11 @@ function holdsGroupedPhone(token) {
   return false;
 }
 
+// A token glued to `+digit` gets no span, so a phone after it is not hidden behind a kept version: the IPv4 rule
+// then masks an IPv4-shaped token, and the `]` it leaves lets the international phone rule start at the `+`.
+const PLUS_DIGIT = /\+\d/y;
+const gluedPlusDigit = (text, end) => stickyEnd(PLUS_DIGIT, text, end) >= 0;
+
 // Comma-list items from `from` on. An item shaped like an IPv4 address or a grouped phone number gets no span, so
 // its rule still applies.
 function addListItemSpans(text, from, spans) {
@@ -101,7 +106,7 @@ function addListItemSpans(text, from, spans) {
     const end = stickyEnd(VERSION_LIST_ITEM, text, cursor);
     if (end < 0) return;
     const item = text.slice(cursor, end);
-    if (!IPV4_SHAPED_ITEM.test(item) && !holdsGroupedPhone(item)) spans.push([cursor, end]);
+    if (!IPV4_SHAPED_ITEM.test(item) && !holdsGroupedPhone(item) && !gluedPlusDigit(text, end)) spans.push([cursor, end]);
     cursor = stickyEnd(VERSION_LIST_SEPARATOR, text, end);
   }
 }
@@ -124,7 +129,8 @@ function addVersionValueSpans(text, start, spans, origin) {
   }
   const end = stickyEnd(VERSION_TOKEN, text, start);
   if (end < 0) return;
-  if (keepsPhoneShaped(text, [start, end], origin) || !holdsGroupedPhone(text.slice(start, end))) spans.push([start, end]);
+  const phoneOk = keepsPhoneShaped(text, [start, end], origin) || !holdsGroupedPhone(text.slice(start, end));
+  if (phoneOk && !gluedPlusDigit(text, end)) spans.push([start, end]);
   addListItemSpans(text, stickyEnd(VERSION_LIST_SEPARATOR, text, end), spans);
 }
 

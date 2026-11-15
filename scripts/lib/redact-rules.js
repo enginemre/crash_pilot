@@ -22,8 +22,9 @@ function passesLuhn(match) {
 export const VERSION_KEY = /version/i;
 // A version token contains a dot (`4.12.0`, `v10.0.0.2`), then optional letters (`4.12.0b`) and pre-release or build
 // parts (`-beta1`, `_debug`, `+build.7`). Each part starts with a separator its body cannot contain, so matching
-// stays linear.
-const DOTTED_VERSION = '[vV]?\\d+(?:\\.\\d+)+(?:[A-Za-z][A-Za-z0-9]*)?(?:[-_][A-Za-z0-9.]+|\\+[A-Za-z][A-Za-z0-9.]*)*';
+// stays linear. A part never starts with a contiguous card prefix (13 digits from `3`-`6`, or 16 from `22`-`27`), so a
+// card glued with `-` or `_` is not inside the token; a compact timestamp such as `-20251030065648` still is.
+const DOTTED_VERSION = '[vV]?\\d+(?:\\.\\d+)+(?:[A-Za-z][A-Za-z0-9]*)?(?:[-_](?![3-6]\\d{12}|2[2-7]\\d{14})[A-Za-z0-9.]+|\\+[A-Za-z][A-Za-z0-9.]*)*';
 const VERSION_NAME = '[A-Za-z][\\w-]*';
 // A parenthesised build counts only as a short digit run (`4.12.0 (4120)`): a longer run can be a card or a phone,
 // and a parenthesised IPv4 stays masked.
@@ -83,9 +84,12 @@ export const VALUE_RULES = [
   },
   {
     // Grouped 4-4-4-4 or 4-6-5, or contiguous: 13-19 digits starting 3-6, or 16 digits starting 2221-2720
-    // (Mastercard 2-series; a wider `2` prefix would take compact `20…` timestamps). Luhn-checked.
+    // (Mastercard 2-series; a wider `2` prefix would take compact `20…` timestamps). Luhn-checked. A contiguous card
+    // may also follow `_`, or `-` after a letter or digit (`4.12.0_4111…`, `x-4111…`); a `-` after anything else is a
+    // sign. Grouped forms keep the narrow boundary: started inside a longer digit sequence, a rejected match would
+    // consume the start of the card after it.
     name: 'card-number',
-    re: /(?<![\w.:/+-])(?:\d{4} \d{4} \d{4} \d{4}|\d{4}-\d{4}-\d{4}-\d{4}|\d{4} \d{6} \d{5}|\d{4}-\d{6}-\d{5}|[3-6]\d{12,18}|2\d{15})(?![\w:/]|[.-]\d)/g,
+    re: /(?:(?<![\w.:/+-])(?:\d{4} \d{4} \d{4} \d{4}|\d{4}-\d{4}-\d{4}-\d{4}|\d{4} \d{6} \d{5}|\d{4}-\d{6}-\d{5})|(?:(?<![A-Za-z0-9.:/+-])|(?<=[A-Za-z0-9]-))(?:[3-6]\d{12,18}|2\d{15}))(?![\w:/]|[.-]\d)/g,
     accept: (m) => passesLuhn(m) && hasCardPrefix(m),
     skipInVersionKeys: true,
   },
