@@ -33,7 +33,8 @@ function main(args) {
   try {
     raw = readSource(path);
   } catch (error) {
-    process.stderr.write(`${PREFIX} cannot read ${path ?? 'stdin'}: ${error.message}\n`);
+    // The code alone: the message repeats the path.
+    process.stderr.write(`${PREFIX} cannot read ${path ?? 'stdin'}: ${error.code ?? error.name}\n`);
     return 1;
   }
   const { output, count } = redactInput(raw);

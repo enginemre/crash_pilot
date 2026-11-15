@@ -40,7 +40,7 @@ test('reports count on stderr', () => {
 test('exits 1 for missing file', () => {
   const result = runCli(['/nonexistent/path/file.txt']);
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /^crashpilot-redact: cannot read \/nonexistent\/path\/file\.txt: .+\n$/);
+  assert.equal(result.stderr, 'crashpilot-redact: cannot read /nonexistent/path/file.txt: ENOENT\n');
   assert.equal(result.stdout, '');
 });
 
