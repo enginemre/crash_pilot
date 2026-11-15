@@ -1,5 +1,6 @@
 import {
   VALUE_RULES, VERSION_KEY, VERSION_TOKEN, VERSION_LIST_ITEM, VERSION_LIST_SEPARATOR, VERSION_LIST_OPEN, IPV4_SHAPED_ITEM,
+  BARE_VERSION_START,
   USER_HEADER, BLOCK_INDICATOR, isRedactablePair,
 } from './redact-rules.js';
 import { bracedLayout, findValueEnd } from './redact-braced.js';
@@ -82,20 +83,40 @@ function stickyEnd(re, text, at) {
   return re.test(text) ? re.lastIndex : -1;
 }
 
-// Comma-list items from `from` on; an IPv4-shaped item gets no span, so the IPv4 rule still applies to it.
+const GROUPED_PHONE = VALUE_RULES.find((rule) => rule.name === 'phone-grouped');
+
+// A dotted number such as `06.12.34.56.78` is also a grouped phone number.
+function holdsGroupedPhone(token) {
+  for (const m of token.matchAll(GROUPED_PHONE.re)) {
+    if (GROUPED_PHONE.accept(m[0])) return true;
+  }
+  return false;
+}
+
+// Comma-list items from `from` on. An item shaped like an IPv4 address or a grouped phone number gets no span, so
+// its rule still applies.
 function addListItemSpans(text, from, spans) {
   let cursor = from;
   while (cursor >= 0) {
     const end = stickyEnd(VERSION_LIST_ITEM, text, cursor);
     if (end < 0) return;
-    if (!IPV4_SHAPED_ITEM.test(text.slice(cursor, end))) spans.push([cursor, end]);
+    const item = text.slice(cursor, end);
+    if (!IPV4_SHAPED_ITEM.test(item) && !holdsGroupedPhone(item)) spans.push([cursor, end]);
     cursor = stickyEnd(VERSION_LIST_SEPARATOR, text, end);
   }
 }
 
+// A phone-shaped leading token stays exempt only where it was before Ruling 46: a bare version after a key in text,
+// or an object string that is that token alone. A named token or one followed by more text gets the phone rule.
+function keepsPhoneShaped(text, [start, end], origin) {
+  if (!BARE_VERSION_START.test(text.slice(start, end))) return false;
+  return origin === 'key' || (origin === 'wholeString' && text.slice(end).trim() === '');
+}
+
 // Only the version tokens of a version value are exempt: its leading token and the items of a comma list of
 // versions, never the rest of a value that runs on. Every item of a `[…]` list is treated as a list item.
-function addVersionValueSpans(text, start, spans) {
+// `origin` is 'key' (after a version key in text), 'wholeString' or 'string' (the start of an object string).
+function addVersionValueSpans(text, start, spans, origin) {
   const listStart = stickyEnd(VERSION_LIST_OPEN, text, start);
   if (listStart >= 0) {
     addListItemSpans(text, listStart, spans);
@@ -103,7 +124,7 @@ function addVersionValueSpans(text, start, spans) {
   }
   const end = stickyEnd(VERSION_TOKEN, text, start);
   if (end < 0) return;
-  spans.push([start, end]);
+  if (keepsPhoneShaped(text, [start, end], origin) || !holdsGroupedPhone(text.slice(start, end))) spans.push([start, end]);
   addListItemSpans(text, stickyEnd(VERSION_LIST_SEPARATOR, text, end), spans);
 }
 
@@ -118,12 +139,13 @@ function disjointSpans(spans) {
   });
 }
 
+// `leadingVersion` is false, or the origin of a version value at the start of the line ('wholeString' or 'string').
 function versionSpans(line, leadingVersion) {
   const spans = [];
-  if (leadingVersion) addVersionValueSpans(line, 0, spans);
+  if (leadingVersion) addVersionValueSpans(line, 0, spans, leadingVersion);
   if (VERSION_KEY.test(line)) {
     for (const m of line.matchAll(KEY_PAIR)) {
-      if (VERSION_KEY.test(m[1])) addVersionValueSpans(line, m.index + m[0].length, spans);
+      if (VERSION_KEY.test(m[1])) addVersionValueSpans(line, m.index + m[0].length, spans, 'key');
     }
   }
   return disjointSpans(spans);
@@ -194,9 +216,11 @@ function redactLine(line, state, options) {
 function redactLines(text, options) {
   const state = { user: null, block: null };
   let count = 0;
+  const split = text.split('\n');
   // Only the first line of a string under a version key starts with the version value.
-  const lines = text.split('\n').map((line, index) => {
-    const result = redactLine(line, state, { leadingVersion: options.leadingVersion && index === 0 });
+  const leadingOrigin = split.length === 1 ? 'wholeString' : 'string';
+  const lines = split.map((line, index) => {
+    const result = redactLine(line, state, { leadingVersion: options.leadingVersion && index === 0 && leadingOrigin });
     count += result.count;
     return result.text;
   });

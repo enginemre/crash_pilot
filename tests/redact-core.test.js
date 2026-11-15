@@ -448,6 +448,10 @@ test('a card, phone or IP that starts inside a version-like value but runs past 
     ['app_version: 4.12.0, 10.1.2.3', '10.1.2.3', '4.12.0'],
     ['versions: [10.1.2.3, 4.12.0]', '10.1.2.3', '4.12.0'],
     ['displayVersion: 4.12.0 (4120) 7946 0958', '7946 0958'],
+    ['app_version: 4.12.0, 06.12.34.56.78', '06.12.34.56.78', '4.12.0'],
+    ['appVersion: 4.12.0 (4120), 44.20.7946.0958', '44.20.7946.0958', '4.12.0 (4120)'],
+    ['appVersion: Mobile 06.12.34.56.78', '06.12.34.56.78'],
+    ['versions: [06.12.34.56.78]', '06.12.34.56.78'],
   ];
   for (const [line, pii, version] of text) {
     const out = redactText(line).text;
@@ -460,6 +464,9 @@ test('a card, phone or IP that starts inside a version-like value but runs past 
     [{ appVersion: '4.12.0 (4111111111111111)' }, '4111111111111111'],
     [{ osVersion: 'Android 14 (10.1.2.3)' }, '10.1.2.3'],
     [{ appVersion: '4.12.0\n+44 20 7946 0958' }, '7946 0958'],
+    [{ appVersion: '06.12.34.56.78 x' }, '06.12.34.56.78'],
+    [{ appVersion: 'Mobile 06.12.34.56.78' }, '06.12.34.56.78'],
+    [{ appVersion: '06.12.34.56.78\nx' }, '06.12.34.56.78'],
   ];
   for (const [value, pii] of objects) {
     const out = JSON.stringify(redactValue(value).value);
@@ -471,12 +478,12 @@ test('named versions, version lists and trailing words keep the version under a 
   for (const line of ['webview_version: Chrome/120.0.0.0', 'osVersion: Android 14', 'os_version: iOS 17.5.1',
     'webview_versions: Chrome/120.0.0.0, Chrome/121.0.0.0', 'versions: [4.12.0, 4.13.0-beta1]', 'app_version: 4.12.0, 4.13.0',
     'displayVersion: 10.0.0.2 (4120, arm64)', 'buildVersion: 4.12.0.1 (release build)', 'version: 2.0.0+build.7',
-    'ua_version: okhttp/4.12.0 (Linux; Android 14)']) {
+    'ua_version: okhttp/4.12.0 (Linux; Android 14)', 'version: 2024.11.15.10']) {
     assert.equal(redactText(line).text, line);
   }
   for (const value of [{ buildVersion: '4.12.0.1 (release build)' }, { buildVersion: '4.12.0.1 build 7' },
     { displayVersion: '10.0.0.2 (4120, arm64)' }, { webviewVersion: 'Chrome/120.0.0.0' }, { osVersion: 'Android 14' },
-    { versions: ['4.12.0.1', '4.13.0.2'] }, { buildVersion: ' 4.12.0.1 ' }]) {
+    { versions: ['4.12.0.1', '4.13.0.2'] }, { buildVersion: ' 4.12.0.1 ' }, { version: '2024.11.15.10' }]) {
     assert.deepEqual(redactValue(value).value, value);
   }
   const text = redactText('displayVersion: 4.12.0.1 (release build)\n{"buildVersion":"4.12.0.1 (release build)"}').text;

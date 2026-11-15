@@ -42,6 +42,8 @@ export const VERSION_LIST_ITEM = new RegExp(LIST_ITEM_SOURCE, 'y');
 export const VERSION_LIST_SEPARATOR = /\s*,\s*/y;
 export const VERSION_LIST_OPEN = /\s*\[\s*/y;
 export const IPV4_SHAPED_ITEM = new RegExp(`^["']?${IPV4_SHAPE}`);
+// A leading token that is a bare version (no name before it), optionally quoted.
+export const BARE_VERSION_START = /^\s*["']?[vV]?\d/;
 // YAML block header: `|` or `>`, then an optional indentation digit and chomping sign in either order.
 const BLOCK_HEADER = '[|>](?:[1-9][+-]?|[+-][1-9]?)?';
 export const BLOCK_INDICATOR = new RegExp(`^${BLOCK_HEADER}$`);
