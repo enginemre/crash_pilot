@@ -1,13 +1,10 @@
-import { VALUE_RULES, isRedactablePair } from './redact-rules.js';
+import {
+  VALUE_RULES, VERSION_KEY, USER_HEADER, BLOCK_INDICATOR, isRedactablePair,
+} from './redact-rules.js';
 
 export const REDACTED = '[REDACTED]';
 
 const KEY_PAIR = /(?<![\w.-])([A-Za-z_][\w.-]*)(["']?\s*[:=]\s*)/g;
-const VERSION_KEY = /version/i;
-// YAML block header: `|` or `>`, then an optional indentation digit and chomping sign in either order.
-const BLOCK_HEADER = '[|>](?:[1-9][+-]?|[+-][1-9]?)?';
-const USER_HEADER = new RegExp(`^(\\s*(?:-\\s+)?)user\\s*:\\s*(?:${BLOCK_HEADER})?\\s*$`);
-const BLOCK_INDICATOR = new RegExp(`^${BLOCK_HEADER}$`);
 // Inside `{ … }` a value ends at `, <key>:` (the key may be quoted, as in inline JSON) or at `}`.
 // No `\s*` before `}`: the caller trims, and a leading `\s*` backtracks over every whitespace run.
 const BRACED_VALUE_END = /,\s*["']?[A-Za-z_][\w.-]*["']?\s*[:=]|\}/;

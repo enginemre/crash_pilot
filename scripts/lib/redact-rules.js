@@ -18,6 +18,14 @@ function passesLuhn(match) {
   return sum % 10 === 0;
 }
 
+// Keys whose values keep version-shaped numbers (card, IPv4 and phone rules are skipped).
+export const VERSION_KEY = /version/i;
+// YAML block header: `|` or `>`, then an optional indentation digit and chomping sign in either order.
+const BLOCK_HEADER = '[|>](?:[1-9][+-]?|[+-][1-9]?)?';
+export const BLOCK_INDICATOR = new RegExp(`^${BLOCK_HEADER}$`);
+// A `user:` line, optionally a list item, optionally opening a block scalar; group 1 is its indent.
+export const USER_HEADER = new RegExp(`^(\\s*(?:-\\s+)?)user\\s*:\\s*(?:${BLOCK_HEADER})?\\s*$`);
+
 export const VALUE_RULES = [
   { name: 'jwt', re: /\beyJ[\w-]+\.eyJ[\w-]+\.[\w-]*/g },
   { name: 'bearer', re: /\bBearer\s+(?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+/-]{8,}=*/g },

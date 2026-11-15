@@ -248,3 +248,14 @@ test('basic rule is linear on a long lowercase run', () => {
   redactText(`Basic ${'a'.repeat(200000)}`);
   assert.ok(performance.now() - start < 1000);
 });
+
+test('the YAML and version patterns are rule data exported by the rules module', async () => {
+  const rules = await import('../scripts/lib/redact-rules.js');
+  assert.ok(rules.VERSION_KEY instanceof RegExp, 'VERSION_KEY');
+  assert.ok(rules.USER_HEADER instanceof RegExp, 'USER_HEADER');
+  assert.ok(rules.BLOCK_INDICATOR instanceof RegExp, 'BLOCK_INDICATOR');
+  assert.ok(rules.VERSION_KEY.test('displayVersion'));
+  assert.ok(rules.USER_HEADER.test('  - user: |2-'));
+  assert.ok(rules.BLOCK_INDICATOR.test('|-2'));
+  assert.ok(!rules.BLOCK_INDICATOR.test('|x'));
+});
