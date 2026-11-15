@@ -21,9 +21,12 @@ function parseJsonContainer(text) {
   }
 }
 
+// The bracket layout is built only for a line that has a key pair; most lines have none.
 function scanPairs(line) {
+  const matches = [...line.matchAll(KEY_PAIR)];
+  if (matches.length === 0) return [];
   const layout = bracedLayout(line);
-  return [...line.matchAll(KEY_PAIR)].map((m) => {
+  return matches.map((m) => {
     const start = m.index + m[0].length;
     return { key: m[1], start, end: findValueEnd(layout, start) };
   });
@@ -73,6 +76,7 @@ function redactUserBlockId(line, state) {
 }
 
 function versionSpans(line) {
+  if (!VERSION_KEY.test(line)) return [];
   return scanPairs(line)
     .filter(({ key }) => VERSION_KEY.test(key))
     .map(({ start, end }) => [start, end]);
@@ -81,12 +85,19 @@ function versionSpans(line) {
 function redactValuePatterns(line, { versionKey }) {
   let text = line;
   let count = 0;
+  // Spans are recomputed only after a rule changed the text, so an unchanged line is scanned once.
+  let spans = null;
+  let spansText = null;
   for (const rule of VALUE_RULES) {
     if (rule.skipInVersionKeys && versionKey) continue;
-    const spans = rule.skipInVersionKeys ? versionSpans(text) : [];
+    if (rule.skipInVersionKeys && spansText !== text) {
+      spans = versionSpans(text);
+      spansText = text;
+    }
+    const ruleSpans = rule.skipInVersionKeys ? spans : [];
     text = text.replace(rule.re, (match, offset) => {
       if (rule.accept && !rule.accept(match)) return match;
-      if (spans.some(([s, e]) => offset >= s && offset < e)) return match;
+      if (ruleSpans.some(([s, e]) => offset >= s && offset < e)) return match;
       count++;
       return REDACTED;
     });
@@ -111,6 +122,8 @@ function redactBlockBody(line, state) {
 }
 
 function redactLine(line, state, options) {
+  // A blank line changes no state and matches no rule.
+  if (line.trim() === '') return unchanged(line);
   if (state.block) {
     const body = redactBlockBody(line, state);
     if (body) return body;

@@ -396,3 +396,13 @@ test('a value inside a [ level that } force-closes trusts none of its commas', (
     assert.ok(text.includes(REDACTED), line);
   }
 });
+
+test('many short lines redact in bounded time per MiB', () => {
+  for (const unit of ['\n', 'a\n', 'email: a@b\n']) {
+    const text = unit.repeat(Math.floor(1048576 / unit.length));
+    const start = performance.now();
+    redactText(text);
+    const ms = performance.now() - start;
+    assert.ok(ms < 600, `${JSON.stringify(unit)}: ${Math.round(ms)} ms/MiB`);
+  }
+});
