@@ -1,0 +1,9 @@
+{
+  "description": "CrashPilot: redact PII from Crashlytics MCP tool output before the model sees it",
+  "hooks": {
+    "PostToolUse": [
+      { "matcher": "mcp__.*crashlytics_.*",
+        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/redact-hook.js\"", "timeout": 30 }] }
+    ]
+  }
+}
