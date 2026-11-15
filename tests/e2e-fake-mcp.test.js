@@ -29,6 +29,17 @@ test('malformed input is ignored and later requests are still served', () => {
   assert.equal(reply.result.tools[0].name, 'crashlytics_get_issue');
 });
 
+test('a handler that throws is answered with -32603 and the server keeps serving', () => {
+  const replies = exchange([
+    { id: 5, method: 'tools/call', params: { name: 'no_such_tool' } },
+    { id: 6, method: 'ping' },
+  ]);
+  assert.equal(replies[0].id, 5);
+  assert.equal(replies[0].error.code, -32603);
+  assert.match(replies[0].error.message, /no_such_tool/);
+  assert.deepEqual(replies[1].result, {});
+});
+
 test('tools/call returns the synthetic fixture text', () => {
   const [reply] = exchange([{ id: 4, method: 'tools/call', params: { name: 'crashlytics_get_issue' } }]);
   assert.match(reply.result.content[0].text, /CartViewModel\.kt:142/);

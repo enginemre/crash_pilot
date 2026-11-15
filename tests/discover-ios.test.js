@@ -109,7 +109,8 @@ test('reads a UTF-16BE plist with BOM', (t) => {
   assert.equal(apps[0].bundleId, 'com.example.be');
 });
 
-test('reads a UTF-8 plist with BOM', (t) => {
+// Regression pin only: the parser's regex tolerates a leading BOM, so removing the BOM branch is not observable.
+test('reads a UTF-8 plist with BOM (regression pin)', (t) => {
   const root = makeTempDir(t);
   const body = Buffer.from(plistXml('1:1:ios:bom', 'com.example.bom'), 'utf8');
   writeTree(root, 'GoogleService-Info.plist', Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), body]));

@@ -27,7 +27,10 @@ const handlers = {
   }),
   ping: () => ({}),
   'tools/list': () => ({ tools: [TOOL] }),
-  'tools/call': () => ({ content: [{ type: 'text', text: FIXTURE_TEXT }] }),
+  'tools/call': (params) => {
+    if (params?.name !== TOOL.name) throw new Error(`Unknown tool: ${params?.name}`);
+    return { content: [{ type: 'text', text: FIXTURE_TEXT }] };
+  },
 };
 
 function send(message) {

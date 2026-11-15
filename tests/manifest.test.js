@@ -54,6 +54,10 @@ function parseFrontmatter(text) {
   return fields;
 }
 
+test("at least one skill is shipped", () => {
+  assert.ok(readdirSync(skillsDir).length > 0, "skills/ is empty, so the frontmatter checks would pass vacuously");
+});
+
 for (const name of readdirSync(skillsDir)) {
   test(`skill ${name} has valid frontmatter`, () => {
     const fields = parseFrontmatter(readFileSync(new URL(`${name}/SKILL.md`, skillsDir), "utf8"));
