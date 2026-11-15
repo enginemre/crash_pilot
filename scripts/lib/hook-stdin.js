@@ -1,8 +1,8 @@
 // The hook's stdin, read asynchronously so the hook deadline can stop a stalled read,
-// and capped so an oversized input never reaches JSON.parse or the worker clone.
+// and capped so an input too large to parse safely never reaches JSON.parse.
 
-// The default MCP output limit is about 25,000 tokens (roughly 100 KB); the cap leaves ample room above it.
-export const MAX_INPUT_BYTES = 16 * 1024 * 1024;
+// Above this the input is not parsed, so its shape is unknown. Parsing 64 MiB took under 1 s and 1 GB (Node 26).
+export const MAX_INPUT_BYTES = 64 * 1024 * 1024;
 
 export class InputTooLargeError extends Error {
   constructor(maxBytes) {

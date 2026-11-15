@@ -70,12 +70,40 @@ test('stdin above the size cap is rejected while it is read', async () => {
   assert.equal(await stdin.readStdin({ stream: Readable.from([Buffer.from('{"a":'), Buffer.from('1}')]), maxBytes: 25 }), '{"a":1}');
 });
 
-test('the CLI withholds an input above the size cap without parsing it', () => {
+test('an input above the redaction cap is withheld in its own shape without redaction', async () => {
+  let redacted = false;
+  const { chunks, stderr } = await captureMain({
+    readInput: () => hookInput([{ type: 'text', text: `${PII_YAML}${'a'.repeat(200)}` }]),
+    redact: () => { redacted = true; return { value: null, count: 0 }; },
+    maxRedactBytes: 100,
+  });
+  assert.equal(chunks.length, 1);
+  const output = JSON.parse(chunks[0]);
+  assert.deepEqual(output.hookSpecificOutput.updatedToolOutput, [{ type: 'text', text: WITHHELD }]);
+  assert.equal(output.decision, undefined);
+  assert.equal(redacted, false);
+  assert.match(stderr, /exceeds/);
+});
+
+test('the redaction cap sits below the read cap', () => {
+  assert.ok(budget.MAX_REDACT_BYTES >= 16 * 1024 * 1024);
+  assert.ok(budget.MAX_REDACT_BYTES < stdin.MAX_INPUT_BYTES);
+});
+
+test('the CLI withholds an input above the redaction cap in its own shape', () => {
+  const big = hookInput([{ type: 'text', text: `${PII_YAML}${'a'.repeat(budget.MAX_REDACT_BYTES)}` }]);
+  const result = spawnSync(process.execPath, [cliPath], { input: big, encoding: 'utf8', maxBuffer: 1 << 20 });
+  assert.equal(result.status, 0);
+  assert.deepEqual(JSON.parse(result.stdout).hookSpecificOutput.updatedToolOutput, [{ type: 'text', text: WITHHELD }]);
+  assert.match(result.stderr, /exceeds/);
+});
+
+test('the CLI withholds an input above the read cap as an unknown shape without parsing it', () => {
   const big = hookInput([{ type: 'text', text: `${PII_YAML}${'a'.repeat(stdin.MAX_INPUT_BYTES)}` }]);
   const result = spawnSync(process.execPath, [cliPath], { input: big, encoding: 'utf8', maxBuffer: 1 << 20 });
   assert.equal(result.status, 0);
   assertUnknownShape(JSON.parse(result.stdout));
-  assert.match(result.stderr, /exceeds/);
+  assert.match(result.stderr, /stdin exceeds/);
   assert.ok(!result.stdout.includes('u-1'));
 });
 

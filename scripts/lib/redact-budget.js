@@ -9,6 +9,15 @@ const DEADLINE_ENV = 'CRASHPILOT_HOOK_DEADLINE_MS';
 const DEFAULT_WORKER = new URL('./redact-worker.js', import.meta.url);
 // A worker that outgrows this heap fails with ERR_WORKER_OUT_OF_MEMORY, which the hook withholds.
 export const WORKER_RESOURCE_LIMITS = Object.freeze({ maxOldGenerationSizeMb: 1024 });
+// Larger input is withheld in its own shape without redaction; this bounds the worker clone and the redaction.
+export const MAX_REDACT_BYTES = 16 * 1024 * 1024;
+
+export class InputTooLargeToRedactError extends Error {
+  constructor(maxBytes) {
+    super(`input exceeds the ${maxBytes}-byte redaction cap`);
+    this.name = 'InputTooLargeToRedactError';
+  }
+}
 
 export class BudgetExceededError extends Error {
   constructor(budgetMs) {

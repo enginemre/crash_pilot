@@ -1,6 +1,7 @@
 import { appendFileSync } from 'node:fs';
 import {
-  BudgetExceededError, hookBudgetMs, hookDeadlineMs, redactInWorker, redactWithinBudget,
+  BudgetExceededError, InputTooLargeToRedactError, MAX_REDACT_BYTES, hookBudgetMs, hookDeadlineMs, redactInWorker,
+  redactWithinBudget,
 } from './lib/redact-budget.js';
 import { InputTooLargeError, readStdin } from './lib/hook-stdin.js';
 import { redactText } from './lib/redact-core.js';
@@ -69,9 +70,10 @@ function withheldOutput(toolResponse) {
   return value === undefined ? unknownShapeOutput() : toHookOutput(value);
 }
 
-const defaultDeps = () => ({ redact: redactInWorker, budgetMs: hookBudgetMs() });
+const defaultDeps = () => ({ redact: redactInWorker, budgetMs: hookBudgetMs(), maxRedactBytes: MAX_REDACT_BYTES });
 
-export async function buildHookOutput(hookInput, { redact, budgetMs, signal }) {
+export async function buildHookOutput(hookInput, { redact, budgetMs, signal, inputBytes = 0, maxRedactBytes }) {
+  if (inputBytes > maxRedactBytes) throw new InputTooLargeToRedactError(maxRedactBytes);
   const { value, count } = await redactWithinBudget(hookInput.tool_response, { redact, budgetMs, signal });
   return count > 0 ? toHookOutput(value) : null;
 }
@@ -102,9 +104,10 @@ function errorName(error) {
   return error instanceof Error ? error.name : typeof error;
 }
 
-// Only our own budget message is logged in full; any other error message may quote the tool output.
+// Only our own messages are logged in full; any other error message may quote the tool output.
 function describeFailure(error) {
-  return error instanceof BudgetExceededError ? error.message : `redaction failed (${errorName(error)})`;
+  const ownMessage = error instanceof BudgetExceededError || error instanceof InputTooLargeToRedactError;
+  return ownMessage ? error.message : `redaction failed (${errorName(error)})`;
 }
 
 export async function run(input, deps = {}) {
@@ -163,7 +166,7 @@ async function readAndRedact(readInput, deps, session) {
   const input = parseInput(raw);
   if (input === undefined) return serialise(unknownShapeOutput());
   session.input = input;
-  return computeOutput(input, deps);
+  return computeOutput(input, { ...deps, inputBytes: Buffer.byteLength(raw) });
 }
 
 const DEADLINE_PASSED = Symbol('deadline passed');
