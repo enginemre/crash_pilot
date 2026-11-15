@@ -108,7 +108,8 @@ On any failure the hook replaces the output with the `WITHHELD` message, `[Crash
 | Redaction throws, `tool_response` is `{ "content": [blocks] }` | `{ "content": [withheld blocks] }`, plus `isError` when it is a boolean. Other keys, such as `structuredContent`, are dropped because they can carry the same data. |
 | Unknown shape: stdin cannot be read, stdin is not JSON, `tool_response` is missing, or it is none of the shapes above | No same-shape value can be built. The hook writes the `WITHHELD` string as `updatedToolOutput`, plus `decision: "block"` with the message as `reason`, and `continue: false` with a `stopReason`. |
 | Redaction exceeds the time budget | The same-shape value as for a redaction error. |
-| stdin is larger than 16 MiB | The unknown-shape output, a constant of under 1 KB. The hook stops reading at the cap and never parses the input. |
+| stdin is larger than the read cap (16 MiB, lower on a small heap; see Size cap) | The unknown-shape output, a constant of under 1 KB. The hook stops reading at the cap and never parses the input. |
+| stdin ends with less than 3 s of the 25 s deadline left | The unknown-shape output, without parsing: `JSON.parse` and the copy into the worker could otherwise run past the deadline. |
 | Withholding an array of more than 1000 content blocks | The unknown-shape output: one withheld block per input block would multiply a flood of tiny blocks. Real Crashlytics output is one block. |
 | The output cannot be serialised | The unknown-shape output: a value rebuilt from the input could fail the same way. |
 | The whole hook exceeds its 25 s deadline (for example a stdin read that never ends) | The same-shape value when stdin was already parsed, otherwise the unknown-shape output. |
@@ -123,7 +124,7 @@ Deadline: one 25 s deadline covers the whole hook, from the start of the stdin r
 
 Size cap: the hook reads at most 16 MiB of stdin, less when its V8 heap limit is small (see below). When more arrives, it stops reading and writes the constant unknown-shape output. The cap bounds the synchronous steps the deadline cannot interrupt (`JSON.parse`, the copy into the worker, `JSON.stringify`) and the hook's memory. The withheld output is bounded too: at most 1000 withheld blocks, otherwise the unknown shape.
 
-Measured on Node 26 (macOS, default heap limit) with inputs just below 16 MiB, whole hook including the worker:
+Measured on Node 26 (macOS, default heap limit) with inputs just below 16 MiB, whole hook including the worker (ranges are this run and an independent review run):
 
 | Input | Time | Peak resident memory |
 | --- | --- | --- |
@@ -131,12 +132,26 @@ Measured on Node 26 (macOS, default heap limit) with inputs just below 16 MiB, w
 | Array of 5.6 million empty arrays | 2.6 s | 1.5 GB |
 | 8.4 million nested `[` | 0.7 s (worker `RangeError`, withheld) | 1.3 GB |
 | 1.3 million tiny content blocks | 4.2 s | 0.6 GB |
+| 4.2 million `[{}]` plus one email, so the redacted value is copied back | 4.1-4.3 s | 1.9-2.1 GB |
+| Objects with unique keys plus one email | 4.8-4.9 s | 1.4 GB |
 | 0.5 million content blocks holding an email (output 18 MB) | 3.8 s | 0.4 GB |
 | One text block of stack lines with emails | 2.8 s | 0.3 GB |
 
-Memory failure depends on the V8 heap limit of the hook's `node`, not on free RAM. Node derives that limit from physical memory, and `NODE_OPTIONS=--max-old-space-size` in the user's environment overrides it. Without a cap that follows it, adversarial 16 MiB inputs (empty objects, nested `[`) ran the main thread out of memory at a heap limit of 352-544 MiB: the hook crashed with no output, which passes the original. So the hook reads its heap limit at start (`v8.getHeapStatistics()`) and lowers the read cap to `(heap limit - 64 MiB) / 96`, at most 16 MiB: 16 MiB from a 1600 MiB limit (the default on a 64-bit machine with 8 GB or more), 3 MiB at 352 MiB, 1 MiB at 160 MiB. The ratio is twice the worst measured need: by bisection, the largest adversarial inputs that never crashed were 2, 4, 8.5 and 16 MiB at heap limits of 160, 224, 352 and 608 MiB. Every adversarial shape just below the lowered cap was redacted or withheld at those four limits (three runs each). Nothing masked means the worker sends no value back, so the main thread does not hold a second copy of a clean input.
+Memory failure depends on the V8 heap limit of the hook's `node`, not on free RAM. Node derives that limit from physical memory, and `NODE_OPTIONS` in the user's environment can change it. Without a cap that follows it, adversarial 16 MiB inputs (empty objects, nested `[`) ran the main thread out of memory at old-generation sizes of 256-448 MiB: the hook crashed with no output, which passes the original.
 
-Cases the hook cannot cover at all: the hook process itself being killed, or running out of memory despite the heap-scaled cap (not seen in testing at any limit from 160 MiB up; below about 64 MiB of heap the cap is 0 and every input is withheld unread), a start-up so slow that the hook still reaches the 30 s timeout, the hook being cancelled, or `node` missing from the hook's environment. Claude Code then treats the hook as a non-blocking error and passes the original output.
+So the hook sizes its read cap from the old generation, which holds the parsed input. The V8 heap limit (`v8.getHeapStatistics()`) is the old generation plus three semi-spaces of young generation: 32 MiB each by default, or the value of the last `--max-semi-space-size` in `process.execArgv` and `NODE_OPTIONS`. The cap is `(old generation - 24 MiB) / 64`, at most 16 MiB:
+
+| Old generation | Read cap |
+| --- | --- |
+| 1048 MiB or more (the default on a 64-bit machine with 8 GB or more) | 16 MiB |
+| 256 MiB | 3.6 MiB |
+| 64 MiB | 0.6 MiB |
+| 32 MiB | 128 KiB |
+| 24 MiB or less | 0: every input is withheld unread |
+
+The formula stays below every measured safe point. By bisection, the largest adversarial inputs that never crashed were 2, 4, 8.5 and 16 MiB at old generations of 64, 128, 256 and 512 MiB. 0.67 MiB crashed at 32 MiB and 0.83 MiB passed at 48 MiB. Nine adversarial shapes just below the cap (empty objects or arrays with and without an email, nested `[`, two-byte strings, unique keys, sensitive keys, tiny blocks) exited normally, two runs each, at `--max-old-space-size` 32, 48, 64, 128 and 256, at 32 and 64 with `--max-semi-space-size` 64 and 128, and at the default old generation with `--max-semi-space-size=1`. Nothing masked means the worker sends no value back, so the main thread does not hold a second copy of a clean input.
+
+Cases the hook cannot cover at all: the hook process itself being killed, or running out of memory despite the old-generation cap (not seen in that matrix; a young generation sized by a flag other than `--max-semi-space-size` could still get there), a start-up so slow that the hook still reaches the 30 s timeout, the hook being cancelled, or `node` missing from the hook's environment. Claude Code then treats the hook as a non-blocking error and passes the original output.
 
 ### Verification status
 

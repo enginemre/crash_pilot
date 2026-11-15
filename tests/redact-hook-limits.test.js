@@ -4,7 +4,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { main, redactInWorker, WITHHELD } from '../scripts/redact-hook.js';
 import * as budget from '../scripts/lib/redact-budget.js';
 import * as stdin from '../scripts/lib/hook-stdin.js';
@@ -83,14 +83,48 @@ test('the CLI answers stdin above the read cap with the constant-size unknown-sh
   assert.match(result.stderr, /stdin exceeds/);
 });
 
-test('the read cap shrinks with the V8 heap limit and never exceeds 16 MiB', () => {
+test('the read cap follows the old-generation limit and never exceeds 16 MiB', () => {
   const MiB = 1024 * 1024;
-  assert.equal(stdin.readCapBytes(4192 * MiB), 16 * MiB);
-  assert.equal(stdin.readCapBytes(1600 * MiB), 16 * MiB);
-  assert.equal(stdin.readCapBytes(608 * MiB), Math.floor(544 * MiB / 96));
-  assert.equal(stdin.readCapBytes(352 * MiB), 3 * MiB);
-  assert.equal(stdin.readCapBytes(160 * MiB), 1 * MiB);
-  assert.equal(stdin.readCapBytes(32 * MiB), 0);
+  assert.equal(stdin.readCapBytes(4192 * MiB, 32), 16 * MiB);
+  assert.equal(stdin.readCapBytes(1120 * MiB, 32), Math.floor(1000 * MiB / 64));
+  assert.equal(stdin.readCapBytes(1144 * MiB, 32), 16 * MiB);
+  assert.equal(stdin.readCapBytes(352 * MiB, 32), Math.floor(232 * MiB / 64));
+  assert.equal(stdin.readCapBytes(128 * MiB, 32), MiB / 8);
+  assert.equal(stdin.readCapBytes(112 * MiB, 32), 0);
+  // `--max-semi-space-size=64` grows the young generation, not the room for the parsed input.
+  assert.equal(stdin.readCapBytes(224 * MiB, 64), MiB / 8);
+});
+
+test('the semi-space size is read from the node flags', () => {
+  assert.equal(stdin.semiSpaceMiB(''), 32);
+  assert.equal(stdin.semiSpaceMiB('--max-old-space-size=32 --max-semi-space-size=64'), 64);
+  assert.equal(stdin.semiSpaceMiB('--max_semi_space_size=16 --max-semi-space-size 8'), 8);
+});
+
+function childReadCap(nodeOptions) {
+  const probe = `import('${pathToFileURL(join(root, 'scripts', 'lib', 'hook-stdin.js')).href}').then((m) => console.log(m.readCapBytes()))`;
+  const out = spawnSync(process.execPath, ['-e', probe], { encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: nodeOptions } });
+  return Number(out.stdout);
+}
+
+function emptyObjectsWithEmail(bytes, twoByte = false) {
+  const head = '{"tool_name":"mcp__x__crashlytics_get_issue","tool_response":[';
+  const tail = twoByte ? '"a@b.co €"]}' : '"a@b.co"]}';
+  const count = Math.max(0, Math.floor((bytes - head.length - tail.length - 16) / 3));
+  return `${head}${'{},'.repeat(count)}${tail}`;
+}
+
+test('tiny or inflated heaps withhold adversarial input just below the cap instead of crashing', () => {
+  for (const nodeOptions of ['--max-old-space-size=16', '--max-old-space-size=32', '--max-old-space-size=32 --max-semi-space-size=64']) {
+    const cap = childReadCap(nodeOptions);
+    for (const twoByte of [false, true]) {
+      const input = emptyObjectsWithEmail(Math.max(cap, 64), twoByte);
+      const result = spawnSync(process.execPath, [cliPath], { input, encoding: 'utf8', maxBuffer: 64 << 20, env: { ...process.env, NODE_OPTIONS: nodeOptions } });
+      assert.equal(result.status, 0, `${nodeOptions} cap ${cap}: ${result.stderr.slice(-200)}`);
+      assert.ok(result.stdout.length > 0, `${nodeOptions}: empty stdout`);
+      assert.ok(!result.stdout.includes('a@b.co'), nodeOptions);
+    }
+  }
 });
 
 test('a small heap limit lowers the cap so an adversarial input is withheld instead of crashing the hook', () => {
@@ -153,10 +187,18 @@ test('a redaction never starts once the deadline has passed', async () => {
     readInput: () => new Promise((resolve) => { setTimeout(() => resolve(hookInput([{ type: 'text', text: PII_YAML }])), 200); }),
     redact: () => { redactCalls++; return new Promise(() => {}); },
     deadlineMs: 50,
+    // No reserve, so the late read is parsed and only the aborted-signal guard can stop the redaction.
+    syncReserveShare: 0,
   });
   await sleep(400);
   assert.equal(chunks.length, 1);
   assert.equal(redactCalls, 0);
+});
+
+test('redactInWorker rejects an already aborted signal without starting a worker', async () => {
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(redactInWorker('x', controller.signal, limitsWorker), { name: 'AbortedBeforeStartError' });
 });
 
 test('a read that ends too close to the deadline is withheld without parsing or redaction', async () => {
