@@ -40,7 +40,7 @@ Not a rule: a generic "long secret-like token" pattern (for example 32 or more m
 
 ## Exemptions
 
-- The card, IPv4 and both phone rules are not applied to a value whose key matches `/version/i`.
+- The card, IPv4 and both phone rules are not applied to the version token of a key that matches `/version/i`: one optionally quoted token that starts with a digit (or `v` and a digit) and runs over letters, digits, `.`, `_`, `+` and `-`, plus an optional parenthesised build, such as `4.12.0 (4120)`, `4.12.0.1` or `4.12.0-beta1`. Text after the token gets every rule, so in `{ app_version: 4.12.0, note: paid, card 4111111111111111 }` the card is masked. In object input, a string under a version key is exempt only when the whole string is such a token.
 - A bare digit run without `+` is never a phone number.
 - Epoch timestamps in milliseconds, microseconds or nanoseconds start with `1`, so the card rule never matches them. Compact timestamps such as `20251030065648` start with `20`, outside the `2221`-`2720` range, so they are kept even when they pass the Luhn check.
 - Timestamps, `file:line` references, stack frames and issue and event IDs are not matched by any value rule.

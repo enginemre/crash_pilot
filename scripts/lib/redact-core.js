@@ -1,5 +1,5 @@
 import {
-  VALUE_RULES, VERSION_KEY, USER_HEADER, BLOCK_INDICATOR, isRedactablePair,
+  VALUE_RULES, VERSION_KEY, VERSION_TOKEN, WHOLE_VERSION_TOKEN, USER_HEADER, BLOCK_INDICATOR, isRedactablePair,
 } from './redact-rules.js';
 import { bracedLayout, findValueEnd } from './redact-braced.js';
 
@@ -75,11 +75,20 @@ function redactUserBlockId(line, state) {
   return { text: id[1] + REDACTED + id[3], count: 1 };
 }
 
+// Only the version token right after a version key is exempt, never the rest of a value that runs on.
+function versionTokenEnd(line, start) {
+  VERSION_TOKEN.lastIndex = start;
+  return VERSION_TOKEN.test(line) ? VERSION_TOKEN.lastIndex : start;
+}
+
 function versionSpans(line) {
   if (!VERSION_KEY.test(line)) return [];
-  return scanPairs(line)
-    .filter(({ key }) => VERSION_KEY.test(key))
-    .map(({ start, end }) => [start, end]);
+  return [...line.matchAll(KEY_PAIR)]
+    .filter((m) => VERSION_KEY.test(m[1]))
+    .map((m) => {
+      const start = m.index + m[0].length;
+      return [start, versionTokenEnd(line, start)];
+    });
 }
 
 function redactValuePatterns(line, { versionKey }) {
@@ -148,7 +157,10 @@ function redactLines(text, options) {
 
 function redactString(str, ctx) {
   const json = parseJsonContainer(str);
-  if (json === undefined) return redactLines(str, { versionKey: VERSION_KEY.test(ctx.key ?? '') });
+  if (json === undefined) {
+    // A string under a version key is exempt only when it is a version token as a whole.
+    return redactLines(str, { versionKey: VERSION_KEY.test(ctx.key ?? '') && WHOLE_VERSION_TOKEN.test(str) });
+  }
   const result = walk(json, ctx);
   return result.count === 0 ? unchanged(str) : { text: JSON.stringify(result.value), count: result.count };
 }

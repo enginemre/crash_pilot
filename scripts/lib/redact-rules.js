@@ -18,8 +18,13 @@ function passesLuhn(match) {
   return sum % 10 === 0;
 }
 
-// Keys whose values keep version-shaped numbers (card, IPv4 and phone rules are skipped).
+// Keys whose version token keeps version-shaped numbers (card, IPv4 and phone rules are skipped there).
 export const VERSION_KEY = /version/i;
+// The exempt part of a version key's value: one version token, optionally quoted, with an optional parenthesised
+// build (`4.12.0 (4120)`, `4.12.0.1`, `4.12.0-beta1`, `v10.0.0.2`). Text after it gets every rule.
+const VERSION_TOKEN_SOURCE = '["\']?[vV]?\\d[\\w.+-]*(?:\\s*\\(\\s*[\\w.+-]+\\s*\\))?["\']?';
+export const VERSION_TOKEN = new RegExp(VERSION_TOKEN_SOURCE, 'y');
+export const WHOLE_VERSION_TOKEN = new RegExp(`^\\s*${VERSION_TOKEN_SOURCE}\\s*$`);
 // YAML block header: `|` or `>`, then an optional indentation digit and chomping sign in either order.
 const BLOCK_HEADER = '[|>](?:[1-9][+-]?|[+-][1-9]?)?';
 export const BLOCK_INDICATOR = new RegExp(`^${BLOCK_HEADER}$`);

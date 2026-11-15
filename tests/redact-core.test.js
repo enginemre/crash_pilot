@@ -406,3 +406,30 @@ test('many short lines redact in bounded time per MiB', () => {
     assert.ok(ms < 600, `${JSON.stringify(unit)}: ${Math.round(ms)} ms/MiB`);
   }
 });
+
+test('a version key exempts only its version token, so later cards, IPs and phones are masked', () => {
+  const cases = [
+    ['{ items: [ app_version: 4.12.0, card: 4111111111111111 [x }', '4111111111111111'],
+    ['{ a: [ app_version: 4.12.0, ip: 10.1.2.3, k: 1 [y }', '10.1.2.3'],
+    ['[t] purchase { app_version: 4.12.0, note: paid, card 4111111111111111 }', '4111111111111111'],
+    ['[t] call { appVersion: 4.12.0, contact: call me, +44 20 7946 0958 }', '7946 0958'],
+    ['app_version: 4.12.0, card 4111111111111111', '4111111111111111'],
+    ['stray { app_version: 4.12.0, card 4111111111111111', '4111111111111111'],
+  ];
+  for (const [line, pii] of cases) {
+    const { text } = redactText(line);
+    assert.ok(!text.includes(pii), `leaked: ${text}`);
+    assert.ok(text.includes('app') && text.includes('4.12.0'), `version lost: ${text}`);
+  }
+});
+
+test('version tokens stay whole under a version key', () => {
+  for (const sample of ['displayVersion: 4.12.0 (4120)', 'buildVersion: 4.12.0.1', 'app_version: 4.12.0-beta1',
+    'version: v10.0.0.2', '{ appVersion: 4.12.0.1, user_tier: gold }', 'message: {"buildVersion":"4.12.0.1","x":1}']) {
+    assert.equal(redactText(sample).text, sample);
+  }
+  assert.equal(redactValue({ buildVersion: '4.12.0.1' }).value.buildVersion, '4.12.0.1');
+  assert.equal(redactValue({ displayVersion: '4.12.0 (4120)' }).value.displayVersion, '4.12.0 (4120)');
+  const mixed = redactValue({ appVersion: '4.12.0, card 4111111111111111' }).value.appVersion;
+  assert.ok(!mixed.includes('4111111111111111'), mixed);
+});
