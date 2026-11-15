@@ -181,6 +181,11 @@ export function redactText(text) {
   return redactString(text, { key: null, parentKey: null });
 }
 
+/**
+ * Redacts a JSON value (what JSON.parse returns): objects, arrays, strings, numbers, booleans and null.
+ * Other values are not supported: a Date or Map comes back as `{}`, and a cyclic object throws RangeError,
+ * which the hook withholds.
+ */
 export function redactValue(value) {
   return walk(value, { key: null, parentKey: null });
 }

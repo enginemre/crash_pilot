@@ -1,5 +1,9 @@
-import { readFileSync, appendFileSync } from 'node:fs';
-import { BudgetExceededError, hookBudgetMs, redactInWorker, redactWithinBudget } from './lib/redact-budget.js';
+import { appendFileSync } from 'node:fs';
+import {
+  BudgetExceededError, hookBudgetMs, hookDeadlineMs, redactInWorker, redactWithinBudget,
+} from './lib/redact-budget.js';
+import { InputTooLargeError, readStdin } from './lib/hook-stdin.js';
+import { redactText } from './lib/redact-core.js';
 
 export { hookBudgetMs, redactInWorker };
 
@@ -67,9 +71,17 @@ function withheldOutput(toolResponse) {
 
 const defaultDeps = () => ({ redact: redactInWorker, budgetMs: hookBudgetMs() });
 
-export async function buildHookOutput(hookInput, { redact, budgetMs }) {
-  const { value, count } = await redactWithinBudget(hookInput.tool_response, { redact, budgetMs });
+export async function buildHookOutput(hookInput, { redact, budgetMs, signal }) {
+  const { value, count } = await redactWithinBudget(hookInput.tool_response, { redact, budgetMs, signal });
   return count > 0 ? toHookOutput(value) : null;
+}
+
+// Object keys can be data (an email used as a key), so only plain identifiers without PII are logged.
+const PLAIN_KEY = /^[A-Za-z_][\w.-]{0,63}$/;
+const HIDDEN_KEY = '<key>';
+
+function shapeKey(key) {
+  return PLAIN_KEY.test(key) && redactText(key).count === 0 ? key : HIDDEN_KEY;
 }
 
 export function describeShape(value, depth = 0) {
@@ -82,7 +94,7 @@ export function describeShape(value, depth = 0) {
     return { [`array(${value.length})`]: first };
   }
   return Object.fromEntries(
-    Object.entries(value).map(([key, item]) => [key, describeShape(item, depth + 1)]),
+    Object.entries(value).map(([key, item]) => [shapeKey(key), describeShape(item, depth + 1)]),
   );
 }
 
@@ -103,10 +115,6 @@ export async function run(input, deps = {}) {
     process.stderr.write(`${PREFIX} ${describeFailure(error)}; output withheld\n`);
     return withheldOutput(input.tool_response);
   }
-}
-
-function readStdin() {
-  return readFileSync(0, 'utf8');
 }
 
 function parseInput(raw) {
@@ -140,23 +148,64 @@ async function computeOutput(input, deps) {
   }
 }
 
-/**
- * Fail closed: the matcher limits this hook to Crashlytics calls, so withholding is always safe.
- * The output is built in full before a single write, so a failure can never emit two JSON documents.
- */
-export async function main({ readInput = readStdin, write = (text) => process.stdout.write(text), ...deps } = {}) {
+function describeReadFailure(error) {
+  return error instanceof InputTooLargeError ? error.message : `cannot read stdin (${errorName(error)})`;
+}
+
+async function readAndRedact(readInput, deps, session) {
   let raw;
   try {
-    raw = readInput();
+    raw = await readInput({ signal: deps.signal });
   } catch (error) {
-    process.stderr.write(`${PREFIX} cannot read stdin (${errorName(error)}); output withheld\n`);
-    write(serialise(unknownShapeOutput()));
-    return;
+    process.stderr.write(`${PREFIX} ${describeReadFailure(error)}; output withheld\n`);
+    return serialise(unknownShapeOutput());
   }
   const input = parseInput(raw);
-  const text = input === undefined ? serialise(unknownShapeOutput()) : await computeOutput(input, deps);
+  if (input === undefined) return serialise(unknownShapeOutput());
+  session.input = input;
+  return computeOutput(input, deps);
+}
+
+const DEADLINE_PASSED = Symbol('deadline passed');
+
+function armDeadline(deadlineMs, controller) {
+  let timer;
+  const passed = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve(DEADLINE_PASSED);
+    }, deadlineMs);
+  });
+  return { passed, disarm: () => clearTimeout(timer) };
+}
+
+// What the deadline leaves behind: the input's own shape when it was parsed, otherwise the unknown shape.
+function withheldAtDeadline(session, deadlineMs) {
+  process.stderr.write(`${PREFIX} hook exceeded its ${deadlineMs} ms deadline; output withheld\n`);
+  return serialise(isObject(session.input) ? withheldOutput(session.input.tool_response) : unknownShapeOutput());
+}
+
+/**
+ * Fail closed: the matcher limits this hook to Crashlytics calls, so withholding is always safe.
+ * One deadline covers the whole hook, stdin read included; when it passes, stdin and the worker are stopped and
+ * the output is withheld. The output is built in full before a single write, so a failure can never emit two
+ * JSON documents, and a result that arrives after the deadline is dropped.
+ */
+export async function main({
+  readInput = readStdin, write = (text) => process.stdout.write(text), deadlineMs = hookDeadlineMs(), ...deps
+} = {}) {
+  const controller = new AbortController();
+  const deadline = armDeadline(deadlineMs, controller);
+  const session = { input: undefined };
+  let text;
+  try {
+    text = await Promise.race([readAndRedact(readInput, { ...deps, signal: controller.signal }, session), deadline.passed]);
+  } finally {
+    deadline.disarm();
+  }
+  if (text === DEADLINE_PASSED) text = withheldAtDeadline(session, deadlineMs);
   if (text) write(text);
-  if (isObject(input) && process.env.CRASHPILOT_HOOK_SHAPE_LOG) {
-    writeShapeLog(process.env.CRASHPILOT_HOOK_SHAPE_LOG, input);
+  if (isObject(session.input) && process.env.CRASHPILOT_HOOK_SHAPE_LOG) {
+    writeShapeLog(process.env.CRASHPILOT_HOOK_SHAPE_LOG, session.input);
   }
 }

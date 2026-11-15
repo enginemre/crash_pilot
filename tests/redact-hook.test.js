@@ -282,3 +282,23 @@ test('the CLI withholds in the input shape when the budget runs out', () => {
   const result = runHook(hookInput([{ type: 'text', text: PII_YAML }]), { CRASHPILOT_HOOK_BUDGET_MS: '1' });
   assert.deepEqual(updatedOutput(result), [{ type: 'text', text: WITHHELD }]);
 });
+
+test('the shape log replaces keys that are not plain identifiers or that hold PII', () => {
+  const shape = describeShape({
+    'a@b.co': 1, AKIAIOSFODNN7EXAMPLE: 'x', 4111111111111111: 2, [`k${'x'.repeat(64)}`]: 3, 'two words': 4,
+    auth_token: 'y', screen_name: true, 'app.version-code': 5,
+  });
+  const serialised = JSON.stringify(shape);
+  for (const leaked of ['a@b.co', 'AKIA', '4111', 'xxxx', 'two words']) assert.ok(!serialised.includes(leaked), leaked);
+  assert.equal(shape['<key>'] !== undefined, true);
+  assert.equal(shape.auth_token, 'string(1)');
+  assert.equal(shape.screen_name, 'boolean');
+  assert.equal(shape['app.version-code'], 'number');
+});
+
+test('a cyclic tool_response is withheld in its own shape', async () => {
+  const blocks = [{ type: 'text', text: PII_YAML }];
+  blocks[0].self = blocks;
+  const { value: output } = await captureStderr(() => run({ tool_response: blocks }));
+  assert.deepEqual(output.hookSpecificOutput.updatedToolOutput, [{ type: 'text', text: WITHHELD }]);
+});

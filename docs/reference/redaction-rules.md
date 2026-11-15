@@ -17,7 +17,7 @@ Every masked value becomes exactly `[REDACTED]`.
 ## Entry points
 
 - `redactText(text)` returns `{ text, count }`. It processes the text line by line.
-- `redactValue(value)` returns `{ value, count }`. It walks arrays and objects, keeps every key and array length, and leaves non-string values untouched unless a key rule applies.
+- `redactValue(value)` returns `{ value, count }`. It walks arrays and objects, keeps every key and array length, and leaves non-string values untouched unless a key rule applies. It accepts JSON values only: a `Date` or `Map` comes back as `{}`, and a cyclic object throws `RangeError`, which the hook withholds.
 - A string whose trimmed form starts with `{` or `[` and parses as a JSON object or array is redacted structurally and re-serialised with `JSON.stringify`. If nothing in it is masked, the original string is returned unchanged. When masked values are present, re-serialisation rounds integers above 2^53.
 
 ## Value rules
@@ -91,11 +91,11 @@ A key is also sensitive when its last token is `token` (`fcmToken`, `pushToken`,
 
 Implemented in `scripts/redact-hook.js`. `hooks/hooks.json` registers `scripts/redact-hook-cli.js` as a `PostToolUse` hook limited to Crashlytics MCP tools. The CLI entry has no main-module check, so it cannot turn into a silent no-op; it imports the hook module and runs it. The hook redacts in a worker thread (`scripts/lib/redact-worker.js`) under a time budget (`scripts/lib/redact-budget.js`).
 
-- Input: the hook reads one JSON object from stdin and redacts its `tool_response` with `redactValue`.
+- Input: the hook reads one JSON object from stdin, asynchronously and capped at 16 MiB (`scripts/lib/hook-stdin.js`), and redacts its `tool_response` with `redactValue`.
 - Observed `tool_response` for an MCP tool: an array of content blocks, `[{ "type": "text", "text": "<YAML>" }]`. The `text` value holds the tool output as YAML text.
 - Output: when at least one value is masked, the hook writes `{ "hookSpecificOutput": { "hookEventName": "PostToolUse", "updatedToolOutput": <redacted tool_response> } }` to stdout. `updatedToolOutput` has the same shape as the input `tool_response`. When nothing is masked, the hook writes nothing. The output is built in full and written once.
 - Shape requirement: the Claude Code hooks reference says `updatedToolOutput` "must match the tool's output shape", that a mismatching value is ignored for built-in tools, and that "MCP tool output is passed through without schema validation". In a real Claude Code 2.1.325 run, a mismatching replacement was logged as not matching the output shape and the original output was used. Which applies to MCP tools depends on the Claude Code version, so the hook always replies in the input's shape.
-- Shape log: when `CRASHPILOT_HOOK_SHAPE_LOG` is set, the hook appends one JSON line `{ "tool_name", "shape" }` per call to that path. `shape` contains only types and string lengths, never values. Arrays are described by their length and the shape of their first item, and nesting is cut off at depth 6. Observed line for the fake Crashlytics server: `{"tool_name":"mcp__fakefirebase__crashlytics_get_issue","shape":{"array(1)":{"type":"string(4)","text":"string(649)"}}}`.
+- Shape log: when `CRASHPILOT_HOOK_SHAPE_LOG` is set, the hook appends one JSON line `{ "tool_name", "shape" }` per call to that path. `shape` contains only types and string lengths, never values. An object key is logged as written only when it matches `^[A-Za-z_][\w.-]{0,63}$` and no value rule masks it; any other key, such as `a@b.co` or an `AKIA…` key, is logged as `<key>`. Sensitive key names such as `auth_token` are names, not data, and are kept. Arrays are described by their length and the shape of their first item, and nesting is cut off at depth 6. Observed line for the fake Crashlytics server: `{"tool_name":"mcp__fakefirebase__crashlytics_get_issue","shape":{"array(1)":{"type":"string(4)","text":"string(649)"}}}`.
 
 ### Fail-closed behaviour
 
@@ -108,13 +108,20 @@ On any failure the hook replaces the output with the `WITHHELD` message, `[Crash
 | Redaction throws, `tool_response` is `{ "content": [blocks] }` | `{ "content": [withheld blocks] }`, plus `isError` when it is a boolean. Other keys, such as `structuredContent`, are dropped because they can carry the same data. |
 | Unknown shape: stdin cannot be read, stdin is not JSON, `tool_response` is missing, or it is none of the shapes above | No same-shape value can be built. The hook writes the `WITHHELD` string as `updatedToolOutput`, plus `decision: "block"` with the message as `reason`, and `continue: false` with a `stopReason`. |
 | Redaction exceeds the time budget | The same-shape value as for a redaction error. |
+| stdin is larger than 16 MiB | The unknown-shape output. The input is not parsed. |
+| The whole hook exceeds its 25 s deadline (for example a stdin read that never ends) | The same-shape value when stdin was already parsed, otherwise the unknown-shape output. |
+| The redaction worker outgrows its 1024 MB heap | The same-shape value as for a redaction error. |
 | The hook module cannot be loaded | `scripts/redact-hook-cli.js` writes the unknown-shape output itself. |
 
 Limits of the unknown-shape case, per the Claude Code hooks reference: `decision: "block"` only "adds the `reason` next to the tool result. Claude still sees the original output", and exit code 2 only shows stderr to Claude because the tool already ran. `continue: false` stops Claude from processing further in that turn. Whether the `WITHHELD` string replaces the original depends on whether the running Claude Code version validates MCP output shape (see above). If it rejects the string, the original reaches the model's context, and the stop only keeps Claude from acting on it in that turn.
 
-Time budget: redaction runs in a worker thread and gets 20 s, below the 30 s hook timeout in `hooks/hooks.json`. When the budget runs out, the hook terminates the worker, which stops even a synchronous runaway regex, and withholds the output as for a redaction error. A slow rule therefore fails closed instead of reaching the hook timeout. `CRASHPILOT_HOOK_BUDGET_MS` lowers the budget for tests; a value that is not a positive integer below 20000 is ignored, so it can never raise the budget.
+Time budget: redaction runs in a worker thread and gets 20 s, below the 30 s hook timeout in `hooks/hooks.json`. When the budget runs out, the hook terminates the worker, which stops even a synchronous runaway regex, and withholds the output as for a redaction error. A slow rule therefore fails closed instead of reaching the hook timeout. The worker's heap is capped at 1024 MB, so a worker that runs out of memory fails with an error the hook withholds instead of taking the hook process down.
 
-Cases the hook cannot cover at all: a hook that still reaches the 30 s timeout (for example stdin or stdout I/O, or worker start-up, taking over 10 s) or is cancelled, or `node` missing from the hook's environment. Claude Code then treats the hook as a non-blocking error and passes the original output.
+Deadline: one 25 s deadline covers the whole hook, from the start of the stdin read to the single write. When it passes, the hook destroys stdin, terminates the worker, writes the withheld output and exits, 5 s before the hook timeout. A result that arrives later is dropped. `CRASHPILOT_HOOK_BUDGET_MS` and `CRASHPILOT_HOOK_DEADLINE_MS` lower the budget and the deadline for tests; a value that is not a positive integer below the default (20000 and 25000) is ignored, so neither can be raised.
+
+Size cap: stdin above 16 MiB is withheld as an unknown shape while it is read, before `JSON.parse`. The default MCP output limit is about 25,000 tokens (roughly 100 KB), so real Crashlytics output stays far below the cap. The cap bounds the synchronous steps the deadline cannot interrupt: measured on Node 26 just below the cap, `JSON.parse` took at most 0.15 s, the copy into the worker 0.6 s and `JSON.stringify` 0.04 s; the whole hook took at most 4.6 s and peaked at 0.8 GB resident memory (a 16 MiB array of 2 million small objects; a 16 MiB text block took 2.8 s and 0.3 GB).
+
+Cases the hook cannot cover at all: the hook process itself being killed or running out of memory (for example a machine with less than about 1 GB of free memory for a near-cap input), a start-up so slow that the hook still reaches the 30 s timeout, the hook being cancelled, or `node` missing from the hook's environment. Claude Code then treats the hook as a non-blocking error and passes the original output.
 
 ### Verification status
 
