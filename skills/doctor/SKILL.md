@@ -106,7 +106,7 @@ Call `firebase_get_environment`.
 - Optional: call `firebase_list_apps` and compare with the discovered appIds. An appId reads `1:<projectNumber>:<platform>:<hash>`.
   - Different project number from the listed apps: note "different Firebase project (expected for separate prod/staging projects)". This is not an error.
   - Same project number but missing from the list: flag it (deleted app or stale config file).
-- A user-pasted appId (step 2) whose project number differs from the active project's: ⚠️ "different Firebase project — switch with `firebase use` / check access". Never ❌, and do not run step 5 against the wrong project.
+- A user-pasted appId (step 2): compare its project number with the active project's, taken from the `firebase_list_apps` appIds (`firebase_get_environment` may show only the project ID). Different: ⚠️ "different Firebase project — switch with `firebase use` / check access". Never ❌.
 
 ## Step 5: One real read
 
