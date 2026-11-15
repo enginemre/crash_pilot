@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, readFileSync, existsSync, symlinkSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, existsSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -237,6 +237,8 @@ test('runs when invoked through a symlinked path', () => {
 test('the CLI entry fails closed when the hook module cannot be loaded', () => {
   const dir = mkdtempSync(join(tmpdir(), 'crashpilot-cli-'));
   const lonely = join(dir, 'redact-hook-cli.js');
+  // Same module type as the plugin root; Node 20 without syntax detection would read it as CommonJS.
+  writeFileSync(join(dir, 'package.json'), '{"type":"module"}');
   copyFileSync(cliPath, lonely);
   const result = runHook(hookInput(PII_YAML), {}, lonely);
   assert.equal(result.status, 0);
