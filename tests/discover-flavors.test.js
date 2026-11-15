@@ -107,6 +107,30 @@ android {
   ]);
 });
 
+test('KTS maybeCreate() and the .apply suffix declare flavors', () => {
+  const root = makeTempDir();
+  writeTree(root, 'app/build.gradle.kts', `
+android {
+    productFlavors {
+        maybeCreate("lazy") {
+            applicationIdSuffix = ".lazy"
+        }
+        create("applied").apply {
+            applicationIdSuffix = ".applied"
+        }
+        register("both").apply {
+            applicationIdSuffix = ".both"
+        }
+    }
+}
+`);
+  const { declaredFlavors } = run(root);
+  assert.deepEqual(
+    declaredFlavors.map((f) => [f.flavor, f.applicationIdSuffix]),
+    [['lazy', '.lazy'], ['applied', '.applied'], ['both', '.both']],
+  );
+});
+
 test('a module-level google-services.json serves every flavor', () => {
   const root = makeTempDir();
   writeTree(root, 'app/build.gradle', GROOVY_FLAVORS);

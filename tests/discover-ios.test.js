@@ -99,6 +99,49 @@ test('reads a UTF-16LE plist with BOM', (t) => {
   assert.equal(apps[0].bundleId, 'com.example.u');
 });
 
+test('reads a UTF-16BE plist with BOM', (t) => {
+  const root = makeTempDir(t);
+  const body = Buffer.from(plistXml('1:1:ios:be', 'com.example.be'), 'utf16le').swap16();
+  writeTree(root, 'GoogleService-Info.plist', Buffer.concat([Buffer.from([0xfe, 0xff]), body]));
+  const { apps, warnings } = discoverIosApps(root, walkFiles(root));
+  assert.deepEqual(warnings, []);
+  assert.equal(apps[0].appId, '1:1:ios:be');
+  assert.equal(apps[0].bundleId, 'com.example.be');
+});
+
+test('reads a UTF-8 plist with BOM', (t) => {
+  const root = makeTempDir(t);
+  const body = Buffer.from(plistXml('1:1:ios:bom', 'com.example.bom'), 'utf8');
+  writeTree(root, 'GoogleService-Info.plist', Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), body]));
+  const { apps, warnings } = discoverIosApps(root, walkFiles(root));
+  assert.deepEqual(warnings, []);
+  assert.equal(apps[0].appId, '1:1:ios:bom');
+  assert.equal(apps[0].bundleId, 'com.example.bom');
+});
+
+test('apps and Xcode projects are sorted by code-point path order, not input or locale order', (t) => {
+  const root = makeTempDir(t);
+  ['beta', 'alpha', 'Zeta'].forEach((dir) => writeTree(root, `${dir}/GoogleService-Info.plist`, plistXml(`1:1:ios:${dir}`, `com.example.${dir}`)));
+  ['zed', 'Yak', 'Abe'].forEach((name) => writeTree(root, `${name}.xcodeproj/project.pbxproj`, '{}'));
+  const files = walkFiles(root).reverse();
+  const { apps, xcodeProjects } = discoverIosApps(root, files);
+  assert.deepEqual(apps.map((app) => app.configPath), ['Zeta/GoogleService-Info.plist', 'alpha/GoogleService-Info.plist', 'beta/GoogleService-Info.plist']);
+  assert.deepEqual(xcodeProjects.map((p) => p.path), ['Abe.xcodeproj', 'Yak.xcodeproj', 'zed.xcodeproj']);
+});
+
+test('a default plist next to a suffixed sibling gets null while another unsuffixed plist gets its folder name', (t) => {
+  const root = makeTempDir(t);
+  writeTree(root, 'Config/GoogleService-Info.plist', plistXml('1:1:ios:local', 'com.example.local'));
+  writeTree(root, 'Config/GoogleService-Info-Prod.plist', plistXml('1:1:ios:prod', 'com.example.prod'));
+  writeTree(root, 'Widget/GoogleService-Info.plist', plistXml('1:1:ios:widget', 'com.example.widget'));
+  const { apps } = discoverIosApps(root, walkFiles(root));
+  assert.deepEqual(apps.map((app) => [app.configPath, app.variant]), [
+    ['Config/GoogleService-Info-Prod.plist', 'Prod'],
+    ['Config/GoogleService-Info.plist', null],
+    ['Widget/GoogleService-Info.plist', 'Widget'],
+  ]);
+});
+
 test('readPlistString decodes XML entities', () => {
   const xml = '<key>BUNDLE_ID</key><string>com.example.a&amp;b&lt;&#65;&#x42;</string>';
   assert.equal(readPlistString(xml, 'BUNDLE_ID'), 'com.example.a&b<AB');
