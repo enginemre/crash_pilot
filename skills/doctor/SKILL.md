@@ -18,7 +18,7 @@ References (read when you can; the essentials are repeated below):
 - `${CLAUDE_PLUGIN_ROOT}/references/crashlytics-mcp.md`: tool prefixes, read-only rule, guides, gotchas.
 - `${CLAUDE_PLUGIN_ROOT}/references/privacy.md`: redaction layers and intervention boundaries.
 
-The references say "tell the user" in places. Doctor has no free text: a raw-PII sighting or a withheld result becomes Real read ⚠️ plus one Evidence line (step 5); the chosen prefix goes in the Firebase MCP Result; a request for a forbidden tool is declined in one sentence, without calling it.
+The references say "tell the user" in places. Doctor has no free text: a raw-PII sighting or a withheld result becomes Real read ⚠️ plus one Evidence line (step 5); the chosen prefix goes in the Firebase MCP Result; that is the whole output. Only when the user explicitly asks for a forbidden action (a write tool), reply directly in one sentence that it is out of scope for v0.1.0, without calling it; that reply is not part of doctor's report.
 
 ## Rules for every step
 
@@ -52,7 +52,7 @@ The output schema is `${CLAUDE_PLUGIN_ROOT}/docs/reference/discovery-output.md`.
 - `<path>: build configurations not parsed (…)`: step 6.
 - Any other warning: one Notes line.
 
-**Root not found or not readable (exit 1, stderr `root not found or not a directory` or `root not readable`).** Fail fast, no fallback: Apps ❌ "root not found: <path>" (or "root not readable"), Action "Check the project path", every other row ⏭️ "needs a project root".
+**Root not found or not readable (exit 1, stderr `root not found or not a directory` or `root not readable`).** Fail fast, no fallback: Apps ❌ "root not found: <path>" (or "root not readable"), Action "Check the project path", every other row ⏭️ "needs a project root", in the single 8-row shape (the platforms are unknown). Skip steps 2–8: no question, and no report or `.crashpilot/` directory, because the root must never be created. Print nothing under the table.
 
 **Fallback** (Ruling 20). If Bash is unavailable, the call is denied, or it exits with 2 (a detector failed; stderr `crashpilot-discovery: <detector>: <message>`), any other non-zero code or non-JSON output, discover with read-only Bash `find`, `grep`, `ls` and Read (Glob/Grep only if they are in your tool list). The Apps row becomes ⚠️ "found by reading files; discovery.js could not run (<reason>, for example the failed detector)". Skip `build`, `.gradle`, `Pods`, `DerivedData`, `node_modules`, `.git`, `.claude` and `.crashpilot`, and any subdirectory with its own `.git` entry unless that `.git` file points into `.git/modules/` (a submodule). Every value is `inferred`.
 
@@ -164,7 +164,7 @@ Manual upload alternative: `./gradlew uploadCrashlyticsMappingFile<Variant>` (fo
 - `productType` is a unit-test or UI-test bundle (`com.apple.product-type.bundle.unit-test`, `com.apple.product-type.bundle.ui-testing`) or a static library (`com.apple.product-type.library.static`). Do not use `testStack.ios.testTargets` for this.
 - `orphan: true`: nothing builds with it, so it is never a finding on its own; at most one Evidence note, never ❌. Judge an entry with `ownerKind: null` by configuration alone only when `orphan` is `false`.
 
-A target entry with `value: null` and `unresolved: null` inherits the project-level entry of the same configuration in the same `pbxproj`. Shipped builds are Release plus every `configuration` in `symbolUpload.ios.archiveConfigurations`. `dwarf` in Debug is expected and not a finding. For a scheme that archives with a configuration other than `Release`, add one Notes line (scheme · configuration) and judge that configuration like Release: its `value` (own, else the project-level entry of the same name). Evidence quotes the entry's `pbxproj:line`. For each path in `unparsedPbxproj`, read its settings yourself (name each configuration as in step 1's fallback table) or mark Symbol upload ⚠️ "could not verify <path>"; never judge only the parsed projects as if they were complete.
+A target entry with `value: null` and `unresolved: null` inherits the project-level entry of the same configuration in the same `pbxproj`. Shipped builds are Release plus every `configuration` in `symbolUpload.ios.archiveConfigurations`. `dwarf` in Debug is expected and not a finding. For a scheme that archives with a configuration other than `Release`, judge that configuration exactly like Release (its `value`: own, else the project-level entry of the same name); the result feeds the Symbol upload row under worst-status-wins. When that row needs action, the report's Notes name the scheme and configuration; no extra screen text. Evidence quotes the entry's `pbxproj:line`. For each path in `unparsedPbxproj`, read its settings yourself (name each configuration as in step 1's fallback table) or mark Symbol upload ⚠️ "could not verify <path>"; never judge only the parsed projects as if they were complete.
 
 Format rows: the first matching row per entry. Run Script rows: the first matching row. Both groups apply; worst status wins (❌ > ⚠️ > ✅).
 
@@ -200,7 +200,7 @@ With `ENABLE_USER_SCRIPT_SANDBOXING = YES` and `ENABLE_DEBUG_DYLIB = YES`, add `
 
 ## Step 7: Save `.crashpilot.json` (optional)
 
-Ask only when an app was chosen in step 2, whatever the sign-in result. One AskUserQuestion with options `Save` / `Don't save`, and the exact JSON in the question text. Include only chosen platforms. If the file exists and is valid, merge `apps` per platform (a saved Android appId stays when only iOS was chosen) and keep its other keys, and show the merged file in the question. An invalid existing file (step 1): no Save question; Config ⚠️ "Fix `.crashpilot.json`", Action "Fix `.crashpilot.json` (see report)". Schema: `${CLAUDE_PLUGIN_ROOT}/docs/reference/crashpilot-config.md`.
+Ask only when an app was chosen in step 2, whatever the sign-in result. One AskUserQuestion with options `Save` / `Don't save`, and the exact JSON in the question text. Include only chosen platforms. If the file exists and is valid, merge `apps` per platform (a saved Android appId stays when only iOS was chosen) and keep its other keys, and show the merged file in the question. An invalid existing file (unparseable JSON, or `apps` of the wrong shape; a valid file that only has discovery warnings is valid): no Save question; Config ⚠️ "Fix `.crashpilot.json`", Action "Fix `.crashpilot.json` (see report)". Schema: `${CLAUDE_PLUGIN_ROOT}/docs/reference/crashpilot-config.md`.
 
 ```json
 { "apps": { "android": "<chosen Android appId>", "ios": "<chosen iOS appId>" } }
@@ -216,7 +216,7 @@ Run it after steps 1–7, the final re-ask of step 2 and any step 5 or 7 that fo
 
 It needs no consent: it is CrashPilot's own scratch output, git-ignored by construction. Interactive and non-interactive runs both write it when it runs.
 
-1. First the `.gitignore`. Read `<root>/.crashpilot/.gitignore`. Missing: Write it with the single line `*`, so the directory ignores itself. Present with a `*` line (even with more lines, such as `!reports/`): keep it, write nothing. Present without a `*` line: do not write the report; the line below says "Report not saved (.crashpilot/.gitignore does not ignore itself)". Never touch the project's own `.gitignore`. If the Write is denied or fails, stop here: do not write the report, so it never sits in a folder that does not ignore itself. Go to 3.
+1. First the `.gitignore`. Read `<root>/.crashpilot/.gitignore`. Missing: Write it with the single line `*`, so the directory ignores itself. Present with a `*` line (even with more lines, such as `!reports/`): keep it, write nothing. Present without a `*` line: do not write the report; skip item 2 and go to 3 with the reason "`.crashpilot/.gitignore` does not ignore itself". Never touch the project's own `.gitignore`. If the Write is denied or fails, stop here: do not write the report, so it never sits in a folder that does not ignore itself. Go to 3.
 2. Read `<root>/.crashpilot/doctor-report.md` only to unlock Write (it refuses to overwrite a file you have not read; a missing file is fine); take nothing from its content. Then Write the new report over it. Write creates the directory.
 3. Any Write in 1 or 2 unavailable, denied or failed: no retry and no other route (Rule 5). Under the table, instead of the path line, print one line: "Report not saved (<reason>); ask me for details."
 
