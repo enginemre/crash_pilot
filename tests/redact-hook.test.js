@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, existsSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { run, describeShape, WITHHELD } from '../scripts/redact-hook.js';
+import { run, main, describeShape, WITHHELD } from '../scripts/redact-hook.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const hookPath = join(root, 'scripts', 'redact-hook.js');
@@ -107,4 +107,27 @@ test('hook matcher covers every registration', () => {
   assert.ok(matcher.test('mcp__firebase__crashlytics_list_events'));
   assert.ok(matcher.test('mcp__plugin_firebase_firebase__crashlytics_batch_get_events'));
   assert.ok(!matcher.test('mcp__firebase__firebase_get_environment'));
+});
+
+test('fails closed when stdin cannot be read', () => {
+  const chunks = [];
+  const originalWrite = process.stdout.write;
+  process.stdout.write = (chunk) => { chunks.push(chunk); return true; };
+  try {
+    main(() => { throw new Error('EAGAIN'); });
+  } finally {
+    process.stdout.write = originalWrite;
+  }
+  const out = JSON.parse(chunks.join(''));
+  assert.equal(out.hookSpecificOutput.updatedToolOutput, WITHHELD);
+});
+
+test('runs when invoked through a symlinked path', () => {
+  const link = join(mkdtempSync(join(tmpdir(), 'crashpilot-link-')), 'scripts');
+  symlinkSync(join(root, 'scripts'), link);
+  const result = spawnSync(process.execPath, [join(link, 'redact-hook.js')], {
+    input: hookInput(PII_YAML),
+    encoding: 'utf8',
+  });
+  assert.ok(!updatedOutput(result).includes('u-1'));
 });

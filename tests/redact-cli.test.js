@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,4 +53,15 @@ test('redactInput leaves plain text without adding a newline', () => {
 test('redactInput treats JSON-looking-but-invalid input as text', () => {
   const { output } = redactInput('{"a": jane.doe@example.com');
   assert.ok(!output.includes('jane.doe@example.com'));
+});
+
+test('runs when invoked through a symlinked path', () => {
+  const link = join(mkdtempSync(join(tmpdir(), 'crashpilot-link-')), 'scripts');
+  symlinkSync(dirname(cliPath), link);
+  const result = spawnSync(process.execPath, [join(link, 'redact.js')], {
+    input: JSON.stringify({ user: 'jane.doe@example.com' }),
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0);
+  assert.ok(!result.stdout.includes('jane.doe@example.com'));
 });

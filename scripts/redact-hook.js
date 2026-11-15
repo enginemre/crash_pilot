@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync, appendFileSync } from 'node:fs';
+import { readFileSync, appendFileSync, realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { redactValue } from './lib/redact-core.js';
 
@@ -55,32 +55,47 @@ function parseInput(raw) {
 }
 
 function writeShapeLog(path, input) {
-  const entry = { tool_name: input.tool_name, shape: describeShape(input.tool_response) };
   try {
+    const entry = { tool_name: input.tool_name, shape: describeShape(input.tool_response) };
     appendFileSync(path, `${JSON.stringify(entry)}\n`);
   } catch (error) {
     process.stderr.write(`${PREFIX} cannot write shape log: ${error.message}\n`);
   }
 }
 
-function main() {
-  const input = parseInput(readStdin());
+function processInput(raw) {
+  const input = parseInput(raw);
   if (input === undefined || input === null) {
     process.stderr.write(`${PREFIX} stdin is not JSON; no change\n`);
     return;
   }
   const result = run(input);
+  if (result) process.stdout.write(JSON.stringify(result));
   if (process.env.CRASHPILOT_HOOK_SHAPE_LOG) {
     writeShapeLog(process.env.CRASHPILOT_HOOK_SHAPE_LOG, input);
   }
-  if (result) process.stdout.write(JSON.stringify(result));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Fail closed: the matcher limits this hook to Crashlytics calls, so withholding is always safe.
+export function main(readInput = readStdin) {
   try {
-    main();
+    processInput(readInput());
   } catch (error) {
-    process.stderr.write(`${PREFIX} ${error.message}\n`);
+    process.stderr.write(`${PREFIX} ${error.message}; output withheld\n`);
+    process.stdout.write(JSON.stringify(toHookOutput(WITHHELD)));
   }
+}
+
+function isMainModule() {
+  if (!process.argv[1]) return false;
+  try {
+    return import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
+  } catch {
+    return false;
+  }
+}
+
+if (isMainModule()) {
+  main();
   process.exitCode = 0;
 }
