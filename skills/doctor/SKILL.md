@@ -136,7 +136,7 @@ Needs the chosen app from step 2. Without a choice: ⚠️ "not run: needs app c
 
 Read the relevant Gradle or `project.pbxproj` lines and quote them with `file:line`:
 - before every ⚠️ or ❌;
-- before a ✅ too, when the hint cannot settle scope: more than one Android app module, `debugInformationFormats` empty or with more than one value, or `symbolUpload.<platform>` is `null`.
+- before a ✅ too, when the hint cannot settle scope: more than one Android app module, `debugInformationFormats` empty or with more than one value, `symbolUpload.<platform>` is `null`, or `runScriptSource` is a script rather than a `project.pbxproj` (quote its marker line).
 
 ⚠️ "could not verify" (not ❌), with what to check, when the files you can read do not settle it:
 - `symbolUpload.<platform>` is `null` and reading did not settle it;
@@ -170,7 +170,7 @@ Fixes:
 | No Run Script and no Fastlane or CI upload | ⚠️ add a Run Script phase calling `"${BUILD_DIR%/Build/*}/SourcePackages/checkouts/firebase-ios-sdk/Crashlytics/run"` (SwiftPM) or `"${PODS_ROOT}/FirebaseCrashlytics/run"` (CocoaPods); Release must use `dwarf-with-dsym`; upload missed dSYMs with `upload-symbols -gsp <GoogleService-Info.plist> -p ios <dSYMs>` |
 | Both present | ✅ dSYMs generated and uploaded |
 
-When `crashlyticsRunScript` is `false`, look for a dSYM upload outside Xcode before reporting the gap: `upload_symbols_to_crashlytics` in `fastlane/Fastfile`, or `upload-symbols` in `.gitlab-ci.yml`, `Jenkinsfile`, `.github/workflows/*` or `bitrise.yml`. Read these files for the symbol upload only; step 2's rule against searching CI files for a missing config still holds.
+When `crashlyticsRunScript` is `false`, look for a dSYM upload outside Xcode before reporting the gap: `upload_symbols_to_crashlytics` in `fastlane/Fastfile`, or `upload-symbols` in `.gitlab-ci.yml`, `Jenkinsfile`, `.github/workflows/*` or `bitrise.yml`. Read these files for the symbol upload only; step 2's rule against searching CI files for a missing config still holds. If you could not search or read them, say so in the ⚠️ detail instead of claiming there is no upload.
 
 ## Step 7: Save `.crashpilot.json` (optional)
 
