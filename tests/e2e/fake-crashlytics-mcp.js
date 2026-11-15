@@ -11,6 +11,7 @@ const fixturePath = join(
 );
 const FIXTURE_TEXT = readFileSync(fixturePath, 'utf8');
 const METHOD_NOT_FOUND = -32601;
+const INTERNAL_ERROR = -32603;
 
 const TOOL = {
   name: 'crashlytics_get_issue',
@@ -24,6 +25,7 @@ const handlers = {
     capabilities: { tools: {} },
     serverInfo: { name: 'fake-crashlytics-mcp', version: '0.0.0' },
   }),
+  ping: () => ({}),
   'tools/list': () => ({ tools: [TOOL] }),
   'tools/call': () => ({ content: [{ type: 'text', text: FIXTURE_TEXT }] }),
 };
@@ -42,11 +44,26 @@ function handleMessage(message) {
   send({ id: message.id, result: handler(message.params) });
 }
 
-createInterface({ input: process.stdin }).on('line', (line) => {
-  if (!line.trim()) return;
+// A request that fails must still be answered, or the client waits for a reply forever.
+function replyInternalError(message, error) {
+  if (message?.id === undefined) return;
+  send({ id: message.id, error: { code: INTERNAL_ERROR, message: `Internal error: ${error.message}` } });
+}
+
+function handleLine(line) {
+  let message;
   try {
-    handleMessage(JSON.parse(line));
+    message = JSON.parse(line);
   } catch {
-    // Malformed input has no id to answer; ignore it.
+    return; // Malformed input has no id to answer; ignore it.
   }
+  try {
+    handleMessage(message);
+  } catch (error) {
+    replyInternalError(message, error);
+  }
+}
+
+createInterface({ input: process.stdin }).on('line', (line) => {
+  if (line.trim()) handleLine(line);
 });
