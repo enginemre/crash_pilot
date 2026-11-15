@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>API_KEY</key>
+	<string>FAKE_KEY_FOR_TESTS</string>
+	<key>BUNDLE_ID</key>
+	<string>com.example.crashpilot.flutter</string>
+	<key>GOOGLE_APP_ID</key>
+	<string>1:123456789012:ios:cccc0000000000000002</string>
+</dict>
+</plist>
