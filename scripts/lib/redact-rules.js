@@ -18,13 +18,30 @@ function passesLuhn(match) {
   return sum % 10 === 0;
 }
 
-// Keys whose version token keeps version-shaped numbers (card, IPv4 and phone rules are skipped there).
+// Keys whose version tokens keep version-shaped numbers (card, IPv4 and phone rules are skipped there).
 export const VERSION_KEY = /version/i;
-// The exempt part of a version key's value: one version token, optionally quoted, with an optional parenthesised
-// build (`4.12.0 (4120)`, `4.12.0.1`, `4.12.0-beta1`, `v10.0.0.2`). Text after it gets every rule.
-const VERSION_TOKEN_SOURCE = '["\']?[vV]?\\d[\\w.+-]*(?:\\s*\\(\\s*[\\w.+-]+\\s*\\))?["\']?';
-export const VERSION_TOKEN = new RegExp(VERSION_TOKEN_SOURCE, 'y');
-export const WHOLE_VERSION_TOKEN = new RegExp(`^\\s*${VERSION_TOKEN_SOURCE}\\s*$`);
+// A version token contains a dot (`4.12.0`, `v10.0.0.2`), then optional letters (`4.12.0b`) and pre-release or build
+// parts (`-beta1`, `_debug`, `+build.7`). Each part starts with a separator its body cannot contain, so matching
+// stays linear.
+const DOTTED_VERSION = '[vV]?\\d+(?:\\.\\d+)+(?:[A-Za-z][A-Za-z0-9]*)?(?:[-_][A-Za-z0-9.]+|\\+[A-Za-z][A-Za-z0-9.]*)*';
+const VERSION_NAME = '[A-Za-z][\\w-]*';
+// A parenthesised build counts only as a short digit run (`4.12.0 (4120)`): a longer run can be a card or a phone,
+// and a parenthesised IPv4 stays masked.
+const VERSION_BUILD = '(?:\\s*\\(\\s*\\d{1,9}\\s*\\))?';
+const IPV4_SHAPE = `(?:${octet}\\.){3}${octet}(?!\\w|\\.\\d)`;
+// `Android 14` or `iOS 17.5.1`: the number is short, and an IPv4-shaped one is left to the IPv4 rule.
+const SPACED_NAME_VERSION = `${VERSION_NAME} (?!${IPV4_SHAPE})(?:${DOTTED_VERSION}|\\d{1,9}(?!\\d))`;
+const LIST_ITEM_SOURCE = `["']?(?:${VERSION_NAME}/)?${DOTTED_VERSION}${VERSION_BUILD}["']?`;
+// The leading token of a version value: a version, `Name/x.y.z` (`Chrome/120.0.0.0`) or `Name N`, optionally quoted,
+// with an optional build. Text after it gets every rule, except the items of a comma list of versions.
+export const VERSION_TOKEN = new RegExp(
+  `\\s*["']?(?:${VERSION_NAME}/${DOTTED_VERSION}|${SPACED_NAME_VERSION}|${DOTTED_VERSION})${VERSION_BUILD}["']?`, 'y',
+);
+// A comma-list item: a version or `Name/x.y.z`. An item shaped like an IPv4 address gets the IPv4 rule.
+export const VERSION_LIST_ITEM = new RegExp(LIST_ITEM_SOURCE, 'y');
+export const VERSION_LIST_SEPARATOR = /\s*,\s*/y;
+export const VERSION_LIST_OPEN = /\s*\[\s*/y;
+export const IPV4_SHAPED_ITEM = new RegExp(`^["']?${IPV4_SHAPE}`);
 // YAML block header: `|` or `>`, then an optional indentation digit and chomping sign in either order.
 const BLOCK_HEADER = '[|>](?:[1-9][+-]?|[+-][1-9]?)?';
 export const BLOCK_INDICATOR = new RegExp(`^${BLOCK_HEADER}$`);

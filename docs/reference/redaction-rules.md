@@ -40,7 +40,13 @@ Not a rule: a generic "long secret-like token" pattern (for example 32 or more m
 
 ## Exemptions
 
-- The card, IPv4 and both phone rules are not applied to the version token of a key that matches `/version/i`: one optionally quoted token that starts with a digit (or `v` and a digit) and runs over letters, digits, `.`, `_`, `+` and `-`, plus an optional parenthesised build, such as `4.12.0 (4120)`, `4.12.0.1` or `4.12.0-beta1`. Text after the token gets every rule, so in `{ app_version: 4.12.0, note: paid, card 4111111111111111 }` the card is masked. In object input, a string under a version key is exempt only when the whole string is such a token.
+- Under a key that matches `/version/i`, the card, IPv4 and both phone rules skip a match only when it lies wholly inside a version token. A match that starts inside a token and runs past it is masked, so `appVersion: 44 20 7946 0958` and `appVersion: 4111 1111 1111 1111` lose the number.
+  - A version token contains a dot: a number such as `4.12.0.1` or `v10.0.0.2`, optionally quoted, with optional letters and pre-release or build parts (`4.12.0-beta1`, `2.0.0+build.7`). `appVersion: 4111111111111111` has no dot, so the card is masked.
+  - A name may come first: `Chrome/120.0.0.0` and `okhttp/4.12.0` with a slash, `Android 14` and `iOS 17.5.1` with one space. After a space the number may have no dot, but it has at most 9 digits and is not shaped like an IPv4 address.
+  - A parenthesised build is part of the token only when it is 1-9 digits, as in `4.12.0 (4120)`. `4.12.0 (4111111111111111)` and `Android 14 (10.1.2.3)` keep the version and mask the parentheses.
+  - The token at the start of the value is exempt, and so are the further items of a comma list of versions (`4.12.0, 4.13.0`, `Chrome/120.0.0.0, Chrome/121.0.0.0`). A list item shaped like an IPv4 address is not, and every item of a `[…]` list counts as a list item.
+  - Everything else in the value gets every rule, so in `{ app_version: 4.12.0, note: paid, card 4111111111111111 }` the card is masked and in `displayVersion: 10.0.0.2 (4120, arm64)` nothing is.
+  - In object input, a string under a version key is treated the same way from its start: `4.12.0.1 (release build)` is kept, and `4.12.0, card 4111111111111111` loses the card. Only the first line of a multi-line string starts with a token.
 - A bare digit run without `+` is never a phone number.
 - Epoch timestamps in milliseconds, microseconds or nanoseconds start with `1`, so the card rule never matches them. Compact timestamps such as `20251030065648` start with `20`, outside the `2221`-`2720` range, so they are kept even when they pass the Luhn check.
 - Timestamps, `file:line` references, stack frames and issue and event IDs are not matched by any value rule.
@@ -48,6 +54,7 @@ Not a rule: a generic "long secret-like token" pattern (for example 32 or more m
 ## Limits
 
 - A four-part version outside a version key, such as a breadcrumb `from: 4.12.0.1`, is masked as IPv4 (Ruling 8).
+- Under a version key, an IPv4-shaped token at the start of the value is kept (`appVersion: 10.1.2.3`, `webview_version: Chrome/10.1.2.3`), because it cannot be told apart from a four-part version. An IPv4-shaped list item is masked, so the text `versions: [4.12.0.1, 4.13.0.2]` loses both versions (Ruling 46, privacy first).
 - A run of 10-15 digits in space-separated groups, such as `pid 12345 67890 4321`, is masked as a grouped phone number. The rule is not narrowed, because such runs are indistinguishable from phone numbers.
 - A contiguous 13-19-digit number starting with `3`-`6` that passes the Luhn check is masked as a card number, even when it is a build number or other identifier.
 - Inside `{ … }`, a comma tail of a sensitive value that is itself shaped `key: value`, such as `Floor: 3` in `{ address: Flat 2, Floor: 3 }`, is kept (with any brackets inside it). A later non-sensitive value that contains a comma is masked with the sensitive one, so `{ email: a@b.co, stack: at A(A.kt:1), at B(B.kt:2) }` loses both frames. A `{ … }` that never closes on its line, or whose `}` also closes a stray `[`, masks from a sensitive key to its end (see [Key rules in text](#key-rules-in-text)).

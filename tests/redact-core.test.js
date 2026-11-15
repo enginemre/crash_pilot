@@ -433,3 +433,68 @@ test('version tokens stay whole under a version key', () => {
   const mixed = redactValue({ appVersion: '4.12.0, card 4111111111111111' }).value.appVersion;
   assert.ok(!mixed.includes('4111111111111111'), mixed);
 });
+
+test('a card, phone or IP that starts inside a version-like value but runs past the version token is masked', () => {
+  const text = [
+    ['appVersion: 4111 1111 1111 1111', '4111 1111 1111 1111'],
+    ['appVersion: 44 20 7946 0958', '7946 0958'],
+    ['appVersion: 4111111111111111', '4111111111111111'],
+    ['appVersion: 4.12.0 (4111111111111111)', '4111111111111111', '4.12.0'],
+    ['appVersion: "4.12.0" (4111111111111111)', '4111111111111111', '"4.12.0"'],
+    ['appVersion: Build 4111111111111111', '4111111111111111'],
+    ['osVersion: Android 14 (10.1.2.3)', '10.1.2.3', 'Android 14'],
+    ['buildVersion: 4.12.0 (10.1.2.3)', '10.1.2.3', '4.12.0'],
+    ['appVersion: ip 10.1.2.3', '10.1.2.3'],
+    ['app_version: 4.12.0, 10.1.2.3', '10.1.2.3', '4.12.0'],
+    ['versions: [10.1.2.3, 4.12.0]', '10.1.2.3', '4.12.0'],
+    ['displayVersion: 4.12.0 (4120) 7946 0958', '7946 0958'],
+  ];
+  for (const [line, pii, version] of text) {
+    const out = redactText(line).text;
+    assert.ok(!out.includes(pii), `leaked: ${out}`);
+    if (version) assert.ok(out.includes(version), `version lost: ${out}`);
+  }
+  const objects = [
+    [{ appVersion: '4111111111111111' }, '4111111111111111'],
+    [{ appVersion: '4111 1111 1111 1111' }, '4111 1111 1111 1111'],
+    [{ appVersion: '4.12.0 (4111111111111111)' }, '4111111111111111'],
+    [{ osVersion: 'Android 14 (10.1.2.3)' }, '10.1.2.3'],
+    [{ appVersion: '4.12.0\n+44 20 7946 0958' }, '7946 0958'],
+  ];
+  for (const [value, pii] of objects) {
+    const out = JSON.stringify(redactValue(value).value);
+    assert.ok(!out.includes(pii), `leaked: ${out}`);
+  }
+});
+
+test('named versions, version lists and trailing words keep the version under a version key', () => {
+  for (const line of ['webview_version: Chrome/120.0.0.0', 'osVersion: Android 14', 'os_version: iOS 17.5.1',
+    'webview_versions: Chrome/120.0.0.0, Chrome/121.0.0.0', 'versions: [4.12.0, 4.13.0-beta1]', 'app_version: 4.12.0, 4.13.0',
+    'displayVersion: 10.0.0.2 (4120, arm64)', 'buildVersion: 4.12.0.1 (release build)', 'version: 2.0.0+build.7',
+    'ua_version: okhttp/4.12.0 (Linux; Android 14)']) {
+    assert.equal(redactText(line).text, line);
+  }
+  for (const value of [{ buildVersion: '4.12.0.1 (release build)' }, { buildVersion: '4.12.0.1 build 7' },
+    { displayVersion: '10.0.0.2 (4120, arm64)' }, { webviewVersion: 'Chrome/120.0.0.0' }, { osVersion: 'Android 14' },
+    { versions: ['4.12.0.1', '4.13.0.2'] }, { buildVersion: ' 4.12.0.1 ' }]) {
+    assert.deepEqual(redactValue(value).value, value);
+  }
+  const text = redactText('displayVersion: 4.12.0.1 (release build)\n{"buildVersion":"4.12.0.1 (release build)"}').text;
+  assert.ok(!text.includes(REDACTED), text);
+});
+
+test('version values stay linear on long adversarial lines', () => {
+  const MiB = 1 << 20;
+  const fill = (prefix, unit) => prefix + unit.repeat(Math.floor((MiB - prefix.length) / unit.length));
+  for (const line of [fill('version: ', '1.1, '), fill('version: ', 'a 1, '), fill('appVersion: 4.12.0 ', '('),
+    fill('', 'appVersion: 4.12.0.1 '), fill('version: ', 'a'), fill('version: Chrome/', '1.'), fill('version: 1.2', '-a'),
+    fill('version: 1.2', ', a/1.2'), fill('version: "1.2" ', '(1')]) {
+    const start = performance.now();
+    redactText(line);
+    const ms = performance.now() - start;
+    assert.ok(ms < 600, `${JSON.stringify(line.slice(0, 30))}: ${Math.round(ms)} ms/MiB`);
+  }
+  const start = performance.now();
+  redactValue({ appVersion: fill('', '1.1, ') });
+  assert.ok(performance.now() - start < 600);
+});

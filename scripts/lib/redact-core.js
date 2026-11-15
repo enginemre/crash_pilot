@@ -1,5 +1,6 @@
 import {
-  VALUE_RULES, VERSION_KEY, VERSION_TOKEN, WHOLE_VERSION_TOKEN, USER_HEADER, BLOCK_INDICATOR, isRedactablePair,
+  VALUE_RULES, VERSION_KEY, VERSION_TOKEN, VERSION_LIST_ITEM, VERSION_LIST_SEPARATOR, VERSION_LIST_OPEN, IPV4_SHAPED_ITEM,
+  USER_HEADER, BLOCK_INDICATOR, isRedactablePair,
 } from './redact-rules.js';
 import { bracedLayout, findValueEnd } from './redact-braced.js';
 
@@ -75,38 +76,84 @@ function redactUserBlockId(line, state) {
   return { text: id[1] + REDACTED + id[3], count: 1 };
 }
 
-// Only the version token right after a version key is exempt, never the rest of a value that runs on.
-function versionTokenEnd(line, start) {
-  VERSION_TOKEN.lastIndex = start;
-  return VERSION_TOKEN.test(line) ? VERSION_TOKEN.lastIndex : start;
+// The end of a sticky match of `re` at `at`, or -1.
+function stickyEnd(re, text, at) {
+  re.lastIndex = at;
+  return re.test(text) ? re.lastIndex : -1;
 }
 
-function versionSpans(line) {
-  if (!VERSION_KEY.test(line)) return [];
-  return [...line.matchAll(KEY_PAIR)]
-    .filter((m) => VERSION_KEY.test(m[1]))
-    .map((m) => {
-      const start = m.index + m[0].length;
-      return [start, versionTokenEnd(line, start)];
-    });
+// Comma-list items from `from` on; an IPv4-shaped item gets no span, so the IPv4 rule still applies to it.
+function addListItemSpans(text, from, spans) {
+  let cursor = from;
+  while (cursor >= 0) {
+    const end = stickyEnd(VERSION_LIST_ITEM, text, cursor);
+    if (end < 0) return;
+    if (!IPV4_SHAPED_ITEM.test(text.slice(cursor, end))) spans.push([cursor, end]);
+    cursor = stickyEnd(VERSION_LIST_SEPARATOR, text, end);
+  }
 }
 
-function redactValuePatterns(line, { versionKey }) {
+// Only the version tokens of a version value are exempt: its leading token and the items of a comma list of
+// versions, never the rest of a value that runs on. Every item of a `[…]` list is treated as a list item.
+function addVersionValueSpans(text, start, spans) {
+  const listStart = stickyEnd(VERSION_LIST_OPEN, text, start);
+  if (listStart >= 0) {
+    addListItemSpans(text, listStart, spans);
+    return;
+  }
+  const end = stickyEnd(VERSION_TOKEN, text, start);
+  if (end < 0) return;
+  spans.push([start, end]);
+  addListItemSpans(text, stickyEnd(VERSION_LIST_SEPARATOR, text, end), spans);
+}
+
+// Sorted spans that never overlap; a span that overlaps an earlier one is dropped, which only masks more.
+function disjointSpans(spans) {
+  spans.sort((a, b) => a[0] - b[0]);
+  let end = -1;
+  return spans.filter(([s, e]) => {
+    if (s < end) return false;
+    end = e;
+    return true;
+  });
+}
+
+function versionSpans(line, leadingVersion) {
+  const spans = [];
+  if (leadingVersion) addVersionValueSpans(line, 0, spans);
+  if (VERSION_KEY.test(line)) {
+    for (const m of line.matchAll(KEY_PAIR)) {
+      if (VERSION_KEY.test(m[1])) addVersionValueSpans(line, m.index + m[0].length, spans);
+    }
+  }
+  return disjointSpans(spans);
+}
+
+// A rule's matches arrive in offset order, so one forward pass over the spans decides them all.
+function wholeSpanCheck(spans) {
+  let i = 0;
+  return (offset, length) => {
+    while (i < spans.length && spans[i][1] <= offset) i++;
+    return i < spans.length && spans[i][0] <= offset && offset + length <= spans[i][1];
+  };
+}
+
+// A match is skipped only when it lies wholly inside a version token; one that starts inside and runs past is masked.
+function redactValuePatterns(line, { leadingVersion }) {
   let text = line;
   let count = 0;
   // Spans are recomputed only after a rule changed the text, so an unchanged line is scanned once.
   let spans = null;
   let spansText = null;
   for (const rule of VALUE_RULES) {
-    if (rule.skipInVersionKeys && versionKey) continue;
     if (rule.skipInVersionKeys && spansText !== text) {
-      spans = versionSpans(text);
+      spans = versionSpans(text, leadingVersion);
       spansText = text;
     }
-    const ruleSpans = rule.skipInVersionKeys ? spans : [];
+    const insideVersion = rule.skipInVersionKeys ? wholeSpanCheck(spans) : () => false;
     text = text.replace(rule.re, (match, offset) => {
       if (rule.accept && !rule.accept(match)) return match;
-      if (ruleSpans.some(([s, e]) => offset >= s && offset < e)) return match;
+      if (insideVersion(offset, match.length)) return match;
       count++;
       return REDACTED;
     });
@@ -147,8 +194,9 @@ function redactLine(line, state, options) {
 function redactLines(text, options) {
   const state = { user: null, block: null };
   let count = 0;
-  const lines = text.split('\n').map((line) => {
-    const result = redactLine(line, state, options);
+  // Only the first line of a string under a version key starts with the version value.
+  const lines = text.split('\n').map((line, index) => {
+    const result = redactLine(line, state, { leadingVersion: options.leadingVersion && index === 0 });
     count += result.count;
     return result.text;
   });
@@ -158,8 +206,8 @@ function redactLines(text, options) {
 function redactString(str, ctx) {
   const json = parseJsonContainer(str);
   if (json === undefined) {
-    // A string under a version key is exempt only when it is a version token as a whole.
-    return redactLines(str, { versionKey: VERSION_KEY.test(ctx.key ?? '') && WHOLE_VERSION_TOKEN.test(str) });
+    // A string under a version key gets the same leading-token exemption as a version value in text.
+    return redactLines(str, { leadingVersion: VERSION_KEY.test(ctx.key ?? '') });
   }
   const result = walk(json, ctx);
   return result.count === 0 ? unchanged(str) : { text: JSON.stringify(result.value), count: result.count };
