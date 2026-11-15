@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, readFileSync, existsSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, existsSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +12,7 @@ import {
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const cliPath = join(root, 'scripts', 'redact-hook-cli.js');
 const PII_YAML = 'user: |\n  id: u-1\n';
+const REDACTED_YAML = 'user: |\n  id: [REDACTED]\n';
 const failingRedact = () => { throw new Error('boom'); };
 const busyWorker = new URL('./fixtures/hook/busy-worker.js', import.meta.url);
 
@@ -62,20 +63,19 @@ function assertUnknownShapeFailClosed(output) {
 test('redacts CallToolResult object', () => {
   const out = updatedOutput(runHook(hookInput({ content: [{ type: 'text', text: PII_YAML }] })));
   assert.equal(out.content[0].type, 'text');
-  assert.ok(!JSON.stringify(out).includes('u-1'));
+  assert.equal(out.content[0].text, REDACTED_YAML);
 });
 
 test('redacts bare content array', () => {
   const out = updatedOutput(runHook(hookInput([{ type: 'text', text: PII_YAML }])));
   assert.ok(Array.isArray(out));
   assert.equal(out[0].type, 'text');
-  assert.ok(!JSON.stringify(out).includes('u-1'));
+  assert.equal(out[0].text, REDACTED_YAML);
 });
 
 test('redacts plain string', () => {
   const out = updatedOutput(runHook(hookInput(PII_YAML)));
-  assert.equal(typeof out, 'string');
-  assert.ok(!out.includes('u-1'));
+  assert.equal(out, REDACTED_YAML);
 });
 
 test('prints nothing when no PII', () => {
@@ -193,8 +193,10 @@ test('describeShape caps depth at 6', () => {
   assert.equal(describeShape(deep).a.b.c.d.e.f, '…');
 });
 
-test('writes types-only shape log', () => {
-  const log = join(mkdtempSync(join(tmpdir(), 'crashpilot-hook-')), 'shape.log');
+test('writes types-only shape log', (t) => {
+  const logDir = mkdtempSync(join(tmpdir(), 'crashpilot-hook-'));
+  t.after(() => rmSync(logDir, { recursive: true, force: true }));
+  const log = join(logDir, 'shape.log');
   const result = runHook(hookInput({ content: [{ type: 'text', text: PII_YAML }] }), { CRASHPILOT_HOOK_SHAPE_LOG: log });
   assert.equal(result.status, 0);
   const line = readFileSync(log, 'utf8');
@@ -208,7 +210,7 @@ test('unwritable shape log does not affect redaction', () => {
   const result = runHook(hookInput(PII_YAML), { CRASHPILOT_HOOK_SHAPE_LOG: log });
   assert.equal(result.status, 0);
   assert.ok(!existsSync(log));
-  assert.ok(!updatedOutput(result).includes('u-1'));
+  assert.equal(updatedOutput(result), REDACTED_YAML);
   assert.ok(result.stderr.length > 0);
 });
 
@@ -223,15 +225,18 @@ test('hook registration runs the guard-free CLI entry for every Crashlytics tool
   assert.ok(!matcher.test('mcp__firebase__firebase_get_environment'));
 });
 
-test('runs when invoked through a symlinked path', () => {
-  const link = join(mkdtempSync(join(tmpdir(), 'crashpilot-link-')), 'scripts');
+test('runs when invoked through a symlinked path', (t) => {
+  const linkDir = mkdtempSync(join(tmpdir(), 'crashpilot-link-'));
+  t.after(() => rmSync(linkDir, { recursive: true, force: true }));
+  const link = join(linkDir, 'scripts');
   symlinkSync(join(root, 'scripts'), link);
   const result = runHook(hookInput(PII_YAML), {}, join(link, 'redact-hook-cli.js'));
-  assert.ok(!updatedOutput(result).includes('u-1'));
+  assert.equal(updatedOutput(result), REDACTED_YAML);
 });
 
-test('the CLI entry fails closed when the hook module cannot be loaded', () => {
+test('the CLI entry fails closed when the hook module cannot be loaded', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'crashpilot-cli-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const lonely = join(dir, 'redact-hook-cli.js');
   // Same module type as the plugin root; Node 20 without syntax detection would read it as CommonJS.
   writeFileSync(join(dir, 'package.json'), '{"type":"module"}');
