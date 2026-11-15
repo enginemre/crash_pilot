@@ -173,12 +173,20 @@ function describeReadFailure(error) {
   return error instanceof InputTooLargeError ? error.message : `cannot read stdin (${errorName(error)})`;
 }
 
+// JSON.parse and the copy into the worker are synchronous and the deadline cannot interrupt them; at the
+// 16 MiB cap they took up to 1.7 s (Node 26). A read that leaves less than this share of the deadline is not parsed.
+const SYNC_RESERVE_SHARE = 0.12;
+
 async function readAndRedact(readInput, deps, session) {
   let raw;
   try {
     raw = await readInput({ signal: deps.signal });
   } catch (error) {
     process.stderr.write(`${PREFIX} ${describeReadFailure(error)}; output withheld\n`);
+    return serialise(unknownShapeOutput());
+  }
+  if (deps.deadline.remainingMs() < deps.deadline.ms * SYNC_RESERVE_SHARE) {
+    process.stderr.write(`${PREFIX} stdin ended too close to the deadline; output withheld\n`);
     return serialise(unknownShapeOutput());
   }
   const input = parseInput(raw);
@@ -190,6 +198,7 @@ async function readAndRedact(readInput, deps, session) {
 const DEADLINE_PASSED = Symbol('deadline passed');
 
 function armDeadline(deadlineMs, controller) {
+  const endsAt = performance.now() + deadlineMs;
   let timer;
   const passed = new Promise((resolve) => {
     timer = setTimeout(() => {
@@ -197,7 +206,7 @@ function armDeadline(deadlineMs, controller) {
       resolve(DEADLINE_PASSED);
     }, deadlineMs);
   });
-  return { passed, disarm: () => clearTimeout(timer) };
+  return { ms: deadlineMs, passed, disarm: () => clearTimeout(timer), remainingMs: () => endsAt - performance.now() };
 }
 
 // What the deadline leaves behind: the input's own shape when it was parsed, otherwise the unknown shape.
@@ -220,7 +229,8 @@ export async function main({
   const session = { input: undefined };
   let text;
   try {
-    text = await Promise.race([readAndRedact(readInput, { ...deps, signal: controller.signal }, session), deadline.passed]);
+    const work = readAndRedact(readInput, { ...deps, signal: controller.signal, deadline }, session);
+    text = await Promise.race([work, deadline.passed]);
   } finally {
     deadline.disarm();
   }

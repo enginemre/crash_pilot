@@ -138,6 +138,19 @@ test('a redaction never starts once the deadline has passed', async () => {
   assert.equal(redactCalls, 0);
 });
 
+test('a read that ends too close to the deadline is withheld without parsing or redaction', async () => {
+  let redactCalls = 0;
+  const { chunks, stderr } = await captureMain({
+    readInput: () => new Promise((resolve) => { setTimeout(() => resolve(hookInput([{ type: 'text', text: PII_YAML }])), 185); }),
+    redact: () => { redactCalls++; return { value: null, count: 0 }; },
+    deadlineMs: 200,
+  });
+  assert.equal(chunks.length, 1);
+  assertUnknownShape(JSON.parse(chunks[0]));
+  assert.equal(redactCalls, 0);
+  assert.match(stderr, /too close to the deadline/);
+});
+
 test('redactWithinBudget rejects an already aborted signal without redacting', async () => {
   const controller = new AbortController();
   controller.abort();
