@@ -89,3 +89,17 @@ test('oversized files are not read past the cap', (t) => {
   const padding = ' '.repeat(2 * 1024 * 1024 + 10);
   assert.equal(detectTree(t, { 'build.gradle.kts': `${padding}kotlin("multiplatform")` }).kmp, false);
 });
+
+test('detects KMP through the Groovy plugin forms', (t) => {
+  assert.equal(detectTree(t, { 'shared/build.gradle': "apply plugin: 'kotlin-multiplatform'\n" }).kmp, true);
+  assert.equal(detectTree(t, { 'shared/build.gradle': "plugins {\n  id 'kotlin-multiplatform'\n}\n" }).kmp, true);
+});
+
+test('ignores a KMP marker that only appears in a comment', (t) => {
+  assert.equal(detectTree(t, { 'build.gradle': "// id 'kotlin-multiplatform' later\n" }).kmp, false);
+});
+
+test('detects React Native declared only in peerDependencies', (t) => {
+  const pkg = JSON.stringify({ name: 'lib', peerDependencies: { 'react-native': '*' } });
+  assert.equal(detectTree(t, { 'package.json': pkg }).reactNative, true);
+});

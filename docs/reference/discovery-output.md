@@ -155,8 +155,8 @@ Limits:
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `flutter` | boolean | Flutter project detected. |
-| `reactNative` | boolean | React Native project detected. |
-| `kmp` | boolean | Kotlin Multiplatform project detected. |
+| `reactNative` | boolean | React Native project detected: a `package.json` lists `react-native` in `dependencies`, `devDependencies` or `peerDependencies`. |
+| `kmp` | boolean | Kotlin Multiplatform project detected: a `build.gradle` or `build.gradle.kts` (comments stripped) contains `kotlin("multiplatform")`, `org.jetbrains.kotlin.multiplatform`, `libs.plugins.kotlinMultiplatform` or `kotlin-multiplatform` (the Groovy `id 'kotlin-multiplatform'` and `apply plugin: 'kotlin-multiplatform'` forms). |
 
 ## `testStack`
 
@@ -166,10 +166,10 @@ Limits:
 | `android.frameworks` | string[] | Test frameworks, for example `junit4`. |
 | `android.mocking` | string[] | Mocking libraries, for example `mockk`. |
 | `android.libraries` | string[] | Supporting test libraries, for example `turbine`, `coroutines-test`. |
-| `android.testSourceSets` | string[] | Test source directories relative to `root`. |
+| `android.testSourceSets` | string[] | Test source directories relative to `root`: `src/test` and `src/androidTest`, each with an optional capitalised variant suffix (`src/testDebug`). `src/testFixtures` and its variants are not test source sets. |
 | `ios` | object or null | `null` when no iOS test setup is detected. |
 | `ios.frameworks` | string[] | For example `xctest`, `swift-testing`. |
-| `ios.testTargets` | string[] | Xcode test target names. |
+| `ios.testTargets` | string[] | Test target names: the top-level directory of a test file when its name ends in `Tests` (`AppTests/X.swift`), or the directory below `Tests/` for a SwiftPM layout (`Tests/CoreTests/X.swift` gives `CoreTests`). |
 
 ## `symbolUpload`
 
