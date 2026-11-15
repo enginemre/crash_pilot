@@ -23,7 +23,7 @@ References (read when you can; the essentials are repeated below):
 3. **Crashlytics is read-only.** Never call `crashlytics_create_note`, `crashlytics_delete_note` or `crashlytics_update_issue`, even if asked. Say they are out of scope for v0.1.0. The server also exposes write-capable core tools (`firebase_create_app`, `firebase_deploy`, `firebase_update_environment`, …). Doctor calls only `firebase_get_environment`, `firebase_list_apps`, `firebase_read_resources` and `crashlytics_get_report`.
 4. **Never claim a check you did not see succeed.** ✅ means you ran it and it worked. A denied, missing or skipped check is ⚠️ "could not verify" (with the reason) or ❌.
 5. **No permission workarounds.** When a tool call is denied, do not retry it in another form, and do not ask for a different permission mode or settings change. Use the fallback the step names, or report "could not verify".
-6. **Label provenance.** Every discovered value is `script` (from `discovery.js`) or `inferred` (you read the files yourself).
+6. **Label provenance.** Every discovered value is `script` (from `discovery.js`) or `inferred` (you read the files yourself). An appId the user pastes is `user`.
 
 ### Can you ask the user?
 
@@ -40,11 +40,12 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/discovery.js" "<root>"
 
 The output schema is `${CLAUDE_PLUGIN_ROOT}/docs/reference/discovery-output.md`. Values from it are `script`. Show its `warnings[]`.
 
-**Fallback.** If Bash is unavailable, the call is denied, or it exits non-zero, say "discovery.js could not run (<reason>)" and discover with your own tools: Glob/Grep if you have them, otherwise read-only `find`, `grep`, `ls`, plus Read. Skip `build`, `.gradle`, `Pods`, `DerivedData`, `node_modules` and `.git`. Label every value `inferred`.
+**Fallback.** If Bash is unavailable, the call is denied, or it exits non-zero, say "discovery.js could not run (<reason>)" and discover with your own tools: Glob/Grep if you have them, otherwise read-only `find`, `grep`, `ls`, plus Read. Skip `build`, `.gradle`, `Pods`, `DerivedData`, `node_modules`, `.git` and `.claude`, and any subdirectory with its own `.git` entry (a nested worktree or repository) unless that `.git` file points into `.git/modules/` (a submodule). Label every value `inferred`.
 
 | Find | Extract |
 | --- | --- |
 | `**/google-services.json` | **One app per `client[]` entry**, not per file: `client_info.mobilesdk_app_id` (appId) and `client_info.android_client_info.package_name`. Module = the Gradle module dir. Variant = `<v>` in `<module>/src/<v>/`, or `null` for the module root. |
+| `productFlavors { }` in `build.gradle(.kts)` | Flavor names (`name { }`, `create("name")`, `register("name")`) and their literal `applicationId`. A flavor has a config when `<module>/src/<flavor>/google-services.json` or `<module>/google-services.json` exists. |
 | `**/GoogleService-Info.plist` | `GOOGLE_APP_ID` (appId) and `BUNDLE_ID`. Variant = the parent directory name when there is more than one plist. |
 | `*.xcodeproj`, `*.xcworkspace` | Xcode containers. |
 | `build.gradle(.kts)`, `gradle/libs.versions.toml` | Crashlytics Gradle plugin (`com.google.firebase.crashlytics`), `isMinifyEnabled`/`minifyEnabled` outside `debug`, `mappingFileUploadEnabled`, test dependencies. |
@@ -68,6 +69,10 @@ Show every app. Never drop or merge rows:
 | --- | --- | --- | --- | --- | --- | --- | --- |
 
 Write a `null` variant as `(default)`.
+
+**Flavors without a config.** For every `declaredFlavors[]` entry with `hasConfig: false` (fallback: a Gradle flavor with no config file), add a row: platform android, appId "not in repo (likely CI-injected)", package = the flavor's `applicationId` if known, module, variant = the flavor, config file "—". It is a choosable row: the user may paste its appId (label it `user`) or skip it. Do not search git-ignored files, worktree copies, CI scripts or secrets for it.
+
+**Skipped directories.** If `warnings[]` has `skipped nested git worktree` or `skipped nested git repository` entries, say so in one line ("skipped N nested worktrees/repositories: <paths>"). They are not apps.
 
 - `.crashpilot.json` has `apps.<platform>`: that is the user's earlier choice. Mark it and use it for step 5.
 - Interactive: ask which app CrashPilot should use, once per platform. AskUserQuestion takes 2–4 options per question:
@@ -101,6 +106,7 @@ Call `firebase_get_environment`.
 - Optional: call `firebase_list_apps` and compare with the discovered appIds. An appId reads `1:<projectNumber>:<platform>:<hash>`.
   - Different project number from the listed apps: note "different Firebase project (expected for separate prod/staging projects)". This is not an error.
   - Same project number but missing from the list: flag it (deleted app or stale config file).
+- A user-pasted appId (step 2) whose project number differs from the active project's: ⚠️ "different Firebase project — switch with `firebase use` / check access". Never ❌, and do not run step 5 against the wrong project.
 
 ## Step 5: One real read
 
@@ -183,6 +189,8 @@ Include only the platforms the user chose. No choice or no consent: write nothin
 
 ✅ ran and verified. ⚠️ works with a caveat, or could not verify (say why). ❌ verified broken or missing.
 
+Under the checklist, one ⚠️ notice per flavor without a config in the repo: "`<module>` flavor `<flavor>`: no google-services.json in the repo (likely CI-injected); appId pasted / not given".
+
 4. Non-interactive only: end with "Choose an app to continue:" followed by the numbered app list. Then stop.
 
 ## Common mistakes
@@ -192,6 +200,7 @@ Include only the platforms the user chose. No choice or no consent: write nothin
 | Picking the "prod" app because it looks like the main one | List them all; the user chooses |
 | Creating `.mcp.json` or editing build files to "set it up" | Show the snippet; doctor never edits |
 | One row per `google-services.json` | One row per `client[]` entry |
+| Dropping a declared flavor that has no config, or hunting CI files and ignored paths for it | Row with appId "not in repo (likely CI-injected)"; the user pastes it or skips |
 | ✅ for MCP tools because they are listed | ✅ only after a call succeeds |
 | Retrying a denied command in another form | Use the fallback, or report "could not verify" |
 | ⚠️ for `mappingFileUploadEnabled` "unset" | The plugin default uploads mapping for minified builds: ✅ |
