@@ -30,15 +30,19 @@ Applied in this order to every line:
 4. Google API key: `AIza` followed by 35 characters of `[0-9A-Za-z_-]`.
 5. AWS access key: `AKIA` followed by 16 characters of `[0-9A-Z]`.
 6. Email address.
-7. IPv6: the full 8-group form, or a compressed form that contains `::` and at least one digit.
-8. IPv4: each octet 0-255, not adjacent to `[\w.-]`, so `/192.168.1.24`, `host:192.168.1.24` and `http://192.168.1.24:8080` are masked.
-9. International phone: a leading `+` and 7-15 digits, with spaces, parentheses, `-` and `.` as separators. A `+` directly after `tel:` also starts a match.
-10. Grouped phone: a first group of 2-5 digits followed by 1-4 groups of 2-8 digits, joined by a single space, `-` or `.`, totalling 10-15 digits. A leading `YYYY-MM-DD` is never matched.
+7. Card number: `4-4-4-4` digit groups or the `4-6-5` grouping, separated by single spaces or single hyphens, or 15-16 contiguous digits starting with `3`-`6`. The digits must pass the Luhn check.
+8. IPv6: the full 8-group form, or a compressed form that contains `::` and at least one digit within its first 39 characters.
+9. IPv4: each octet 0-255, not adjacent to `[\w.-]`, so `/192.168.1.24`, `host:192.168.1.24` and `http://192.168.1.24:8080` are masked.
+10. International phone: a leading `+` and 7-15 digits, with spaces, parentheses, `-` and `.` as separators. A `+` directly after `tel:` also starts a match.
+11. Grouped phone: a first group of 2-5 digits followed by 1-4 groups of 2-8 digits, joined by a single space, `-` or `.`, totalling 10-15 digits. A leading `YYYY-MM-DD` is never matched.
+
+Not a rule: a generic "long secret-like token" pattern (for example 32 or more mixed-case letters and digits). It would also match Swift-mangled symbols, camel-case class names with digits, and hashes in stack frames and build metadata, which are evidence. Secrets are caught by key (any key ending in `token`, containing `secret` or `password`, and the other names below) and by the shape rules 1-5.
 
 ## Exemptions
 
-- IPv4 and both phone rules are not applied to a value whose key matches `/version/i`.
+- The card, IPv4 and both phone rules are not applied to a value whose key matches `/version/i`.
 - A bare digit run without `+` is never a phone number.
+- Epoch timestamps in milliseconds, microseconds or nanoseconds start with `1`, so the card rule never matches them. A 13-14 or 17-19-digit contiguous card number is not masked either.
 - Timestamps, `file:line` references, stack frames and issue and event IDs are not matched by any value rule.
 - Limitation: a four-part version outside a version key, such as a breadcrumb `from: 4.12.0.1`, is masked as IPv4.
 
@@ -51,11 +55,14 @@ A key is split into tokens on `_`, `-`, `.`, whitespace and camelCase boundaries
 - `client_secret`
 - `auth_token`, `authorization`, `auth_header`, `access_token`, `refresh_token`, `id_token`, `api_key`
 - `ssn`, `iban`, `card_number`, `cvv`
-- `home_address`, `ip_address`, `street_address`
-- `first_name`, `last_name`, `full_name`, `user_name`, `username`
+- `home_address`, `ip_address`, `street_address`, `shipping_address`, `billing_address`, `delivery_address`, `postal_address`, `mailing_address`
+- `first_name`, `last_name`, `full_name`, `user_name`, `username`, `surname`
+- `user_id`, `cookie` (so also `set_cookie` and `Set-Cookie`)
 - `birth_date`, `dob`
 
-A key is also sensitive when its last token is `token` (`fcmToken`, `pushToken`, `session_token`), or when its tokens contain `password`, `passwd`, `secret` or `private_key` anywhere (`password_confirmation`, `secretKey`, `private_key`). There is no substring matching, so `name`, `id`, `user_tier`, `auth_state`, `authProvider`, `isAuthenticated`, `crashAddress` and `tokenizer_state` are not sensitive.
+A key that is exactly `address` (one token) is sensitive unless its value is a memory address: an optionally quoted decimal number or `0x` hex number, such as a blamed frame's `address: 4371234567`. A bare `address` suffix is not a rule, so `crashAddress` stays.
+
+A key is also sensitive when its last token is `token` (`fcmToken`, `pushToken`, `session_token`), or when its tokens contain `password`, `passwd`, `secret` or `private_key` anywhere (`password_confirmation`, `secretKey`, `private_key`). There is no substring matching, so `name`, `id`, `user_tier`, `auth_state`, `authProvider`, `isAuthenticated`, `crashAddress`, `address_book_count`, `cookie_consent`, `userIdHash` and `tokenizer_state` are not sensitive.
 
 ## Identifier keys
 
@@ -63,25 +70,41 @@ A key is also sensitive when its last token is `token` (`fcmToken`, `pushToken`,
 
 ## Key rules in text
 
-- On a `key: value` or `key=value` pair, on a line or inside `{ … }` breadcrumb parameters, a sensitive or identifier key has its value replaced. Inside `{ … }` the value ends at `,` or `}`. On a plain line it runs to the end of the line, so `home_address: 221B Baker St, London` is fully masked.
-- When a sensitive or identifier key's value is a YAML block indicator (`|`, `|-`, `|+`, `>`, `>-`, `>+`), the indicator is kept and every following line indented deeper than the key is replaced with `[REDACTED]` (indentation kept). Blank lines pass through, and the block ends at the first non-blank line that is not indented deeper than the key.
-- A `user:` line (optionally `user: |`, `|-` or `>`) followed by an indented `id: <value>` line has that `id` value replaced. Only an `id` at the first indentation level of the block is replaced.
+- On a `key: value` or `key=value` pair, on a line or inside `{ … }` breadcrumb parameters, a sensitive or identifier key has its value replaced. Inside `{ … }` the value ends at the next `, <key>:` (or `, <key>=`) or at `}`, so `{ full_name: Jane Example, Esq, method: password }` keeps `method: password` and masks the whole name. Without either terminator in the next 4096 characters, the value runs to the end of the line. On a plain line it runs to the end of the line, so `home_address: 221B Baker St, London` is fully masked.
+- When a sensitive or identifier key's value is a YAML block header, the header is kept and every following line indented deeper than the key is replaced with `[REDACTED]` (indentation kept). A block header is `|` or `>` followed by an optional indentation digit (1-9) and chomping sign (`+` or `-`) in either order: `|`, `|-`, `>+`, `|2-`, `|-2`. `firebase-tools` emits `|2-` when a value starts with spaces. Blank lines pass through, and the block ends at the first non-blank line that is not indented deeper than the key.
+- A `user:` line (optionally followed by a block header) followed by an indented `id: <value>` line has that `id` value replaced. Only an `id` at the first indentation level of the block is replaced. When the `id` value is itself a block header, its body is masked like a sensitive key's block.
+- Pair scanning is linear in the line length, so a long line cannot make the hook run into its timeout.
 
 ## Key rules in objects
 
-- A non-empty value whose key is sensitive or an identifier key is replaced, whatever its type.
+- A non-empty value whose key is sensitive or an identifier key is replaced, whatever its type. An `address` key follows the memory-address exemption above.
 - `id` is replaced only when the parent key is `user`.
 
 ## Hook input/output shape
 
-Implemented in `scripts/redact-hook.js`, registered as a `PostToolUse` hook limited to Crashlytics MCP tools.
+Implemented in `scripts/redact-hook.js`. `hooks/hooks.json` registers `scripts/redact-hook-cli.js` as a `PostToolUse` hook limited to Crashlytics MCP tools. The CLI entry has no main-module check, so it cannot turn into a silent no-op; it imports the hook module and runs it.
 
 - Input: the hook reads one JSON object from stdin and redacts its `tool_response` with `redactValue`.
 - Observed `tool_response` for an MCP tool: an array of content blocks, `[{ "type": "text", "text": "<YAML>" }]`. The `text` value holds the tool output as YAML text.
-- Output: when at least one value is masked, the hook writes `{ "hookSpecificOutput": { "hookEventName": "PostToolUse", "updatedToolOutput": <redacted tool_response> } }` to stdout. `updatedToolOutput` has the same shape as the input `tool_response`. When nothing is masked, the hook writes nothing.
-- Shape requirement: Claude Code (verified 2.1.325) rejects an `updatedToolOutput` whose shape differs from the tool's output shape, logs that it does not match the output shape, and uses the original unredacted output. For this reason the hook preserves shape and, on any redaction error, returns the `WITHHELD` message string (fail closed).
-- Missing `tool_response`: the hook writes nothing. Non-JSON stdin: the hook writes a message to stderr and changes nothing.
+- Output: when at least one value is masked, the hook writes `{ "hookSpecificOutput": { "hookEventName": "PostToolUse", "updatedToolOutput": <redacted tool_response> } }` to stdout. `updatedToolOutput` has the same shape as the input `tool_response`. When nothing is masked, the hook writes nothing. The output is built in full and written once.
+- Shape requirement: the Claude Code hooks reference says `updatedToolOutput` "must match the tool's output shape", that a mismatching value is ignored for built-in tools, and that "MCP tool output is passed through without schema validation". In a real Claude Code 2.1.325 run, a mismatching replacement was logged as not matching the output shape and the original output was used. Which applies to MCP tools depends on the Claude Code version, so the hook always replies in the input's shape.
 - Shape log: when `CRASHPILOT_HOOK_SHAPE_LOG` is set, the hook appends one JSON line `{ "tool_name", "shape" }` per call to that path. `shape` contains only types and string lengths, never values. Arrays are described by their length and the shape of their first item, and nesting is cut off at depth 6. Observed line for the fake Crashlytics server: `{"tool_name":"mcp__fakefirebase__crashlytics_get_issue","shape":{"array(1)":{"type":"string(4)","text":"string(649)"}}}`.
+
+### Fail-closed behaviour
+
+On any failure the hook replaces the output with the `WITHHELD` message, `[CrashPilot: Crashlytics output withheld — redaction failed. …]`, and writes only the error name to stderr (an error message may quote the tool output).
+
+| Case | `updatedToolOutput` |
+| --- | --- |
+| Redaction throws, `tool_response` is a string | The `WITHHELD` string. |
+| Redaction throws, `tool_response` is an array of content blocks | The same array. Every `type: "text"` block keeps its other fields and gets `text: WITHHELD`. Any other block becomes `{ "type": "text", "text": WITHHELD }`, so the array length is unchanged. |
+| Redaction throws, `tool_response` is `{ "content": [blocks] }` | `{ "content": [withheld blocks] }`, plus `isError` when it is a boolean. Other keys, such as `structuredContent`, are dropped because they can carry the same data. |
+| Unknown shape: stdin cannot be read, stdin is not JSON, `tool_response` is missing, or it is none of the shapes above | No same-shape value can be built. The hook writes the `WITHHELD` string as `updatedToolOutput`, plus `decision: "block"` with the message as `reason`, and `continue: false` with a `stopReason`. |
+| The hook module cannot be loaded | `scripts/redact-hook-cli.js` writes the unknown-shape output itself. |
+
+Limits of the unknown-shape case, per the Claude Code hooks reference: `decision: "block"` only "adds the `reason` next to the tool result. Claude still sees the original output", and exit code 2 only shows stderr to Claude because the tool already ran. `continue: false` stops Claude from processing further in that turn. Whether the `WITHHELD` string replaces the original depends on whether the running Claude Code version validates MCP output shape (see above). If it rejects the string, the original reaches the model's context, and the stop only keeps Claude from acting on it in that turn.
+
+Cases the hook cannot cover at all: a hook that times out (30 s) or is cancelled, or `node` missing from the hook's environment. Claude Code then treats the hook as a non-blocking error and passes the original output.
 
 ### Verification status
 

@@ -6,7 +6,7 @@ Crashlytics data contains user PII. Follow these rules whenever you handle it.
 
 Layer 1, in-context:
 
-- The plugin's PostToolUse hook (`hooks/hooks.json`, matcher `mcp__.*crashlytics_.*`) runs `scripts/redact-hook.js`. It masks PII in Crashlytics tool output before you see it.
+- The plugin's PostToolUse hook (`hooks/hooks.json`, matcher `mcp__.*crashlytics_.*`) runs `scripts/redact-hook-cli.js`. It masks PII in Crashlytics tool output before you see it.
 - It is global while the plugin is enabled, including for calls made through Firebase's own plugin.
 
 Layer 2, persist-time:
@@ -19,9 +19,13 @@ Full rule list: `${CLAUDE_PLUGIN_ROOT}/docs/reference/redaction-rules.md`. Do no
 
 ## What the hook cannot do
 
-- The tool has already run. Local telemetry and transcripts may keep the original.
-- Claude Code checks the hook's replacement against the tool's output shape. On a mismatch it logs a hook error and uses the ORIGINAL output.
+- The tool has already run. Claude Code telemetry (OpenTelemetry tool spans, analytics events) captures the original output before the hook runs. In Claude Code 2.1.325 the local transcript record (`toolUseResult`) was also redacted; other versions may keep the original.
+- The replacement must match the tool's output shape. The hook always replies in the input's shape. The Claude Code hooks reference says MCP output is not shape-checked; in Claude Code 2.1.325 a mismatching replacement was rejected and the ORIGINAL output used.
+- On a redaction error the hook withholds the output in the same shape. When the shape is unknown (unreadable or non-JSON input, no `tool_response`, an unexpected shape), it withholds as a plain string, blocks and stops the turn. A Claude Code version that rejects that string passes the original output; the stop only keeps you from acting on it in that turn.
+- These pass the ORIGINAL output: the hook timing out (30 s) or being cancelled, and `node` missing from the hook's environment. Claude Code treats both as non-blocking hook errors.
 - PostToolUse hooks from several plugins run in parallel and the last rewrite wins. Another plugin's hook could override the redaction.
+
+If a Crashlytics result says CrashPilot withheld it, do not try to recover the original. Tell the user and re-run once.
 
 If you ever see a raw email, phone number, token or user id in Crashlytics output:
 
@@ -30,7 +34,7 @@ If you ever see a raw email, phone number, token or user id in Crashlytics outpu
 
 ## Intervention boundaries
 
-- No Crashlytics write tools (`crashlytics_create_note`, `crashlytics_delete_note`, `crashlytics_update_issue`).
+- No Crashlytics write tools (`crashlytics_create_note`, `crashlytics_delete_note`, `crashlytics_update_issue`) and no write-capable core tools; see `crashlytics-mcp.md`.
 - Never run `git commit`.
 - No file writes outside the project root.
 - Never build test fixtures from real production data. Use synthetic values.
