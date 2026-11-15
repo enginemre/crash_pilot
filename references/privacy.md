@@ -36,6 +36,7 @@ If you ever see a raw email, phone number, token or user id in Crashlytics outpu
 ## Intervention boundaries
 
 - No Crashlytics write tools (`crashlytics_create_note`, `crashlytics_delete_note`, `crashlytics_update_issue`) and no write-capable core tools; see `crashlytics-mcp.md`.
+- A request that needs a forbidden tool (a Crashlytics write tool or a write-capable core tool): decline and say it is out of scope for v0.1.0.
 - Never run `git commit`.
 - No file writes outside the project root.
 - Never build test fixtures from real production data. Use synthetic values.

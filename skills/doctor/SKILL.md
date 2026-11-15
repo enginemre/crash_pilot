@@ -46,7 +46,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/discovery.js" "<root>"
 The output schema is `${CLAUDE_PLUGIN_ROOT}/docs/reference/discovery-output.md`. Values from it are `script`. Every `warnings[]` entry reaches the report file when step 8 runs (or is dropped when no row needs action):
 - `<config file>: <reason>` for a `google-services.json` or plist (unreadable, unparseable, no client with app id and package name): that app may be missing, so Apps is ⚠️, never ✅, with one Evidence line per file.
 - `<config file>: client[<i>] has no app id or package name`: the file's valid apps are still listed, so Apps keeps its status; one Notes line.
-- `.crashpilot.json: <reason>`, or a `.crashpilot.json` that exists but `config` is `null` (invalid JSON): every platform's Config row is ⚠️, with the reason in Evidence. An `apps.<platform>` value it rejected is not a saved choice.
+- `.crashpilot.json: <reason>`, or a `.crashpilot.json` that exists but `config` is `null` (invalid JSON): every platform's Config row is ⚠️, with the reason in Evidence. An `apps.<platform>` value it rejected is a wrong-shape case for that platform only: not a saved choice, that platform's Config row is ⚠️ (reason in Evidence), and step 7 offers no Save for it until the value is fixed.
 - Skipped worktrees, build-time copies and missing flavor configs: handled in step 2.
 - `<module>: flavor dimensions not resolved …`: `hasConfig: false` is unreliable for every flavor of that module. Read its build file and `src/` dirs yourself (`inferred`) before step 2 treats a flavor as CI-injected.
 - `<path>: build configurations not parsed (…)`: step 6.
@@ -200,7 +200,7 @@ With `ENABLE_USER_SCRIPT_SANDBOXING = YES` and `ENABLE_DEBUG_DYLIB = YES`, add `
 
 ## Step 7: Save `.crashpilot.json` (optional)
 
-Ask only when an app was chosen in step 2, whatever the sign-in result. One AskUserQuestion with options `Save` / `Don't save`, and the exact JSON in the question text. Include only chosen platforms. If the file exists and is valid, merge `apps` per platform (a saved Android appId stays when only iOS was chosen) and keep its other keys, and show the merged file in the question. An invalid existing file (unparseable JSON, or `apps` of the wrong shape; a valid file that only has discovery warnings is valid): no Save question; Config ⚠️ "Fix `.crashpilot.json`", Action "Fix `.crashpilot.json` (see report)". Schema: `${CLAUDE_PLUGIN_ROOT}/docs/reference/crashpilot-config.md`.
+Ask only when an app was chosen in step 2, whatever the sign-in result. One AskUserQuestion with options `Save` / `Don't save`, and the exact JSON in the question text. Include only chosen platforms. If the file exists and is valid, merge `apps` per platform (a saved Android appId stays when only iOS was chosen) and keep its other keys, and show the merged file in the question. An invalid existing file (unparseable JSON, or `apps` of the wrong shape, which includes a rejected `apps.<platform>` value for that platform alone; a valid file that only has discovery warnings is valid): no Save question; Config ⚠️ "Fix `.crashpilot.json`", Action "Fix `.crashpilot.json` (see report)". Schema: `${CLAUDE_PLUGIN_ROOT}/docs/reference/crashpilot-config.md`.
 
 ```json
 { "apps": { "android": "<chosen Android appId>", "ios": "<chosen iOS appId>" } }
@@ -236,7 +236,7 @@ It needs no consent: it is CrashPilot's own scratch output, git-ignored by const
 - **Apps:** every discovered app per platform with appId, package or bundle ID and variants (merged variants joined); CI-injected flavors; no-own-config flavors; skipped worktrees and nested repositories; build-time-copy plists; in non-interactive runs, the choosable apps.
 - **Evidence:** one line per `inferred` or `user` ✅, and per ⚠️ and ❌ row: `file:line`, the provenance when `inferred` or `user`, and what you saw there (for example the marker line of an external run script).
 - **Fixes:** for each ⚠️/❌/⏭️ row the user can act on, the full fix: exact commands and one fenced block per snippet (Gradle mapping block in both DSLs, Xcode Run Scripts for SwiftPM and CocoaPods with the Input Files list, `upload-symbols` command, sign-in steps with the `/mcp` reconnect).
-- **Notes:** no active project or cross-check skipped, different Firebase projects, any discovery warning not covered above.
+- **Notes:** no active project or cross-check skipped, different Firebase projects, the scheme and archive configuration when the Symbol upload row needs action for a non-`Release` archive configuration, any discovery warning not covered above.
 
 **Privacy.** Never the signed-in account email (the `Authenticated User` value): write "signed in". No raw tool output: never paste `firebase_get_environment`, `firebase_list_apps` or `crashlytics_get_report` text. No event data, issue titles, stack traces or user-level data. From the real read, only the aggregate event count and its window. AppIds, package or bundle IDs and the project ID are fine. The report holds no Crashlytics strings, only that count, so it needs no `redact.js` pass.
 
@@ -287,7 +287,7 @@ Do not rerun the checks unless asked.
 | Printing discovery output, an apps table or symbol details before the table | Work silently; the table, plus one line only when step 8 ran, is the only output |
 | Narrating a step ("Writing the doctor report now…") | No text before the table; tool calls only |
 | Printing To do / Details / snippets under the table | Table + one report-path line; everything else goes to `.crashpilot/doctor-report.md` |
-| Asking consent for the report, or skipping it in headless runs | It is CrashPilot's own self-ignoring output: write it whenever a row has an Action |
+| Asking consent for the report, or skipping it in headless runs | It is CrashPilot's own self-ignoring output: write it whenever a row has an Action, except when the root was not found (exit 1: no report, no `.crashpilot/`) |
 | Writing a report when every row is ✅ (every Action `—`) | No report and no line under the table; leave an older report untouched |
 | Overwriting `doctor-report.md` without reading it first | Read it only to unlock Write (missing is fine), then Write |
 | Rewriting a `.crashpilot/.gitignore` that already has a `*` line | Keep it; write only when missing |
