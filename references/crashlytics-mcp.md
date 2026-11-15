@@ -68,7 +68,8 @@ Event:
 
 Report metrics, per interval:
 
-- Always present: `eventsCount`, `impactedUsersCount`, `sessionsCount`
+- Always present: `eventsCount`, `impactedUsersCount`
+- `sessionsCount`: deprecated and web-only. Never use it for mobile apps. Use the optional `impactedSessionsCount` and `totalSessionsCount` for session metrics.
 - Optional: `totalUsersCount`, `crashFreeUsersPercentage`, `impactedSessionsCount`, `totalSessionsCount`
 - Granularity values: `TIME_GRANULARITY_NONE`, `TIME_GRANULARITY_HOUR`, `TIME_GRANULARITY_DAY`
 
