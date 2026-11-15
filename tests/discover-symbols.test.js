@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { walkFiles } from '../scripts/lib/walk.js';
-import { detectSymbolUpload, symbolUploadWarnings } from '../scripts/lib/discover-symbols.js';
+import { detectSymbolUpload, scanPbxprojs, symbolUploadWarnings } from '../scripts/lib/discover-symbols.js';
 import { MAX_READ_BYTES, MAX_PBXPROJ_BYTES } from '../scripts/lib/read-capped.js';
 
 const projects = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'projects');
@@ -523,4 +523,35 @@ test('with several projects, the first marker wins and every project still contr
   });
   assert.equal(ios.runScriptSource, 'B.xcodeproj/project.pbxproj');
   assert.deepEqual(ios.debugInformationFormatsByConfig.map((e) => e.value), ['dwarf', 'dwarf-with-dsym']);
+});
+
+test('Crashlytics apply-false detection stays linear on many marker lines', (t) => {
+  const line = 'com.google.firebase.crashlytics apply false\n';
+  const started = Date.now();
+  const { android } = detectTree(t, { 'build.gradle': line.repeat(20000) });
+  assert.equal(android.crashlyticsPlugin, false);
+  assert.ok(Date.now() - started < 1500, `took ${Date.now() - started} ms`);
+});
+
+test('pbxproj files are read, scanned and released one at a time', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'crashpilot-symbols-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const events = [];
+  const read = (_root, path) => { events.push(`read:${path}`); return { content: releaseWithFormat('dwarf'), truncated: false }; };
+  scanPbxprojs(root, ['a/A.xcodeproj/project.pbxproj', 'b/B.xcodeproj/project.pbxproj'], [], {
+    read,
+    onScanned: (path) => events.push(`scan:${path}`),
+  });
+  assert.deepEqual(events, [
+    'read:a/A.xcodeproj/project.pbxproj', 'scan:a/A.xcodeproj/project.pbxproj',
+    'read:b/B.xcodeproj/project.pbxproj', 'scan:b/B.xcodeproj/project.pbxproj',
+  ]);
+});
+
+test('a hostile isa such as constructor or __proto__ never becomes an owner kind', (t) => {
+  for (const isa of ['constructor', '__proto__', 'toString']) {
+    const owner = ownerObject('T1', isa, 'L1', '\t\t\tname = X;\n') + listObject('L1', ['E1']);
+    const { ios } = detectTree(t, { [PBX]: pbxWithObjects(owner + configObject('E1', 'Release', '')) });
+    assert.equal(ios.debugInformationFormatsByConfig[0].ownerKind, null, isa);
+  }
 });

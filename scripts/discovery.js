@@ -14,7 +14,7 @@ import { readGradleSources } from './lib/files.js';
 const PREFIX = 'crashpilot-discovery:';
 const ANDROID_PLUGIN = /com\.android\.(?:application|library)|libs\.plugins\.android\.(?:application|library)/;
 
-function hasAndroidGradle(gradleSources) {
+export function hasAndroidGradle(gradleSources) {
   return [...gradleSources.values()].some((text) => ANDROID_PLUGIN.test(text));
 }
 
@@ -32,7 +32,7 @@ function collectPlatforms(gradleSources, apps, xcodeProjects) {
 }
 
 /** Runs one detector; a failure is tagged with the detector's name for the CLI message. */
-function step(name, run) {
+export function step(name, run) {
   try {
     return run();
   } catch (error) {

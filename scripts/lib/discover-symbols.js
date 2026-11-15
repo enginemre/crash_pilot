@@ -7,7 +7,7 @@ import { compareConfigEntries, listDebugFormatsByConfig } from './ios-build-conf
 
 const PLUGIN_MARKERS = ['com.google.firebase.crashlytics', 'libs.plugins.firebase.crashlytics'];
 const PLUGIN_STATEMENT_END = /\b(?:id|alias)\s*\(|\bid\s+["']|\}/g;
-const APPLY_FALSE = /\bapply\s+false\b/;
+const APPLY_FALSE = /\bapply\s+false\b/g;
 const MINIFY_ENABLED = /\b(?:isMinifyEnabled|minifyEnabled)\s*(?:=\s*)?true\b/;
 const MAPPING_TRUE = /\bmappingFileUploadEnabled\s*(?:=\s*)?true\b/;
 const MAPPING_FALSE = /\bmappingFileUploadEnabled\s*(?:=\s*)?false\b/;
@@ -16,16 +16,29 @@ const ARCHIVE_ACTION = /<ArchiveAction\b[^>]*?\bbuildConfiguration\s*=\s*"([^"]*
 const XML_ATTRIBUTE_ENTITIES = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&apos;': "'" };
 const DEBUG_FORMAT = /DEBUG_INFORMATION_FORMAT\s*=\s*"?([\w-]+)"?\s*;/g;
 
-/** A plugin statement runs from its marker to the next `id(`/`alias(` or closing brace, so continuation lines count. */
-function pluginStatementAfter(content, markerEnd) {
-  PLUGIN_STATEMENT_END.lastIndex = markerEnd;
-  const next = PLUGIN_STATEMENT_END.exec(content);
-  return content.slice(markerEnd, next ? next.index : content.length);
+function matchIndexes(pattern, content) {
+  return [...content.matchAll(pattern)].map((match) => match.index);
 }
 
+/** Index of the first entry of the ascending list at or after `from`, advancing `cursor` (monotonic callers only). */
+function firstAtOrAfter(indexes, cursor, from) {
+  while (cursor.at < indexes.length && indexes[cursor.at] < from) cursor.at++;
+  return indexes[cursor.at] ?? Infinity;
+}
+
+/**
+ * A plugin statement runs from its marker to the next `id(`/`alias(` or closing brace, so continuation lines count.
+ * Terminators and `apply false` positions are indexed once, so the check is linear in the file size.
+ */
 function isMarkerApplied(content, marker) {
+  const ends = matchIndexes(PLUGIN_STATEMENT_END, content);
+  const unapplied = matchIndexes(APPLY_FALSE, content);
+  const endCursor = { at: 0 };
+  const falseCursor = { at: 0 };
   for (let at = content.indexOf(marker); at !== -1; at = content.indexOf(marker, at + marker.length)) {
-    if (!APPLY_FALSE.test(pluginStatementAfter(content, at + marker.length))) return true;
+    const markerEnd = at + marker.length;
+    const statementEnd = firstAtOrAfter(ends, endCursor, markerEnd);
+    if (firstAtOrAfter(unapplied, falseCursor, markerEnd) >= statementEnd) return true;
   }
   return false;
 }
@@ -66,8 +79,8 @@ function readPbxproj(root, path) {
 }
 
 /** Scans one project.pbxproj; its text is dropped by the caller before the next one is read. */
-function scanPbxproj(root, path, findRunScript) {
-  const { content, truncated } = readPbxproj(root, path);
+function scanPbxproj(root, path, findRunScript, read) {
+  const { content, truncated } = read(root, path);
   const entries = listDebugFormatsByConfig(path, content);
   return {
     formats: extractDebugFormats(content),
@@ -77,11 +90,13 @@ function scanPbxproj(root, path, findRunScript) {
   };
 }
 
-function scanPbxprojs(root, paths, files) {
+/** `read` and `onScanned` are hooks so tests can observe that files are handled strictly one after another. */
+export function scanPbxprojs(root, paths, files, { read = readPbxproj, onScanned = () => {} } = {}) {
   const findRunScript = createRunScriptFinder(root, files);
   const scan = { formats: new Set(), entries: [], unparsed: [], runScriptSource: null };
   for (const path of paths) {
-    const found = scanPbxproj(root, path, scan.runScriptSource === null ? findRunScript : () => null);
+    const found = scanPbxproj(root, path, scan.runScriptSource === null ? findRunScript : () => null, read);
+    onScanned(path);
     found.formats.forEach((format) => scan.formats.add(format));
     scan.entries.push(...found.entries);
     if (found.unparsed) scan.unparsed.push(found.unparsed);

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { walkFiles } from '../scripts/lib/walk.js';
-import { discover, main } from '../scripts/discovery.js';
+import { discover, hasAndroidGradle, main, step } from '../scripts/discovery.js';
 import { discoverDeclaredFlavors } from '../scripts/lib/discover-flavors.js';
 import { detectSymbolUpload } from '../scripts/lib/discover-symbols.js';
 
@@ -163,4 +163,15 @@ test('names the discovery step when a failure carries no detector', () => {
   const status = main([fixture('android-flavors')], { ...io, discover: () => { throw new Error('boom'); } });
   assert.equal(status, 2);
   assert.equal(io.err, 'crashpilot-discovery: discovery: boom\n');
+});
+
+test('step() tags an untagged failure with the detector name and wraps non-errors', () => {
+  assert.throws(() => step('ios', () => { throw new Error('boom'); }), (error) => error.detector === 'ios' && error.message === 'boom');
+  assert.throws(() => step('walk', () => { throw 'plain'; }), (error) => error.detector === 'walk' && error.message === 'plain');
+  assert.equal(step('x', () => 7), 7);
+});
+
+test('hasAndroidGradle judges the shared Gradle sources, not the disk', () => {
+  assert.equal(hasAndroidGradle(new Map([['a/build.gradle', 'plugins { id("com.android.application") }']])), true);
+  assert.equal(hasAndroidGradle(new Map([['a/build.gradle', 'plugins { }']])), false);
 });

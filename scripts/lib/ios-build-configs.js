@@ -8,6 +8,11 @@ const UNKNOWN_OWNER = { ownerKind: null, ownerName: null, productType: null };
 const OWNER_RANK = { project: 0, target: 1 };
 const INHERITED = /^\$(?:\(inherited\)|\{inherited\})$/;
 
+/** Own-property lookup, so an `isa` such as `constructor` is not an owner kind. */
+function ownerKindOf(isa) {
+  return typeof isa === 'string' && Object.hasOwn(OWNER_KINDS, isa) ? OWNER_KINDS[isa] : undefined;
+}
+
 const isDict = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const objectsOfIsa = (objects, isa) => Object.entries(objects).filter(([, obj]) => isDict(obj) && obj.isa === isa);
 const stringOrNull = (value) => (typeof value === 'string' ? value : null);
@@ -15,7 +20,7 @@ const stringOrNull = (value) => (typeof value === 'string' ? value : null);
 /** Owner named by a configuration list's comment; null when the comment is missing or has another shape. */
 function parseOwnerComment(comment) {
   const match = OWNER_COMMENT.exec(comment ?? '');
-  return match ? { ownerKind: OWNER_KINDS[match[1]], ownerName: unescapePbxString(match[2]) } : null;
+  return match ? { ownerKind: ownerKindOf(match[1]), ownerName: unescapePbxString(match[2]) } : null;
 }
 
 /** A project's name is the name of its `.xcodeproj` container, which Xcode also writes into the list comment. */
@@ -27,7 +32,7 @@ function projectNameFromPath(pbxproj) {
 function mapListOwners(objects) {
   const owners = new Map();
   for (const [, obj] of Object.entries(objects)) {
-    const ownerKind = isDict(obj) ? OWNER_KINDS[obj.isa] : undefined;
+    const ownerKind = isDict(obj) ? ownerKindOf(obj.isa) : undefined;
     if (!ownerKind || typeof obj.buildConfigurationList !== 'string') continue;
     owners.set(obj.buildConfigurationList, { ownerKind, ownerName: stringOrNull(obj.name), productType: stringOrNull(obj.productType) });
   }

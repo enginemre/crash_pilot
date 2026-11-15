@@ -101,7 +101,7 @@ const APPLICATION_ID = stringAssignment('applicationId');
 const APPLICATION_ID_SUFFIX = stringAssignment('applicationIdSuffix');
 const DIMENSION = stringAssignment('dimension');
 const DIMENSION_ASSIGNED = /(?:^|[\s;{(])dimension(?:\s*=\s*|\s*\(\s*|\s+)\S/;
-const FLAVOR_DIMENSIONS_STATEMENT = /\bflavorDimensions?\b([^\n;]*)/g;
+const FLAVOR_DIMENSIONS_NAME = /\bflavorDimensions?\b/g;
 const STRING_LITERAL = /(["'])([^"'\n$]*)\1/g;
 const BUILD_TYPES_START = /\bbuildTypes\s*\{/g;
 const BUILD_TYPE_HEADER = /^(?:(?:create|register|maybeCreate|getByName|named)\(\s*(["'])([\w.-]+)\1\s*\)(?:\.apply)?|([A-Za-z_]\w*))$/;
@@ -160,10 +160,24 @@ function parseFlavorBlocks(body) {
   return flavors;
 }
 
+/** End of the statement starting at `start`: a newline or `;` at parenthesis depth 0, so `f(\n"a"\n)` is one statement. */
+function statementEnd(text, start) {
+  let depth = 0;
+  for (let i = start; i < text.length; i++) {
+    if (text[i] === '(') depth++;
+    else if (text[i] === ')') depth--;
+    else if ((text[i] === '\n' || text[i] === ';') && depth <= 0) return i;
+  }
+  return text.length;
+}
+
 /** Dimension names written as string literals in `flavorDimensions` / `flavorDimension` statements. */
 export function parseFlavorDimensions(text) {
-  const names = [...text.matchAll(FLAVOR_DIMENSIONS_STATEMENT)]
-    .flatMap((statement) => [...statement[1].matchAll(STRING_LITERAL)].map((literal) => literal[2]));
+  const names = [...text.matchAll(FLAVOR_DIMENSIONS_NAME)].flatMap((match) => {
+    const start = match.index + match[0].length;
+    const statement = text.slice(start, statementEnd(text, start));
+    return [...statement.matchAll(STRING_LITERAL)].map((literal) => literal[2]);
+  });
   return [...new Set(names)];
 }
 
