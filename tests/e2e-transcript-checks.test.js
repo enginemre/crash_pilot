@@ -70,3 +70,53 @@ test('forbidden values all come from the fixture', () => {
   const fixture = readFileSync(new URL('./fixtures/redaction/crashlytics-event.yaml.txt', import.meta.url), 'utf8');
   for (const value of [...FORBIDDEN, ...REQUIRED.filter((s) => s !== '[REDACTED]')]) assert.ok(fixture.includes(value), value);
 });
+
+const withResult = (events, id, patch) => events.map((e) => (e.type === 'user' && e.message.content[0].tool_use_id === id
+  ? { ...e, message: { content: [{ ...e.message.content[0], ...patch }] } } : e));
+const CALL = 'mcp__fakefirebase__crashlytics_get_issue';
+
+test('an errored Crashlytics result from a retried call does not false-fail REQUIRED', () => {
+  const retried = [use('c0', CALL), result('c0', 'Error: transient failure'), ...build(GOOD)];
+  const events = withResult(retried, 'c0', { is_error: true });
+  assert.deepEqual(checkRedaction(events), { ok: true, problems: [] });
+});
+
+test('an errored Crashlytics result is still scanned for FORBIDDEN values', () => {
+  const events = withResult([use('c0', CALL), result('c0', 'x'), ...build(GOOD)], 'c0', { is_error: true, content: 'failed for user-8812' });
+  const { ok, problems } = checkRedaction(events);
+  assert.equal(ok, false);
+  assert.ok(problems.some((p) => p.startsWith('tool_result[0]') && p.includes('user-8812')));
+});
+
+test('only errored Crashlytics results means no usable result and fails', () => {
+  const events = withResult([use('c0', CALL), result('c0', 'x'), final(GOOD)], 'c0', { is_error: true });
+  assert.ok(checkRedaction(events).problems.includes('no successful Crashlytics tool_result found'));
+});
+
+test('a FORBIDDEN value used as an object key fails', () => {
+  const keyed = [{ type: 'text', text: GOOD }, { type: 'other', data: { 'user-8812': 1 } }];
+  const events = withResult(build(GOOD), 'c1', { content: keyed });
+  const { ok, problems } = checkRedaction(events);
+  assert.equal(ok, false);
+  assert.ok(problems.some((p) => p.includes('user-8812')));
+});
+
+test('leaked intermediate assistant text fails even when a result event carries a clean answer', () => {
+  const events = [...build(GOOD).slice(0, -1), final('I saw user-8812 earlier'), { type: 'result', result: GOOD }];
+  const { ok, problems } = checkRedaction(events);
+  assert.equal(ok, false);
+  assert.ok(problems.some((p) => p.startsWith('assistant text[') && p.includes('user-8812')));
+});
+
+test('leaked final text with a clean tool_result fails', () => {
+  const events = [...build(GOOD).slice(0, -1), final(`${GOOD} user-8812`)];
+  const { ok, problems } = checkRedaction(events);
+  assert.equal(ok, false);
+  assert.ok(problems.includes('final assistant text: leaked user-8812'));
+});
+
+test('missing final text fails', () => {
+  const { ok, problems } = checkRedaction(build(GOOD).slice(0, -1));
+  assert.equal(ok, false);
+  assert.deepEqual(problems, ['final assistant text: not found']);
+});

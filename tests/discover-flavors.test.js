@@ -1,6 +1,6 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { walkFiles } from '../scripts/lib/walk.js';
@@ -30,8 +30,13 @@ android {
 }
 `;
 
+const tempDirs = [];
+after(() => tempDirs.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+
 function makeTempDir() {
-  return mkdtempSync(join(tmpdir(), 'crashpilot-flavors-'));
+  const dir = mkdtempSync(join(tmpdir(), 'crashpilot-flavors-'));
+  tempDirs.push(dir);
+  return dir;
 }
 
 function writeTree(root, relPath, content) {
@@ -100,6 +105,30 @@ android {
   assert.deepEqual(warnings, [
     "app: flavor 'prod' has no google-services.json in the repo (likely injected by CI)",
   ]);
+});
+
+test('KTS maybeCreate() and the .apply suffix declare flavors', () => {
+  const root = makeTempDir();
+  writeTree(root, 'app/build.gradle.kts', `
+android {
+    productFlavors {
+        maybeCreate("lazy") {
+            applicationIdSuffix = ".lazy"
+        }
+        create("applied").apply {
+            applicationIdSuffix = ".applied"
+        }
+        register("both").apply {
+            applicationIdSuffix = ".both"
+        }
+    }
+}
+`);
+  const { declaredFlavors } = run(root);
+  assert.deepEqual(
+    declaredFlavors.map((f) => [f.flavor, f.applicationIdSuffix]),
+    [['lazy', '.lazy'], ['applied', '.applied'], ['both', '.both']],
+  );
 });
 
 test('a module-level google-services.json serves every flavor', () => {

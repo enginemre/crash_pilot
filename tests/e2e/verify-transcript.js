@@ -16,5 +16,7 @@ console.log(
 );
 if (shapePath) {
   console.log(existsSync(shapePath) ? `shape log:\n${readFileSync(shapePath, 'utf8')}` : 'FAIL shape log missing');
+} else {
+  console.log('info: shape log not checked (no shape.jsonl path given), so PASS does not prove the hook ran');
 }
 process.exit(ok && (!shapePath || existsSync(shapePath)) ? 0 : 1);

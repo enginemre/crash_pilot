@@ -214,10 +214,24 @@ test('a reference escaping the root is not read', (t) => {
   assert.equal(ios.crashlyticsRunScript, false);
 });
 
+test('a ../ reference is rejected by the resolver itself, not only by the walker', (t) => {
+  const parent = mkdtempSync(join(tmpdir(), 'crashpilot-symbols-'));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  const root = join(parent, 'project');
+  mkdirSync(join(root, 'A.xcodeproj'), { recursive: true });
+  writeFileSync(join(root, PBX), phase('"sh \\"${SRCROOT}/../outside.sh\\"\\n"'));
+  writeFileSync(join(parent, 'outside.sh'), 'upload-symbols\n');
+  // The explicit list bypasses walkFiles, so only the reference resolver can keep the escape out.
+  const { ios } = detectSymbolUpload(root, [PBX, '../outside.sh']);
+  assert.equal(ios.crashlyticsRunScript, false);
+});
+
 test('references containing other variables or globs are skipped', (t) => {
+  // Files named literally like the references, so only the guard keeps them from matching.
   const { ios } = detectTree(t, {
     [PBX]: phase('"sh \\"${SRCROOT}/Scripts/${CONFIGURATION}.sh\\"\\nsh ${SRCROOT}/Scripts/*.sh\\n"'),
-    'Scripts/Release.sh': 'upload-symbols\n',
+    'Scripts/${CONFIGURATION}.sh': 'upload-symbols\n',
+    'Scripts/*.sh': 'upload-symbols\n',
   });
   assert.equal(ios.crashlyticsRunScript, false);
 });

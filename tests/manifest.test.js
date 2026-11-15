@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 
 const readJson = (path) =>
   JSON.parse(readFileSync(new URL(`../${path}`, import.meta.url), "utf8"));
@@ -45,3 +45,34 @@ test("doctor skill and Crashlytics reference list the same MCP prefixes", () => 
   assert.ok(skill.size >= 3);
   assert.deepEqual([...skill].sort(), [...reference].sort());
 });
+
+const skillsDir = new URL("../skills/", import.meta.url);
+
+function parseFrontmatter(text) {
+  const match = /^---\n([\s\S]*?)\n---\n/.exec(text);
+  assert.ok(match, "SKILL.md must open with a --- frontmatter block");
+  const fields = {};
+  for (const line of match[1].split("\n")) {
+    const pair = /^([a-z][a-z-]*): (.+)$/.exec(line);
+    assert.ok(pair, `frontmatter line is not a "key: value" pair: ${line}`);
+    const [, key, raw] = pair;
+    assert.equal(key in fields, false, `duplicate frontmatter key: ${key}`);
+    const quoted = /^"((?:[^"\\]|\\.)*)"$/.exec(raw);
+    assert.ok(quoted || !/^["']/.test(raw), `unbalanced quotes in ${key}`);
+    fields[key] = quoted ? quoted[1] : raw;
+  }
+  return fields;
+}
+
+test("at least one skill is shipped", () => {
+  assert.ok(readdirSync(skillsDir).length > 0, "skills/ is empty, so the frontmatter checks would pass vacuously");
+});
+
+for (const name of readdirSync(skillsDir)) {
+  test(`skill ${name} has valid frontmatter`, () => {
+    const fields = parseFrontmatter(readFileSync(new URL(`${name}/SKILL.md`, skillsDir), "utf8"));
+    assert.equal(fields.name, name);
+    assert.ok(fields.description.length > 20, "description must say what the skill does and when to use it");
+    assert.ok(fields["allowed-tools"].length > 0);
+  });
+}
