@@ -43,7 +43,7 @@ Applied in this order to every line:
 
 ## Sensitive keys
 
-A key is split into tokens on `_`, `-`, `.`, whitespace and camelCase boundaries. It is sensitive when its tokens contain one of these names as a contiguous run:
+A key is split into tokens on `_`, `-`, `.`, whitespace and camelCase boundaries. It is sensitive when its token sequence ends with one of these names. A name elsewhere in the key does not count, so `phone_model`, `email_verified` and `auth_token_expiry` are not sensitive while `userEmail` and `refreshToken` are:
 
 - `email`, `e_mail`, `email_address`
 - `phone`, `phone_number`, `msisdn`
@@ -63,6 +63,7 @@ Bare `token` is sensitive only when it is the entire key. There is no substring 
 ## Key rules in text
 
 - On a `key: value` or `key=value` pair, on a line or inside `{ … }` breadcrumb parameters, a sensitive or identifier key has its value replaced. The value extends to `,`, `}` or the end of the line.
+- When a sensitive or identifier key's value is a YAML block indicator (`|`, `|-`, `|+`, `>`, `>-`, `>+`), the indicator is kept and every following line indented deeper than the key is replaced with `[REDACTED]` (indentation kept). Blank lines pass through, and the block ends at the first non-blank line that is not indented deeper than the key.
 - A `user:` line (optionally `user: |`, `|-` or `>`) followed by an indented `id: <value>` line has that `id` value replaced. Only an `id` at the first indentation level of the block is replaced.
 
 ## Key rules in objects

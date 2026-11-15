@@ -40,6 +40,9 @@ const EVIDENCE = [
   'isAuthenticated: true',
   'crashAddress: 4096',
   'tokenizer_state: idle',
+  'phone_model: SM-G991B',
+  'email_verified: true',
+  'auth_token_expiry: 2025-10-30T06:56:43Z',
 ];
 
 test('redacts every PII sample', () => {
@@ -100,4 +103,12 @@ test('redactValue preserves shape and applies key rules', () => {
 test('redacts JSON embedded in a string', () => {
   const parsed = JSON.parse(redactText('{"user":{"id":"u-9"}}').text);
   assert.equal(parsed.user.id, REDACTED);
+});
+
+test('redacts block-scalar bodies of sensitive keys', () => {
+  const input = 'customKeys: |\n    auth_token: |\n      line-one-secret\n      line-two-secret\n    user_tier: gold\n';
+  const { text } = redactText(input);
+  assert.ok(!text.includes('line-one-secret'));
+  assert.ok(!text.includes('line-two-secret'));
+  assert.ok(text.includes('    user_tier: gold\n'));
 });

@@ -38,7 +38,7 @@ export const VALUE_RULES = [
   },
 ];
 
-// Token sequences; matched as a contiguous run of key tokens.
+// Token sequences; a key is sensitive when its tokens END with one of them.
 const SENSITIVE_NAMES = [
   'email', 'e_mail', 'email_address',
   'phone', 'phone_number', 'msisdn',
@@ -61,18 +61,16 @@ export function tokenizeKey(key) {
     .filter(Boolean);
 }
 
-function containsRun(tokens, run) {
-  for (let i = 0; i + run.length <= tokens.length; i++) {
-    if (run.every((t, j) => tokens[i + j] === t)) return true;
-  }
-  return false;
+function endsWithRun(tokens, run) {
+  const offset = tokens.length - run.length;
+  return offset >= 0 && run.every((t, j) => tokens[offset + j] === t);
 }
 
 export function isSensitiveKey(key) {
   if (typeof key !== 'string') return false;
   const tokens = tokenizeKey(key);
   if (tokens.length === 1 && tokens[0] === 'token') return true;
-  return SENSITIVE_NAMES.some((run) => containsRun(tokens, run));
+  return SENSITIVE_NAMES.some((run) => endsWithRun(tokens, run));
 }
 
 export const SENSITIVE_KEY = isSensitiveKey;

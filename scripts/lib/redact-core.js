@@ -5,6 +5,7 @@ export const REDACTED = '[REDACTED]';
 const KEY_PAIR = /(?<![\w.-])([A-Za-z_][\w.-]*)(["']?\s*[:=]\s*)/g;
 const VERSION_KEY = /version/i;
 const USER_HEADER = /^(\s*(?:-\s+)?)user\s*:\s*(?:[|>][+-]?)?\s*$/;
+const BLOCK_INDICATOR = /^[|>][+-]?$/;
 const ID_LINE = /^(\s*id\s*:\s*)(\S.*?)(\s*)$/;
 
 const unchanged = (text) => ({ text, count: 0 });
@@ -38,14 +39,20 @@ function redactSensitivePairs(line) {
   let out = '';
   let cursor = 0;
   let count = 0;
+  let blockOpen = false;
   for (const { key, start, end } of scanPairs(line)) {
     if (start < cursor || start === end || !isRedactableKey(key)) continue;
-    if (line.slice(start, end) === REDACTED) continue;
+    const value = line.slice(start, end);
+    if (BLOCK_INDICATOR.test(value)) {
+      blockOpen = true;
+      continue;
+    }
+    if (value === REDACTED) continue;
     out += line.slice(cursor, start) + REDACTED;
     cursor = end;
     count++;
   }
-  return { text: out + line.slice(cursor), count };
+  return { text: out + line.slice(cursor), count, blockOpen };
 }
 
 function redactUserBlockId(line, state) {
@@ -55,7 +62,7 @@ function redactUserBlockId(line, state) {
     return unchanged(line);
   }
   if (!state.user || line.trim() === '') return unchanged(line);
-  const indent = line.length - line.trimStart().length;
+  const indent = indentOf(line);
   if (indent <= state.user.indent) {
     state.user = null;
     return unchanged(line);
@@ -88,15 +95,33 @@ function redactValuePatterns(line, { versionKey }) {
   return { text, count };
 }
 
+const indentOf = (line) => line.length - line.trimStart().length;
+
+// Redacts a body line of a sensitive block scalar; returns null once the block ended.
+function redactBlockBody(line, state) {
+  if (line.trim() === '') return unchanged(line);
+  if (indentOf(line) <= state.block.indent) {
+    state.block = null;
+    return null;
+  }
+  const [, lead, , trail] = /^(\s*)(.*?)(\s*)$/.exec(line);
+  return { text: lead + REDACTED + trail, count: 1 };
+}
+
 function redactLine(line, state, options) {
+  if (state.block) {
+    const body = redactBlockBody(line, state);
+    if (body) return body;
+  }
   const user = redactUserBlockId(line, state);
   const keys = redactSensitivePairs(user.text);
+  if (keys.blockOpen) state.block = { indent: indentOf(line) };
   const values = redactValuePatterns(keys.text, options);
   return { text: values.text, count: user.count + keys.count + values.count };
 }
 
 function redactLines(text, options) {
-  const state = { user: null };
+  const state = { user: null, block: null };
   let count = 0;
   const lines = text.split('\n').map((line) => {
     const result = redactLine(line, state, options);
