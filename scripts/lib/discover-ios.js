@@ -11,10 +11,25 @@ function escapeRegExp(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+const NAMED_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+
+function decodeEntities(text) {
+  return text.replace(/&(?:#x([0-9a-fA-F]+)|#(\d+)|(amp|lt|gt|quot|apos));/g, (whole, hex, dec, name) => {
+    if (name) return NAMED_ENTITIES[name];
+    const code = hex ? parseInt(hex, 16) : parseInt(dec, 10);
+    return code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+  });
+}
+
+function unwrapCdata(raw) {
+  const match = /^\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*$/.exec(raw);
+  return match ? match[1] : decodeEntities(raw);
+}
+
 export function readPlistString(xml, key) {
-  const pattern = new RegExp(`<key>${escapeRegExp(key)}</key>\\s*<string>([^<]*)</string>`);
+  const pattern = new RegExp(`<key>${escapeRegExp(key)}</key>\\s*<string>((?:(?!</string>)[\\s\\S])*)</string>`);
   const match = pattern.exec(xml);
-  return match ? match[1].trim() : null;
+  return match ? unwrapCdata(match[1]).trim() : null;
 }
 
 function isPlist(file) {
@@ -26,6 +41,13 @@ function readPlistText(root, configPath) {
   if (buffer.subarray(0, BINARY_PLIST_MAGIC.length).toString('latin1') === BINARY_PLIST_MAGIC) {
     throw new Error(BINARY_PLIST_REASON);
   }
+  return decodeText(buffer);
+}
+
+function decodeText(buffer) {
+  if (buffer[0] === 0xff && buffer[1] === 0xfe) return new TextDecoder('utf-16le').decode(buffer.subarray(2));
+  if (buffer[0] === 0xfe && buffer[1] === 0xff) return new TextDecoder('utf-16be').decode(buffer.subarray(2));
+  if (buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) return buffer.toString('utf8', 3);
   return buffer.toString('utf8');
 }
 

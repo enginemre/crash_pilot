@@ -87,3 +87,23 @@ test('readPlistString returns the value or null', () => {
   assert.equal(readPlistString(xml, 'K'), 'v');
   assert.equal(readPlistString(xml, 'Missing'), null);
 });
+
+test('reads a UTF-16LE plist with BOM', (t) => {
+  const root = makeTempDir(t);
+  const body = Buffer.from(plistXml('1:1:ios:u', 'com.example.u'), 'utf16le');
+  writeTree(root, 'GoogleService-Info.plist', Buffer.concat([Buffer.from([0xff, 0xfe]), body]));
+  const { apps, warnings } = discoverIosApps(root, walkFiles(root));
+  assert.deepEqual(warnings, []);
+  assert.equal(apps[0].appId, '1:1:ios:u');
+  assert.equal(apps[0].bundleId, 'com.example.u');
+});
+
+test('readPlistString decodes XML entities', () => {
+  const xml = '<key>BUNDLE_ID</key><string>com.example.a&amp;b&lt;&#65;&#x42;</string>';
+  assert.equal(readPlistString(xml, 'BUNDLE_ID'), 'com.example.a&b<AB');
+});
+
+test('readPlistString accepts CDATA', () => {
+  const xml = '<key>K</key><string><![CDATA[a&b<c]]></string>';
+  assert.equal(readPlistString(xml, 'K'), 'a&b<c');
+});
