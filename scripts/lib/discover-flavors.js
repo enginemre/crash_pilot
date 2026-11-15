@@ -1,7 +1,6 @@
 import { posix } from 'node:path';
-import { readCapped } from './read-capped.js';
-import { isGradleBuildFile } from './files.js';
-import { parseProductFlavors, stripGradleComments } from './gradle-text.js';
+import { readGradleSources } from './files.js';
+import { parseProductFlavors } from './gradle-text.js';
 
 const CONFIG_NAME = 'google-services.json';
 const PLUGIN_REFERENCE = /\bid\s*\(?\s*["']([\w.-]+)["']|\balias\s*\(\s*(libs\.plugins\.[\w.]+)\s*\)|\bapply\s+plugin\s*:\s*["']([\w.-]+)["']/g;
@@ -14,10 +13,7 @@ function appliesNonAppAndroidPlugin(text) {
     .some((plugin) => NON_APP_ANDROID_PLUGIN.test(plugin));
 }
 
-function readFlavors(root, buildFile) {
-  const raw = readCapped(root, buildFile);
-  if (raw === null) return [];
-  const text = stripGradleComments(raw);
+function readFlavors(text) {
   return appliesNonAppAndroidPlugin(text) ? [] : parseProductFlavors(text) ?? [];
 }
 
@@ -80,9 +76,9 @@ function resolveCoverage(flavors, files, fileSet, module) {
   return direct.map((covered, i) => covered || (!ownsConfigs.has(keys[i]) && ownsConfigs.size > 0));
 }
 
-function toDeclaredFlavors(root, buildFile, files, fileSet) {
+function toDeclaredFlavors(buildFile, text, files, fileSet) {
   const module = posix.dirname(buildFile);
-  const flavors = readFlavors(root, buildFile);
+  const flavors = readFlavors(text);
   const coverage = resolveCoverage(flavors, files, fileSet, module);
   return flavors.map((flavor, i) => ({
     platform: 'android',
@@ -101,11 +97,10 @@ function missingConfigWarning({ module, flavor }) {
 }
 
 /** Product flavors declared in app-module Gradle files, and whether a google-services.json in the repo serves each. */
-export function discoverDeclaredFlavors(root, files) {
+export function discoverDeclaredFlavors(root, files, gradleSources = readGradleSources(root, files)) {
   const fileSet = new Set(files);
-  const declaredFlavors = files
-    .filter((file) => isGradleBuildFile(file))
-    .flatMap((buildFile) => toDeclaredFlavors(root, buildFile, files, fileSet));
+  const declaredFlavors = [...gradleSources]
+    .flatMap(([buildFile, text]) => toDeclaredFlavors(buildFile, text, files, fileSet));
   const warnings = declaredFlavors.filter((f) => !f.hasConfig).map(missingConfigWarning);
   return { declaredFlavors, warnings };
 }

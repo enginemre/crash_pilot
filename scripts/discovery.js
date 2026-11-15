@@ -1,9 +1,7 @@
-import { realpathSync, statSync } from 'node:fs';
+import { readdirSync, realpathSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { walkFiles } from './lib/walk.js';
-import { readCapped } from './lib/read-capped.js';
-import { stripGradleComments } from './lib/gradle-text.js';
 import { discoverAndroidApps } from './lib/discover-android.js';
 import { discoverDeclaredFlavors } from './lib/discover-flavors.js';
 import { discoverIosApps } from './lib/discover-ios.js';
@@ -11,15 +9,13 @@ import { detectCrossPlatform } from './lib/discover-cross-platform.js';
 import { detectTestStack } from './lib/discover-test-stack.js';
 import { detectSymbolUpload, symbolUploadWarnings } from './lib/discover-symbols.js';
 import { loadConfig } from './lib/load-config.js';
-import { isGradleBuildFile } from './lib/files.js';
+import { readGradleSources } from './lib/files.js';
 
 const PREFIX = 'crashpilot-discovery:';
 const ANDROID_PLUGIN = /com\.android\.(?:application|library)|libs\.plugins\.android\.(?:application|library)/;
 
-function hasAndroidGradle(root, files) {
-  return files
-    .filter(isGradleBuildFile)
-    .some((file) => ANDROID_PLUGIN.test(stripGradleComments(readCapped(root, file) ?? '')));
+function hasAndroidGradle(gradleSources) {
+  return [...gradleSources.values()].some((text) => ANDROID_PLUGIN.test(text));
 }
 
 function walkProject(root) {
@@ -28,31 +24,41 @@ function walkProject(root) {
   return { files, warnings };
 }
 
-function collectPlatforms(root, files, apps, xcodeProjects) {
+function collectPlatforms(gradleSources, apps, xcodeProjects) {
   const platforms = new Set(apps.map((app) => app.platform));
   if (xcodeProjects.length > 0) platforms.add('ios');
-  if (hasAndroidGradle(root, files)) platforms.add('android');
+  if (hasAndroidGradle(gradleSources)) platforms.add('android');
   return [...platforms].sort();
+}
+
+/** Runs one detector; a failure is tagged with the detector's name for the CLI message. */
+function step(name, run) {
+  try {
+    return run();
+  } catch (error) {
+    throw Object.assign(error instanceof Error ? error : new Error(String(error)), { detector: name });
+  }
 }
 
 /** Composes the detectors into one result; contains no detection logic itself. */
 export function discover(root) {
   const absoluteRoot = resolve(root);
-  const { files, warnings: walkWarnings } = walkProject(absoluteRoot);
-  const android = discoverAndroidApps(absoluteRoot, files);
-  const flavors = discoverDeclaredFlavors(absoluteRoot, files);
-  const ios = discoverIosApps(absoluteRoot, files);
-  const symbolUpload = detectSymbolUpload(absoluteRoot, files);
-  const { config, warnings: configWarnings } = loadConfig(absoluteRoot);
+  const { files, warnings: walkWarnings } = step('walk', () => walkProject(absoluteRoot));
+  const gradleSources = step('gradle', () => readGradleSources(absoluteRoot, files));
+  const android = step('android', () => discoverAndroidApps(absoluteRoot, files));
+  const flavors = step('flavors', () => discoverDeclaredFlavors(absoluteRoot, files, gradleSources));
+  const ios = step('ios', () => discoverIosApps(absoluteRoot, files));
+  const symbolUpload = step('symbolUpload', () => detectSymbolUpload(absoluteRoot, files, gradleSources));
+  const { config, warnings: configWarnings } = step('config', () => loadConfig(absoluteRoot));
   const apps = [...android.apps, ...ios.apps];
   return {
     root: absoluteRoot,
-    platforms: collectPlatforms(absoluteRoot, files, apps, ios.xcodeProjects),
+    platforms: collectPlatforms(gradleSources, apps, ios.xcodeProjects),
     apps,
     declaredFlavors: flavors.declaredFlavors,
     xcodeProjects: ios.xcodeProjects,
-    crossPlatform: detectCrossPlatform(absoluteRoot, files),
-    testStack: detectTestStack(absoluteRoot, files),
+    crossPlatform: step('crossPlatform', () => detectCrossPlatform(absoluteRoot, files)),
+    testStack: step('testStack', () => detectTestStack(absoluteRoot, files)),
     symbolUpload,
     config,
     warnings: [...walkWarnings, ...android.warnings, ...flavors.warnings, ...ios.warnings, ...symbolUploadWarnings(symbolUpload), ...configWarnings],
@@ -67,13 +73,31 @@ function isDirectory(path) {
   }
 }
 
-function main(args) {
-  const root = resolve(args[0] ?? process.cwd());
-  if (!isDirectory(root)) {
-    process.stderr.write(`${PREFIX} root not found or not a directory: ${root}\n`);
-    return 1;
+function isListable(path) {
+  try {
+    readdirSync(path);
+    return true;
+  } catch {
+    return false;
   }
-  process.stdout.write(`${JSON.stringify(discover(root), null, 2)}\n`);
+}
+
+/** Writes the one-line error and returns the exit code. */
+function fail(stderr, message, exitCode) {
+  stderr.write(`${PREFIX} ${message}\n`);
+  return exitCode;
+}
+
+/** Runs discovery for the CLI; `discover` and the streams are injectable so failures can be tested. */
+export function main(args, { discover: run = discover, stdout = process.stdout, stderr = process.stderr } = {}) {
+  const root = resolve(args[0] ?? process.cwd());
+  if (!isDirectory(root)) return fail(stderr, `root not found or not a directory: ${root}`, 1);
+  if (!isListable(root)) return fail(stderr, `root not readable: ${root}`, 1);
+  try {
+    stdout.write(`${JSON.stringify(run(root), null, 2)}\n`);
+  } catch (error) {
+    return fail(stderr, `${error?.detector ?? 'discovery'}: ${error?.message ?? error}`, 2);
+  }
   return 0;
 }
 

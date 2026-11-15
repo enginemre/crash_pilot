@@ -49,6 +49,17 @@ function compareApps(a, b) {
   return compareText(a.configPath, b.configPath) || compareText(a.packageName, b.packageName);
 }
 
+/** Apps of one config; every dropped client is named when others are valid, else one summary warning. */
+function readApps(root, configPath, location) {
+  const clients = readClients(root, configPath);
+  const apps = clients.map((client) => toApp(client, location)).filter(Boolean);
+  if (apps.length === 0) return { apps, warnings: [`${configPath}: no client with app id and package name`] };
+  const warnings = clients
+    .map((client, index) => (toApp(client, location) ? null : `${configPath}: client[${index}] has no app id or package name`))
+    .filter(Boolean);
+  return { apps, warnings };
+}
+
 export function discoverAndroidApps(root, files) {
   const apps = [];
   const warnings = [];
@@ -56,9 +67,9 @@ export function discoverAndroidApps(root, files) {
   for (const configPath of files.filter(isConfigFile)) {
     const location = { ...locateModule(configPath, fileSet), configPath };
     try {
-      const found = readClients(root, configPath).map((c) => toApp(c, location)).filter(Boolean);
-      if (found.length === 0) warnings.push(`${configPath}: no client with app id and package name`);
-      apps.push(...found);
+      const found = readApps(root, configPath, location);
+      warnings.push(...found.warnings);
+      apps.push(...found.apps);
     } catch (error) {
       warnings.push(`${configPath}: ${error.message}`);
     }

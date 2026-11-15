@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
 import { readCapped } from './read-capped.js';
-import { readAll as readAllFiles, sortedUnique } from './files.js';
+import { sortedUnique } from './files.js';
 import { normalizeCatalogEntries, stripGradleComments } from './gradle-text.js';
 
 const ANDROID_BUILD_FILES = ['build.gradle', 'build.gradle.kts', 'libs.versions.toml'];

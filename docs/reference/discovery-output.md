@@ -16,6 +16,8 @@ tags: [discovery, schema, json, doctor]
 | --- | --- | --- | --- |
 | Root is a directory | JSON document | empty | 0 |
 | Root does not exist or is not a directory | empty | `crashpilot-discovery: root not found or not a directory: <path>` | 1 |
+| Root is a directory that cannot be listed (no read permission) | empty | `crashpilot-discovery: root not readable: <path>` | 1 |
+| A detector throws | empty | `crashpilot-discovery: <detector>: <message>` (`<detector>` is one of `walk`, `gradle`, `android`, `flavors`, `ios`, `symbolUpload`, `config`, `crossPlatform`, `testStack`; `discovery` when unknown) | 2 |
 
 ## Top-level fields
 
@@ -41,11 +43,11 @@ Discovery walks `root` to a depth of 10 directories and never follows symlinks.
 
 | `.git` entry | Meaning | Scanned | Warning |
 | --- | --- | --- | --- |
-| File whose `gitdir:` path contains `.git/modules/` | Git submodule | yes | none |
-| File whose `gitdir:` path contains `.git/worktrees/` | Linked worktree of a repository | no | `<path>: skipped nested git worktree` |
+| File whose `gitdir:` path contains `.git/modules/` and does not end in `/worktrees/<name>` | Git submodule | yes | none |
+| File whose `gitdir:` path ends in `/worktrees/<name>`: `.git/worktrees/<name>`, `.git/modules/<sub>/worktrees/<name>` (worktree of a submodule) or `<bare>.git/worktrees/<name>` | Linked worktree | no | `<path>: skipped nested git worktree` |
 | Directory, symlink, or file without a recognised `gitdir:` | Independent nested repository | no | `<path>: skipped nested git repository` |
 
-`<path>` is the skipped directory, relative to `root`. `root` itself is always scanned, even when it is a linked worktree.
+The worktree test runs first. A submodule whose own path ends in `worktrees/<name>` therefore reads as a worktree: discovery never reads outside `root`, so it cannot check the `commondir` file that tells them apart. `<path>` is the skipped directory, relative to `root`. `root` itself is always scanned, even when it is a linked worktree.
 
 ## `platforms`
 
@@ -68,6 +70,8 @@ Android entry:
 | `variant` | string or null | `<variant>` when the config sits in `<module>/src/<variant>/` or, for a single-module project, in `src/<variant>/` at the root; otherwise `null`. Folder names outside `src/` (for example `debug`) are not read as variants. |
 | `configPath` | string | POSIX path of `google-services.json` relative to `root`. |
 
+`apps` are ordered by `configPath`, then `packageName`, in code-unit order (so `B/…` sorts before `a/…`), independent of the machine's locale. A `google-services.json` with at least one usable client and some unusable ones yields the usable apps plus one warning `<path>: client[<i>] has no app id or package name` per dropped client; when no client is usable the single warning is `<path>: no client with app id and package name`.
+
 iOS entry:
 
 | Field | Type | Meaning |
@@ -88,12 +92,17 @@ Discovery reads every file named `GoogleService-Info.plist` or `GoogleService-In
 | --- | --- |
 | Suffixed | The suffix, verbatim (`Prod`, `Stage`). |
 | Unsuffixed, with a suffixed plist in the same directory | `null` |
-| Unsuffixed, when more than one unsuffixed plist exists | Name of the directory holding the plist, for example `Prod` for `Config/Prod/GoogleService-Info.plist`. |
+| Unsuffixed at the root of `root` | `null` |
+| Unsuffixed, when more than one readable unsuffixed plist exists | Name of the directory holding the plist, for example `Prod` for `Config/Prod/GoogleService-Info.plist`. |
 | Unsuffixed, otherwise | `null` |
+
+Only readable plists count towards "more than one unsuffixed plist": an unreadable plist next to a valid one does not change the valid one's `variant`.
 
 **Build-time copies.** Many iOS projects keep one plist per environment and copy the chosen one over `GoogleService-Info.plist` in a run script. An unsuffixed plist whose `GOOGLE_APP_ID` and `BUNDLE_ID` both equal those of a suffixed plist in the same directory is that copy. It gets no `apps` entry. Instead `warnings` gets `<path>: same app as <suffixed path> (likely a build-time copy)`. When several suffixed plists match, the first in path order is named. An unsuffixed plist that differs from every readable suffixed sibling is reported as an app.
 
 A plist that cannot be read (binary format, missing `GOOGLE_APP_ID` or `BUNDLE_ID`) gets no entry and a `<path>: <reason>` warning.
+
+String values are trimmed first, then decoded: the five XML entities and numeric references are decoded, and every `<![CDATA[…]]>` section is taken as written. A numeric reference to NUL (`&#0;`) or to a lone surrogate (`&#xD800;`–`&#xDFFF;`) makes the value unreadable, so the plist is reported as missing `GOOGLE_APP_ID` or `BUNDLE_ID`.
 
 ## `declaredFlavors[]`
 

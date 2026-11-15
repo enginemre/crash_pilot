@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import { MAX_PBXPROJ_BYTES } from './read-capped.js';
-import { GRADLE_BUILD_NAMES, compareText, isGradleBuildFile, readAll } from './files.js';
-import { removeDebugBlocks, stripGradleComments } from './gradle-text.js';
+import { compareText, readAll, readGradleSources } from './files.js';
+import { removeDebugBlocks } from './gradle-text.js';
 import { findRunScriptSource } from './ios-run-script.js';
 import { compareConfigEntries, listDebugFormatsByConfig } from './ios-build-configs.js';
 
@@ -10,10 +10,6 @@ const MINIFY_ENABLED = /\b(?:isMinifyEnabled|minifyEnabled)\s*(?:=\s*)?true\b/;
 const MAPPING_TRUE = /\bmappingFileUploadEnabled\s*(?:=\s*)?true\b/;
 const MAPPING_FALSE = /\bmappingFileUploadEnabled\s*(?:=\s*)?false\b/;
 const DEBUG_FORMAT = /DEBUG_INFORMATION_FORMAT\s*=\s*"?([\w-]+)"?\s*;/g;
-
-function readGradle(root, files) {
-  return readAll(root, files).map(stripGradleComments);
-}
 
 function appliesCrashlytics(content) {
   return content.split('\n').some((line) => (
@@ -27,10 +23,9 @@ function resolveMappingUpload(contents) {
   return 'unset';
 }
 
-function detectAndroid(root, files) {
-  const gradleFiles = files.filter(isGradleBuildFile);
-  if (gradleFiles.length === 0) return null;
-  const contents = readGradle(root, gradleFiles);
+function detectAndroid(gradleSources) {
+  if (gradleSources.size === 0) return null;
+  const contents = [...gradleSources.values()];
   const releaseContents = contents.map(removeDebugBlocks);
   return {
     crashlyticsPlugin: contents.some(appliesCrashlytics),
@@ -75,8 +70,8 @@ function detectIos(root, files) {
 }
 
 /** Detects whether mapping/dSYM upload is configured; discovery only, never throws. */
-export function detectSymbolUpload(root, files) {
-  return { android: detectAndroid(root, files), ios: detectIos(root, files) };
+export function detectSymbolUpload(root, files, gradleSources = readGradleSources(root, files)) {
+  return { android: detectAndroid(gradleSources), ios: detectIos(root, files) };
 }
 
 /** One warning per pbxproj whose build configurations could not be parsed. */
