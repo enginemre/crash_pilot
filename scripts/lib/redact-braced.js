@@ -7,7 +7,7 @@ const PAIR_START = /\s*["']?[A-Za-z_][\w.-]*["']?\s*[:=]/y;
 const TOP_LEVEL = -1;
 
 function openScope(state, kind) {
-  state.scopes.push({ kind, commas: [], close: -1, forcedChild: false, firstTrusted: undefined });
+  state.scopes.push({ kind, commas: [], close: -1, untrusted: false, firstTrusted: undefined });
   state.stack.push(state.scopes.length - 1);
   if (kind === '{') state.openBraces++;
 }
@@ -18,13 +18,22 @@ function closeScope(state, at) {
   if (state.scopes[id].kind === '{') state.openBraces--;
 }
 
+// Closes the `[` levels above the nearest `{`. They and that `{` are marked untrusted: the stray `[`
+// may hide commas that belong to a value on either level.
+function forceCloseBrackets(state, at) {
+  const brace = state.stack.findLast((id) => state.scopes[id].kind === '{');
+  if (state.scopes[state.stack.at(-1)].kind !== '{') state.scopes[brace].untrusted = true;
+  while (state.scopes[state.stack.at(-1)].kind !== '{') {
+    state.scopes[state.stack.at(-1)].untrusted = true;
+    closeScope(state, at);
+  }
+}
+
 // `}` closes up to the nearest open `{`, force-closing any `[` above it; `]` closes only a `[` on top.
 // Any other closer is text.
 function closeBrackets(state, ch, at) {
   if (ch === '}' && state.openBraces > 0) {
-    const brace = state.stack.findLast((id) => state.scopes[id].kind === '{');
-    if (state.scopes[state.stack.at(-1)].kind !== '{') state.scopes[brace].forcedChild = true;
-    while (state.scopes[state.stack.at(-1)].kind !== '{') closeScope(state, at);
+    forceCloseBrackets(state, at);
     closeScope(state, at);
   } else if (ch === ']' && state.stack.length > 0 && state.scopes[state.stack.at(-1)].kind === '[') {
     closeScope(state, at);
@@ -63,9 +72,9 @@ const isPairAfter = (line, comma) => {
   return PAIR_START.test(line);
 };
 
-// A scope that never closes, or whose close swallowed an unclosed `[`, may hide its value's commas
+// A level that never closes, or that a `}` closed together with a stray `[`, may hide its value's commas
 // in a bracket that is part of the value (`Floor: 3 [x, 12 Baker St }`), so none of its commas is trusted.
-const isWellFormed = (scope) => scope.close !== -1 && !scope.forcedChild;
+const isWellFormed = (scope) => scope.close !== -1 && !scope.untrusted;
 
 // Index of the first comma from which every later segment of the scope is a `key: value` pair.
 // A comma before it cannot end a value: the text after it may still belong to that value (`Floor: 3, 12 Baker St`).

@@ -382,3 +382,17 @@ test('a stray or unclosed bracket never turns a comma tail into a trusted termin
   );
   assert.equal(redactText('stray { email: a@b.co, method: password').text, `stray { email: ${REDACTED}`);
 });
+
+test('a value inside a [ level that } force-closes trusts none of its commas', () => {
+  const cases = [
+    ['{ items: [ address: Flat 2, Floor: 3 [x, 12 Baker St }', '12 Baker St'],
+    ['{ items: [ address: Flat 2, Floor: 3 [x, 12 Baker St ] }', '12 Baker St'],
+    ['{ note: [x, address: Flat 2, Floor: 3 [y, 12 Baker St }', '12 Baker St'],
+    ['{ a: { b: [ email: x, k: 1 [y, secret } }', 'secret'],
+  ];
+  for (const [line, tail] of cases) {
+    const { text } = redactText(line);
+    assert.ok(!text.includes(tail), `leaked: ${text}`);
+    assert.ok(text.includes(REDACTED), line);
+  }
+});
