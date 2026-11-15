@@ -2,7 +2,7 @@
 type: rules
 doc_kind: reference
 title: Redaction rules
-description: Exact PII masking rules, exemptions and replacement token used by the CrashPilot redaction core.
+description: Exact PII masking rules, exemptions, replacement token and hook input/output shape used by the CrashPilot redaction core.
 tags: [redaction, pii, security, rules]
 ---
 
@@ -71,3 +71,19 @@ A key is also sensitive when its last token is `token` (`fcmToken`, `pushToken`,
 
 - A non-empty value whose key is sensitive or an identifier key is replaced, whatever its type.
 - `id` is replaced only when the parent key is `user`.
+
+## Hook input/output shape
+
+Implemented in `scripts/redact-hook.js`, registered as a `PostToolUse` hook limited to Crashlytics MCP tools.
+
+- Input: the hook reads one JSON object from stdin and redacts its `tool_response` with `redactValue`.
+- Observed `tool_response` for an MCP tool: an array of content blocks, `[{ "type": "text", "text": "<YAML>" }]`. The `text` value holds the tool output as YAML text.
+- Output: when at least one value is masked, the hook writes `{ "hookSpecificOutput": { "hookEventName": "PostToolUse", "updatedToolOutput": <redacted tool_response> } }` to stdout. `updatedToolOutput` has the same shape as the input `tool_response`. When nothing is masked, the hook writes nothing.
+- Shape requirement: Claude Code (verified 2.1.325) rejects an `updatedToolOutput` whose shape differs from the tool's output shape, logs that it does not match the output shape, and uses the original unredacted output. For this reason the hook preserves shape and, on any redaction error, returns the `WITHHELD` message string (fail closed).
+- Missing `tool_response`: the hook writes nothing. Non-JSON stdin: the hook writes a message to stderr and changes nothing.
+- Shape log: when `CRASHPILOT_HOOK_SHAPE_LOG` is set, the hook appends one JSON line `{ "tool_name", "shape" }` per call to that path. `shape` contains only types and string lengths, never values. Arrays are described by their length and the shape of their first item, and nesting is cut off at depth 6. Observed line for the fake Crashlytics server: `{"tool_name":"mcp__fakefirebase__crashlytics_get_issue","shape":{"array(1)":{"type":"string(4)","text":"string(649)"}}}`.
+
+### Verification status
+
+- Interactive end-to-end run (Claude Code 2.1.325, fake Crashlytics MCP server in `tests/e2e/fake-crashlytics-mcp.js`): passed. `user.id`, `auth_token`, the breadcrumb email and `installationUuid` reached the model as `[REDACTED]`. `CartViewModel.kt:142`, `user_tier: gold`, the event ID, `displayVersion` `4.12.0 (4120)` and `buildVersion` `4.12.0.1` were preserved. No output shape mismatch was reported.
+- Headless end-to-end run (`claude -p`): not completed. The company's managed policies disallow MCP tool permissions in `claude -p`, so the MCP tool call cannot run there.

@@ -8,6 +8,6 @@ tags: [index, reference]
 
 # Reference
 
-- [redaction-rules.md](redaction-rules.md) — Exact PII masking rules, exemptions and replacement token used by the redaction core.
+- [redaction-rules.md](redaction-rules.md) — Exact PII masking rules, exemptions, replacement token and hook input/output shape used by the redaction core.
 - [discovery-output.md](discovery-output.md) — JSON schema of the output printed by `scripts/discovery.js`, with detection scope.
 - [crashpilot-config.md](crashpilot-config.md) — Keys, types and validation behavior of the optional `.crashpilot.json` file.
