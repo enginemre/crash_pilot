@@ -55,7 +55,7 @@ The output schema is `${CLAUDE_PLUGIN_ROOT}/docs/reference/discovery-output.md`.
 | `**/GoogleService-Info.plist`, `**/GoogleService-Info[-_]<Suffix>.plist` | `GOOGLE_APP_ID` (appId) and `BUNDLE_ID`. Variant = the suffix; for an unsuffixed plist, the parent directory name when there is more than one. An unsuffixed plist identical to a suffixed one in the same directory is a build-time copy, not an app. |
 | `*.xcodeproj`, `*.xcworkspace` | Xcode containers. |
 | `build.gradle(.kts)`, `gradle/libs.versions.toml` | Crashlytics Gradle plugin (`com.google.firebase.crashlytics`), `isMinifyEnabled`/`minifyEnabled` outside `debug`, `mappingFileUploadEnabled`, test dependencies. |
-| `project.pbxproj` | `DEBUG_INFORMATION_FORMAT` per build configuration, a Run Script calling `Crashlytics/run` or `upload-symbols` directly or through a `${SRCROOT}/…` script, test targets. |
+| `project.pbxproj` | `DEBUG_INFORMATION_FORMAT` per build configuration: the configuration is the object's own `name` *after* its `buildSettings` block, or its `/* Name */` header comment, never the preceding `name`. A Run Script calling `Crashlytics/run` or `upload-symbols` directly or through a `${SRCROOT}/…` script, test targets. |
 | `.crashpilot.json` | Earlier choices (`apps`, `defaultFlavor`). |
 
 Flutter (`pubspec.yaml`), React Native (`package.json` with `react-native`) or KMP (`kotlin("multiplatform")`): Apps row ⚠️, "v0.1.0 targets native Android and iOS".
@@ -126,7 +126,7 @@ Needs the chosen app and a sign-in. Missing: ⏭️ "needs an app choice" or "ne
 
 ## Step 6: Symbol upload
 
-**Scope.** Android: minified, non-debug build types, per app module. iOS: the Release configuration. Discovery flags are unscoped hints: read the Gradle or `project.pbxproj` lines yourself whenever there is more than one Android app module, `debugInformationFormats` is empty or has several values, `symbolUpload.<platform>` is `null`, or `runScriptSource` is a script. Record `file:line` for the report's Details.
+**Scope.** Android: minified, non-debug build types, per app module. iOS: shipped configurations per target, from `debugInformationFormatsByConfig`. The other discovery flags are unscoped hints: read the Gradle or `project.pbxproj` lines yourself whenever there is more than one Android app module, `debugInformationFormatsByConfig` is empty while `debugInformationFormats` is not, `symbolUpload.<platform>` is `null`, or `runScriptSource` is a script. Record `file:line` for the report's Details.
 
 **Evidence before an `inferred` ✅.** When `runScriptSource` is a script rather than a `project.pbxproj`, open it and find its `Crashlytics/run` or `upload-symbols` marker line; the same for a Fastlane or CI upload. ✅ only after you have seen that line; otherwise ⚠️ "could not verify". Its `file:line` goes in Details as the row's evidence line.
 
@@ -145,11 +145,11 @@ Needs the chosen app and a sign-in. Missing: ⏭️ "needs an app choice" or "ne
 
 Manual upload alternative: `./gradlew uploadCrashlyticsMappingFile<Variant>` (for example `…ProdRelease`) in the same build that produces the release artifact; a later upload from a fresh checkout won't deobfuscate shipped builds.
 
-**iOS:**
+**iOS:** judge each `debugInformationFormatsByConfig` entry by owner and configuration. A target entry with `value: null` inherits the project-level entry of the same configuration in the same `pbxproj`. Shipped builds are Release (and any custom configuration the user archives with); `dwarf` in Debug is expected and not a finding. Skip test targets (`testStack.ios.testTargets`). Details quote the entry's `pbxproj:line`.
 
 | Condition | Status and fix |
 | --- | --- |
-| No `dwarf-with-dsym` for Release | ❌ set `DEBUG_INFORMATION_FORMAT = dwarf-with-dsym` for Release |
+| A target's Release resolves to anything but `dwarf-with-dsym` | ❌ set `DEBUG_INFORMATION_FORMAT = dwarf-with-dsym` for that target's Release, or the project's when the target inherits |
 | No Run Script, but Fastlane or CI uploads dSYMs | ✅ (`inferred`; evidence line in Details) |
 | No Run Script and no Fastlane or CI upload | ⚠️ add a Run Script calling `"${BUILD_DIR%/Build/*}/SourcePackages/checkouts/firebase-ios-sdk/Crashlytics/run"` (SwiftPM) or `"${PODS_ROOT}/FirebaseCrashlytics/run"` (CocoaPods); upload missed dSYMs with `upload-symbols -gsp <GoogleService-Info.plist> -p ios <dSYMs>` |
 | Both present | ✅ |
@@ -215,6 +215,7 @@ Print exactly this shape (plus To do and Details when needed) and nothing else: 
 | Retrying a denied command in another form | Use the fallback, or report "could not verify" |
 | ⚠️ for `mappingFileUploadEnabled` "unset" | The plugin default uploads mapping for minified builds: ✅ |
 | Advice from discovery flags alone | Read the Gradle or pbxproj lines first when scope is unclear |
+| Naming a configuration by scanning backwards for `name =` in project.pbxproj | Use `debugInformationFormatsByConfig`; in pbxproj, `name` comes after `buildSettings` |
 | ✅ from an external run script or CI upload you did not open | Find the marker line first; quote it in Details |
 | Apps ✅ when a config file failed to parse | Apps ⚠️, one Details line per file |
 | "Choose an app" when `.crashpilot.json` already has `apps.<platform>` | The saved app is the selection, also in headless runs |
