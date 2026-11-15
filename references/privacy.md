@@ -22,7 +22,8 @@ Full rule list: `${CLAUDE_PLUGIN_ROOT}/docs/reference/redaction-rules.md`. Do no
 - The tool has already run. Claude Code telemetry (OpenTelemetry tool spans, analytics events) captures the original output before the hook runs. In Claude Code 2.1.325 the local transcript record (`toolUseResult`) was also redacted; other versions may keep the original.
 - The replacement must match the tool's output shape. The hook always replies in the input's shape. The Claude Code hooks reference says MCP output is not shape-checked; in Claude Code 2.1.325 a mismatching replacement was rejected and the ORIGINAL output used.
 - On a redaction error the hook withholds the output in the same shape. When the shape is unknown (unreadable or non-JSON input, no `tool_response`, an unexpected shape), it withholds as a plain string, blocks and stops the turn. A Claude Code version that rejects that string passes the original output; the stop only keeps you from acting on it in that turn.
-- These pass the ORIGINAL output: the hook timing out (30 s) or being cancelled, and `node` missing from the hook's environment. Claude Code treats both as non-blocking hook errors.
+- Redaction runs under a 20 s time budget, below the 30 s hook timeout. When it runs out, the output is withheld in the same shape, so slow redaction fails closed.
+- These pass the ORIGINAL output: the hook still reaching the 30 s timeout outside redaction (slow I/O or start-up) or being cancelled, and `node` missing from the hook's environment. Claude Code treats both as non-blocking hook errors.
 - PostToolUse hooks from several plugins run in parallel and the last rewrite wins. Another plugin's hook could override the redaction.
 
 If a Crashlytics result says CrashPilot withheld it, do not try to recover the original. Tell the user and re-run once.

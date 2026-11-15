@@ -5,12 +5,15 @@ import { copyFileSync, mkdtempSync, readFileSync, existsSync, symlinkSync, write
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { run, main, describeShape, withholdToolResponse, WITHHELD } from '../scripts/redact-hook.js';
+import {
+  run, main, describeShape, withholdToolResponse, hookBudgetMs, redactInWorker, WITHHELD,
+} from '../scripts/redact-hook.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const cliPath = join(root, 'scripts', 'redact-hook-cli.js');
 const PII_YAML = 'user: |\n  id: u-1\n';
 const failingRedact = () => { throw new Error('boom'); };
+const busyWorker = new URL('./fixtures/hook/busy-worker.js', import.meta.url);
 
 function runHook(stdin, env = {}, entry = cliPath) {
   return spawnSync(process.execPath, [entry], {
@@ -29,18 +32,19 @@ function updatedOutput(result) {
   return JSON.parse(result.stdout).hookSpecificOutput.updatedToolOutput;
 }
 
-function captureMain(options) {
+async function captureMain(options) {
   const chunks = [];
-  main({ ...options, write: (chunk) => chunks.push(chunk) });
+  await main({ ...options, write: (chunk) => chunks.push(chunk) });
   return chunks;
 }
 
-function captureStderr(fn) {
+async function captureStderr(fn) {
   const chunks = [];
   const original = process.stderr.write;
   process.stderr.write = (chunk) => { chunks.push(String(chunk)); return true; };
   try {
-    return { value: fn(), stderr: chunks.join('') };
+    const value = await fn();
+    return { value, stderr: chunks.join('') };
   } finally {
     process.stderr.write = original;
   }
@@ -87,25 +91,25 @@ test('fails closed for non-JSON stdin', () => {
   assert.ok(result.stderr.includes('not JSON'));
 });
 
-test('fails closed when tool_response is missing', () => {
-  assertUnknownShapeFailClosed(run({ tool_name: 'x' }));
+test('fails closed when tool_response is missing', async () => {
+  assertUnknownShapeFailClosed(await run({ tool_name: 'x' }));
 });
 
-test('withheld content-block array keeps every block as a bare text block', () => {
+test('withheld content-block array keeps every block as a bare text block', async () => {
   const input = [
     { type: 'text', text: PII_YAML, annotations: { audience: ['assistant'] } },
     { type: 'text', text: 'second jane.doe@example.com' },
   ];
-  const output = run({ tool_response: input }, { redact: failingRedact });
+  const output = await run({ tool_response: input }, { redact: failingRedact });
   const withheld = output.hookSpecificOutput.updatedToolOutput;
   assert.deepEqual(withheld, [{ type: 'text', text: WITHHELD }, { type: 'text', text: WITHHELD }]);
   assert.deepEqual(describeShape(withheld)['array(2)'].type, describeShape(input)['array(2)'].type);
   assert.equal(output.decision, undefined);
 });
 
-test('withheld blocks never carry original fields such as _meta', () => {
+test('withheld blocks never carry original fields such as _meta', async () => {
   const input = [{ type: 'text', text: 'email: a@b.co', _meta: { email: 'leak@example.com' }, annotations: { note: 'leak-note' } }];
-  const output = run({ tool_response: input }, { redact: failingRedact });
+  const output = await run({ tool_response: input }, { redact: failingRedact });
   const serialised = JSON.stringify(output);
   for (const original of ['a@b.co', 'leak@example.com', 'leak-note', '_meta', 'annotations']) {
     assert.ok(!serialised.includes(original), original);
@@ -120,33 +124,33 @@ test('withheld output turns a non-text block into a text block of the same posit
   assert.ok(!JSON.stringify(withheld).includes('dS0x'));
 });
 
-test('withheld CallToolResult keeps content and isError but drops data-bearing keys', () => {
+test('withheld CallToolResult keeps content and isError but drops data-bearing keys', async () => {
   const input = {
     content: [{ type: 'text', text: PII_YAML }],
     structuredContent: { email: 'jane.doe@example.com' },
     isError: false,
   };
-  const output = run({ tool_response: input }, { redact: failingRedact });
+  const output = await run({ tool_response: input }, { redact: failingRedact });
   const withheld = output.hookSpecificOutput.updatedToolOutput;
   assert.deepEqual(withheld, { content: [{ type: 'text', text: WITHHELD }], isError: false });
 });
 
-test('withheld plain string is the WITHHELD message', () => {
-  const output = run({ tool_response: PII_YAML }, { redact: failingRedact });
+test('withheld plain string is the WITHHELD message', async () => {
+  const output = await run({ tool_response: PII_YAML }, { redact: failingRedact });
   assert.equal(output.hookSpecificOutput.updatedToolOutput, WITHHELD);
   assert.equal(output.decision, undefined);
 });
 
-test('an unknown tool_response shape fails closed with block, stop and the WITHHELD string', () => {
+test('an unknown tool_response shape fails closed with block, stop and the WITHHELD string', async () => {
   for (const response of [null, 42, { foo: 'jane.doe@example.com' }, [{ text: 'no type' }], ['bare string item']]) {
-    const output = run({ tool_response: response }, { redact: failingRedact });
+    const output = await run({ tool_response: response }, { redact: failingRedact });
     assertUnknownShapeFailClosed(output);
     assert.ok(!JSON.stringify(output).includes('jane.doe'));
   }
 });
 
-test('run reports the error name on stderr, never its message', () => {
-  const { value, stderr } = captureStderr(() => run(
+test('run reports the error name on stderr, never its message', async () => {
+  const { value, stderr } = await captureStderr(() => run(
     { tool_response: PII_YAML },
     { redact: () => { throw new TypeError('secret jane.doe@example.com'); } },
   ));
@@ -155,14 +159,14 @@ test('run reports the error name on stderr, never its message', () => {
   assert.ok(!stderr.includes('jane.doe'));
 });
 
-test('main fails closed when stdin cannot be read, with exactly one JSON write', () => {
-  const { value: chunks } = captureStderr(() => captureMain({ readInput: () => { throw new Error('EAGAIN'); } }));
+test('main fails closed when stdin cannot be read, with exactly one JSON write', async () => {
+  const { value: chunks } = await captureStderr(() => captureMain({ readInput: () => { throw new Error('EAGAIN'); } }));
   assert.equal(chunks.length, 1);
   assertUnknownShapeFailClosed(JSON.parse(chunks[0]));
 });
 
-test('main keeps the input shape when redaction fails after stdin was parsed', () => {
-  const { value: chunks } = captureStderr(() => captureMain({
+test('main keeps the input shape when redaction fails after stdin was parsed', async () => {
+  const { value: chunks } = await captureStderr(() => captureMain({
     readInput: () => hookInput([{ type: 'text', text: PII_YAML }]),
     redact: failingRedact,
   }));
@@ -171,8 +175,8 @@ test('main keeps the input shape when redaction fails after stdin was parsed', (
   assert.deepEqual(withheld, [{ type: 'text', text: WITHHELD }]);
 });
 
-test('main writes the redacted output in one write', () => {
-  const chunks = captureMain({ readInput: () => hookInput([{ type: 'text', text: PII_YAML }]) });
+test('main writes the redacted output in one write', async () => {
+  const chunks = await captureMain({ readInput: () => hookInput([{ type: 'text', text: PII_YAML }]) });
   assert.equal(chunks.length, 1);
   assert.ok(!chunks[0].includes('u-1'));
 });
@@ -239,4 +243,42 @@ test('the CLI entry fails closed when the hook module cannot be loaded', () => {
   assert.equal(output.continue, false);
   assert.equal(typeof output.hookSpecificOutput.updatedToolOutput, 'string');
   assert.ok(!result.stdout.includes('u-1'));
+});
+
+test('the time budget interrupts a synchronous redactor stuck in a worker', async () => {
+  const input = [{ type: 'text', text: PII_YAML }];
+  const started = performance.now();
+  const { value: output, stderr } = await captureStderr(() => run({ tool_response: input }, {
+    redact: (value, signal) => redactInWorker(value, signal, busyWorker),
+    budgetMs: 200,
+  }));
+  assert.ok(performance.now() - started < 5000);
+  assert.deepEqual(output.hookSpecificOutput.updatedToolOutput, [{ type: 'text', text: WITHHELD }]);
+  assert.match(stderr, /time budget/);
+});
+
+test('the time budget withholds when an injected redactor never finishes', async () => {
+  const { value: output } = await captureStderr(() => run(
+    { tool_response: PII_YAML },
+    { redact: () => new Promise(() => {}), budgetMs: 100 },
+  ));
+  assert.equal(output.hookSpecificOutput.updatedToolOutput, WITHHELD);
+});
+
+test('the default redactor runs in a worker and masks PII', async () => {
+  const output = await run({ tool_response: [{ type: 'text', text: PII_YAML }] });
+  assert.ok(!JSON.stringify(output).includes('u-1'));
+});
+
+test('the budget defaults to 20 s and the env var can only lower it', () => {
+  assert.equal(hookBudgetMs({}), 20000);
+  assert.equal(hookBudgetMs({ CRASHPILOT_HOOK_BUDGET_MS: '150' }), 150);
+  for (const raw of ['60000', 'abc', '0', '-5']) {
+    assert.equal(hookBudgetMs({ CRASHPILOT_HOOK_BUDGET_MS: raw }), 20000, raw);
+  }
+});
+
+test('the CLI withholds in the input shape when the budget runs out', () => {
+  const result = runHook(hookInput([{ type: 'text', text: PII_YAML }]), { CRASHPILOT_HOOK_BUDGET_MS: '1' });
+  assert.deepEqual(updatedOutput(result), [{ type: 'text', text: WITHHELD }]);
 });

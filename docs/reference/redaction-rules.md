@@ -73,7 +73,7 @@ A key is also sensitive when its last token is `token` (`fcmToken`, `pushToken`,
 - On a `key: value` or `key=value` pair, on a line or inside `{ … }` breadcrumb parameters, a sensitive or identifier key has its value replaced. Inside `{ … }` the value ends at the next `, <key>:` (or `, <key>=`; the key may be quoted, as in inline JSON `,"frame":`) or at `}`, so `{ full_name: Jane Example, Esq, method: password }` keeps `method: password` and masks the whole name. Without either terminator in the next 4096 characters, the value runs to the end of the line. On a plain line it runs to the end of the line, so `home_address: 221B Baker St, London` is fully masked.
 - When a sensitive or identifier key's value is a YAML block header, the header is kept and every following line indented deeper than the key is replaced with `[REDACTED]` (indentation kept). A block header is `|` or `>` followed by an optional indentation digit (1-9) and chomping sign (`+` or `-`) in either order: `|`, `|-`, `>+`, `|2-`, `|-2`. `firebase-tools` emits `|2-` when a value starts with spaces. Blank lines pass through, and the block ends at the first non-blank line that is not indented deeper than the key.
 - A `user:` line (optionally followed by a block header) followed by an indented `id: <value>` line has that `id` value replaced. Only an `id` at the first indentation level of the block is replaced. When the `id` value is itself a block header, its body is masked like a sensitive key's block.
-- Pair scanning, the braced-value terminator and the `Basic` rule run in time linear in the line length. Measured on Node 26 for the worst shapes in the tests (colon-hex runs, whitespace-padded or unclosed braces, inline JSON, a long `Basic` token): under 0.5 s per MB. Linear time does not bound arbitrarily large output.
+- Pair scanning, the braced-value terminator and the `Basic` rule run in time linear in the line length. Measured on Node 26 for the worst shapes in the tests (colon-hex runs, whitespace-padded or unclosed braces, inline JSON, a long `Basic` token): under 0.5 s per MB. Linear time does not bound arbitrarily large output; the hook's time budget does (see [Fail-closed behaviour](#fail-closed-behaviour)).
 
 ## Key rules in objects
 
@@ -82,7 +82,7 @@ A key is also sensitive when its last token is `token` (`fcmToken`, `pushToken`,
 
 ## Hook input/output shape
 
-Implemented in `scripts/redact-hook.js`. `hooks/hooks.json` registers `scripts/redact-hook-cli.js` as a `PostToolUse` hook limited to Crashlytics MCP tools. The CLI entry has no main-module check, so it cannot turn into a silent no-op; it imports the hook module and runs it.
+Implemented in `scripts/redact-hook.js`. `hooks/hooks.json` registers `scripts/redact-hook-cli.js` as a `PostToolUse` hook limited to Crashlytics MCP tools. The CLI entry has no main-module check, so it cannot turn into a silent no-op; it imports the hook module and runs it. The hook redacts in a worker thread (`scripts/lib/redact-worker.js`) under a time budget (`scripts/lib/redact-budget.js`).
 
 - Input: the hook reads one JSON object from stdin and redacts its `tool_response` with `redactValue`.
 - Observed `tool_response` for an MCP tool: an array of content blocks, `[{ "type": "text", "text": "<YAML>" }]`. The `text` value holds the tool output as YAML text.
@@ -100,11 +100,14 @@ On any failure the hook replaces the output with the `WITHHELD` message, `[Crash
 | Redaction throws, `tool_response` is an array of content blocks | An array of the same length in which every block is exactly `{ "type": "text", "text": WITHHELD }`. No original field is kept: `_meta`, `annotations` and other optional fields can carry the same data. |
 | Redaction throws, `tool_response` is `{ "content": [blocks] }` | `{ "content": [withheld blocks] }`, plus `isError` when it is a boolean. Other keys, such as `structuredContent`, are dropped because they can carry the same data. |
 | Unknown shape: stdin cannot be read, stdin is not JSON, `tool_response` is missing, or it is none of the shapes above | No same-shape value can be built. The hook writes the `WITHHELD` string as `updatedToolOutput`, plus `decision: "block"` with the message as `reason`, and `continue: false` with a `stopReason`. |
+| Redaction exceeds the time budget | The same-shape value as for a redaction error. |
 | The hook module cannot be loaded | `scripts/redact-hook-cli.js` writes the unknown-shape output itself. |
 
 Limits of the unknown-shape case, per the Claude Code hooks reference: `decision: "block"` only "adds the `reason` next to the tool result. Claude still sees the original output", and exit code 2 only shows stderr to Claude because the tool already ran. `continue: false` stops Claude from processing further in that turn. Whether the `WITHHELD` string replaces the original depends on whether the running Claude Code version validates MCP output shape (see above). If it rejects the string, the original reaches the model's context, and the stop only keeps Claude from acting on it in that turn.
 
-Cases the hook cannot cover at all: a hook that times out (30 s) or is cancelled, or `node` missing from the hook's environment. Claude Code then treats the hook as a non-blocking error and passes the original output.
+Time budget: redaction runs in a worker thread and gets 20 s, below the 30 s hook timeout in `hooks/hooks.json`. When the budget runs out, the hook terminates the worker, which stops even a synchronous runaway regex, and withholds the output as for a redaction error. A slow rule therefore fails closed instead of reaching the hook timeout. `CRASHPILOT_HOOK_BUDGET_MS` lowers the budget for tests; a value that is not a positive integer below 20000 is ignored, so it can never raise the budget.
+
+Cases the hook cannot cover at all: a hook that still reaches the 30 s timeout (for example stdin or stdout I/O, or worker start-up, taking over 10 s) or is cancelled, or `node` missing from the hook's environment. Claude Code then treats the hook as a non-blocking error and passes the original output.
 
 ### Verification status
 

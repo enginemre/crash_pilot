@@ -1,5 +1,7 @@
 import { readFileSync, appendFileSync } from 'node:fs';
-import { redactValue } from './lib/redact-core.js';
+import { BudgetExceededError, hookBudgetMs, redactInWorker, redactWithinBudget } from './lib/redact-budget.js';
+
+export { hookBudgetMs, redactInWorker };
 
 const PREFIX = 'crashpilot-redact-hook:';
 const MAX_SHAPE_DEPTH = 6;
@@ -63,8 +65,10 @@ function withheldOutput(toolResponse) {
   return value === undefined ? unknownShapeOutput() : toHookOutput(value);
 }
 
-export function buildHookOutput(hookInput, redact = redactValue) {
-  const { value, count } = redact(hookInput.tool_response);
+const defaultDeps = () => ({ redact: redactInWorker, budgetMs: hookBudgetMs() });
+
+export async function buildHookOutput(hookInput, { redact, budgetMs }) {
+  const { value, count } = await redactWithinBudget(hookInput.tool_response, { redact, budgetMs });
   return count > 0 ? toHookOutput(value) : null;
 }
 
@@ -86,13 +90,17 @@ function errorName(error) {
   return error instanceof Error ? error.name : typeof error;
 }
 
-// The error message is never logged: it may quote the tool output.
-export function run(input, deps = { redact: redactValue }) {
+// Only our own budget message is logged in full; any other error message may quote the tool output.
+function describeFailure(error) {
+  return error instanceof BudgetExceededError ? error.message : `redaction failed (${errorName(error)})`;
+}
+
+export async function run(input, deps = {}) {
   if (!isObject(input) || input.tool_response === undefined) return unknownShapeOutput();
   try {
-    return buildHookOutput(input, deps.redact);
+    return await buildHookOutput(input, { ...defaultDeps(), ...deps });
   } catch (error) {
-    process.stderr.write(`${PREFIX} redaction failed (${errorName(error)}); output withheld\n`);
+    process.stderr.write(`${PREFIX} ${describeFailure(error)}; output withheld\n`);
     return withheldOutput(input.tool_response);
   }
 }
@@ -123,9 +131,9 @@ function serialise(output) {
   return output ? JSON.stringify(output) : '';
 }
 
-function computeOutput(input, redact) {
+async function computeOutput(input, deps) {
   try {
-    return serialise(run(input, { redact }));
+    return serialise(await run(input, deps));
   } catch (error) {
     process.stderr.write(`${PREFIX} ${errorName(error)}; output withheld\n`);
     return serialise(isObject(input) ? withheldOutput(input.tool_response) : unknownShapeOutput());
@@ -136,7 +144,7 @@ function computeOutput(input, redact) {
  * Fail closed: the matcher limits this hook to Crashlytics calls, so withholding is always safe.
  * The output is built in full before a single write, so a failure can never emit two JSON documents.
  */
-export function main({ readInput = readStdin, write = (text) => process.stdout.write(text), redact = redactValue } = {}) {
+export async function main({ readInput = readStdin, write = (text) => process.stdout.write(text), ...deps } = {}) {
   let raw;
   try {
     raw = readInput();
@@ -146,7 +154,7 @@ export function main({ readInput = readStdin, write = (text) => process.stdout.w
     return;
   }
   const input = parseInput(raw);
-  const text = input === undefined ? serialise(unknownShapeOutput()) : computeOutput(input, redact);
+  const text = input === undefined ? serialise(unknownShapeOutput()) : await computeOutput(input, deps);
   if (text) write(text);
   if (isObject(input) && process.env.CRASHPILOT_HOOK_SHAPE_LOG) {
     writeShapeLog(process.env.CRASHPILOT_HOOK_SHAPE_LOG, input);

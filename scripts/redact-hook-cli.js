@@ -16,7 +16,7 @@ function writeFallback(error) {
 
 try {
   const { main } = await import('./redact-hook.js');
-  main();
+  await main();
 } catch (error) {
   writeFallback(error);
 }
