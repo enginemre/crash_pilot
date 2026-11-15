@@ -7,7 +7,7 @@ const TEST_SOURCE_SET = /^(?:(.+)\/)?src\/((?:test|androidTest)[^/]*)\//;
 const XCTEST_SWIFT = /^\s*(?:@testable\s+)?import\s+XCTest\b/m;
 const SWIFT_TESTING = /^\s*(?:@testable\s+)?import\s+Testing\b/m;
 
-const FRAMEWORK_MARKERS = { junit4: 'junit:junit', junit5: ['org.junit.jupiter', 'junit-bom'], kotest: 'io.kotest' };
+const FRAMEWORK_MARKERS = { junit4: /(^|[^.\w])junit:junit(?![\w-])/, junit5: ['org.junit.jupiter', 'junit-bom'], kotest: 'io.kotest' };
 const MOCKING_MARKERS = { mockk: 'io.mockk', mockito: 'org.mockito' };
 const LIBRARY_MARKERS = {
   turbine: 'app.cash.turbine',
@@ -20,8 +20,12 @@ function sortedUnique(values) {
   return [...new Set(values)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
+function matchesMarker(marker, text) {
+  return marker instanceof RegExp ? marker.test(text) : text.includes(marker);
+}
+
 function matchingKeys(markers, text) {
-  return Object.keys(markers).filter((key) => [markers[key]].flat().some((marker) => text.includes(marker)));
+  return Object.keys(markers).filter((key) => [markers[key]].flat().some((marker) => matchesMarker(marker, text)));
 }
 
 function readBuildFile(root, file) {

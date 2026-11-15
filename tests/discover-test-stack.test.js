@@ -96,3 +96,10 @@ test('commented-out dependencies are ignored', (t) => {
   });
   assert.deepEqual(android.mocking, []);
 });
+
+test('junit-bom alone is junit5, not junit4', (t) => {
+  const { android } = detectTree(t, {
+    'gradle/libs.versions.toml': '[libraries]\njunit-bom = { module = "org.junit:junit-bom", version = "5.10.0" }\n',
+  });
+  assert.deepEqual(android.frameworks, ['junit5']);
+});
