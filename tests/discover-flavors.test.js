@@ -368,3 +368,63 @@ test('a build-type dir nesting a flavor dir counts for that flavor only', () => 
     ['dev', true], ['prod', true], ['free', true], ['paid', false],
   ]);
 });
+
+test('a non-literal dimension suppresses coverage warnings for the module and warns once', () => {
+  const root = makeTempDir();
+  writeTree(root, 'app/build.gradle.kts', `
+android {
+    flavorDimensions += listOf(Dims.TIER, "env")
+    productFlavors {
+        create("free") { dimension = Dims.TIER }
+        create("paid") { dimension = Dims.TIER }
+        create("dev") { dimension = "env" }
+    }
+}
+`);
+  writeConfig(root, 'app/src/dev/google-services.json');
+  const { declaredFlavors, warnings } = run(root);
+  assert.equal(declaredFlavors.length, 3);
+  assert.deepEqual(warnings, ['app: flavor dimensions not resolved (a flavor sets dimension from a non-literal value); config coverage not checked']);
+});
+
+test('flavorDimensions literals give dimension-less flavors their only dimension', () => {
+  const root = makeTempDir();
+  writeTree(root, 'app/build.gradle', `
+android {
+    flavorDimensions "env"
+    productFlavors {
+        dev { applicationId "com.example.crashpilot.dev" }
+        prod { applicationId "com.example.crashpilot" }
+    }
+}
+`);
+  writeConfig(root, 'app/src/dev/google-services.json');
+  const { declaredFlavors } = run(root);
+  assert.deepEqual(declaredFlavors.map((f) => [f.flavor, f.hasConfig]), [['dev', true], ['prod', false]]);
+});
+
+test('skips KTS apply(plugin = "...") library modules and dynamic-feature modules', () => {
+  const root = makeTempDir();
+  const flavors = 'android { productFlavors { create("free") { } } }';
+  writeTree(root, 'lib/build.gradle.kts', `apply(plugin = "com.android.library")\n${flavors}`);
+  writeTree(root, 'feature/build.gradle.kts', `plugins { id("com.android.dynamic-feature") }\n${flavors}`);
+  writeTree(root, 'feature2/build.gradle', `apply plugin: 'com.android.dynamic-feature'\n${flavors}`);
+  const { declaredFlavors, warnings } = run(root);
+  assert.deepEqual(declaredFlavors, []);
+  assert.deepEqual(warnings, []);
+});
+
+test('a typo directory does not serve every flavor; main and declared build types do', () => {
+  const root = makeTempDir();
+  writeTree(root, 'app/build.gradle', GROOVY_FLAVORS);
+  writeConfig(root, 'app/src/prdo/google-services.json');
+  assert.deepEqual(run(root).declaredFlavors.map((f) => f.hasConfig), [false, false, false]);
+  const main = makeTempDir();
+  writeTree(main, 'app/build.gradle', GROOVY_FLAVORS);
+  writeConfig(main, 'app/src/main/google-services.json');
+  assert.deepEqual(run(main).declaredFlavors.map((f) => f.hasConfig), [true, true, true]);
+  const custom = makeTempDir();
+  writeTree(custom, 'app/build.gradle', GROOVY_FLAVORS.replace('productFlavors {', 'buildTypes { staging { } }\n    productFlavors {'));
+  writeConfig(custom, 'app/src/staging/google-services.json');
+  assert.deepEqual(run(custom).declaredFlavors.map((f) => f.hasConfig), [true, true, true]);
+});

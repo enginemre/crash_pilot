@@ -27,7 +27,9 @@ function matchingKeys(markers, text) {
 
 function readBuildFile(root, file) {
   const content = readCapped(root, file) ?? '';
-  return file.endsWith('.toml') ? normalizeCatalogEntries(content) : stripGradleComments(content);
+  if (!file.endsWith('.toml')) return stripGradleComments(content);
+  const { text, coordinates } = normalizeCatalogEntries(content);
+  return [text, ...coordinates].join('\n');
 }
 
 function readAll(root, files) {

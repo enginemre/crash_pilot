@@ -108,7 +108,7 @@ String values are trimmed first, then decoded: the five XML entities and numeric
 
 One entry per flavor declared in a `productFlavors { }` block of a `build.gradle` or `build.gradle.kts`, comments stripped. Entries follow the build file's path order, then declaration order.
 
-Build files that apply a test or library plugin are skipped, because those modules mirror the app's flavors but never own a `google-services.json`. Detected references: `id(...)`, `alias(...)` and `apply plugin:` whose plugin id or catalog alias ends in `android.test` or `android.library`, or contains one of them followed by a dot. Examples: `com.android.test`, `com.android.library`, `libs.plugins.android.library`, `libs.plugins.<org>.android.library`. Modules are not required to apply `com.android.application`, so app modules set up by a convention plugin still count.
+Build files that apply a test, library or dynamic-feature plugin are skipped, because those modules mirror the app's flavors but never own a `google-services.json`. Detected references: `id(...)`, `alias(...)`, `apply plugin:` and `apply(plugin = "...")` whose plugin id or catalog alias ends in `android.test`, `android.library` or `android.dynamic-feature` (also `android.dynamicFeature`), or contains one of them followed by a dot. Examples: `com.android.test`, `com.android.library`, `com.android.dynamic-feature`, `libs.plugins.android.library`, `libs.plugins.<org>.android.library`. Modules are not required to apply `com.android.application`, so app modules set up by a convention plugin still count.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -121,7 +121,7 @@ Build files that apply a test or library plugin are skipped, because those modul
 | `buildFile` | string | POSIX path of the build file relative to `root`. |
 | `hasConfig` | boolean | `true` when a `google-services.json` in the scanned files serves the flavor; see [Config coverage](#config-coverage). |
 
-Recognised declarations inside `productFlavors { }`: `name { }` (Groovy), `create("name") { }`, `register("name") { }` and `maybeCreate("name") { }`, each optionally followed by `.apply`. Blocks named `all`, `configureEach`, `getByName(...)` or `named(...)` declare no flavor and are passed over.
+Recognised declarations inside `productFlavors { }`: `name { }` (Groovy), `create("name") { }`, `register("name") { }` and `maybeCreate("name") { }`, each optionally followed by `.apply`. A declaration without a block (`create("name")`) also declares the flavor, with `applicationId`, `applicationIdSuffix` and `dimension` all `null`. Braces inside string literals do not close a block. Blocks named `all`, `configureEach`, `getByName(...)` or `named(...)` declare no flavor and are passed over.
 
 A build file contributes no entries when its `productFlavors` block is unbalanced or contains anything else at the top level, for example an `if` block. Discovery emits nothing rather than guess.
 
@@ -131,17 +131,18 @@ A flavor's `hasConfig` is `true` when one of these holds, checked against `googl
 
 1. `<module>/google-services.json` exists. It serves every flavor.
 2. A directory between `<module>/src/` and the file names the flavor: `src/<flavor>/`, a combined variant that starts with it or contains it as a camel-case word (`src/<flavor>Release/`, `src/free<Flavor>Debug/`), or a nested directory (`src/<flavor>/<x>/`, `src/<x>/<flavor>/`).
-3. A config sits directly in `src/<dir>/` where `<dir>` names no declared flavor of the module, for example a build-type directory such as `src/debug/` or `src/release/`. It serves every flavor.
+3. A config sits directly in `src/<dir>/` where `<dir>` is `main`, `debug`, `release` or a build type declared in a `buildTypes { }` block of the module (and names no declared flavor). It serves every flavor. Any other single directory (for example a misspelt `src/prdo/`) serves nothing.
 4. The module has several flavor dimensions, no flavor of this flavor's dimension has a config by rules 2–3, and a flavor of another dimension does. The configs of that other dimension serve every variant built with this flavor.
 
-For rule 4, a flavor without a literal `dimension` belongs to the only named dimension when the module names exactly one. When the module names several, flavors without a literal `dimension` form a group of their own.
+For rule 4, a flavor without a literal `dimension` belongs to the only named dimension when the module names exactly one. Dimensions are named by the literals in `flavorDimensions` / `flavorDimension` statements and by the flavors' literal `dimension` values. When the module names several, flavors without a literal `dimension` form a group of their own.
+
+When any flavor of a module assigns `dimension` from something that is not a string literal (`dimension = Dims.TIER`), coverage cannot be judged for that module: `warnings` gets the single entry `<module>: flavor dimensions not resolved (a flavor sets dimension from a non-literal value); config coverage not checked` instead of the per-flavor warnings below, and `hasConfig` is computed from the literal dimensions only, so it can be `false` for a flavor that a config actually serves.
 
 For each entry with `hasConfig: false`, `warnings` gets `<module>: flavor '<flavor>' has no google-services.json in the repo (likely injected by CI)`. Discovery never looks in git-ignored files or skipped directories for it.
 
 Limits:
-- Dimensions are read only from literal `dimension` values in the flavor blocks; `flavorDimensions` itself is not parsed.
 - A module with several dimensions and no config at all gets `hasConfig: false` and a warning for every flavor of every dimension.
-- Modules that apply other non-app plugins (for example `com.android.dynamic-feature`) are not skipped.
+- A module that applies another non-app plugin than the ones listed above is not skipped.
 
 ## `xcodeProjects[]`
 
@@ -231,7 +232,8 @@ Limits:
 ## Detection scope
 
 - `testStack` and `symbolUpload` come from static text scans of Gradle and `project.pbxproj` files, plus the scripts a `project.pbxproj` run script references. They are advisory.
-- Comments are stripped, and assignments inside `debug {` or `getByName("debug")` blocks are ignored.
+- Comments are stripped, and assignments inside `debug {`, `getByName("debug") {`, `named("debug") {` blocks (each optionally followed by `.apply`) are ignored. An unbalanced `debug {` block is not removed, so the text after it is still read. Braces inside string literals do not close a block.
+- A Crashlytics plugin reference whose statement (up to the next `id(`, `alias(` or closing brace, so continuation lines count) contains `apply false` is declared but not applied.
 - `ios.debugInformationFormatsByConfig` is scoped to each build configuration and owner. Other build-type, flavor or module scoping is not resolved.
 - Files are read up to 2 MiB each, `project.pbxproj` files up to 32 MiB. This includes `google-services.json` and `GoogleService-Info.plist`; a longer config file is cut off and reported in `warnings` like any other unparseable one.
 

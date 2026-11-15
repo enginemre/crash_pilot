@@ -6,15 +6,29 @@ import { findRunScriptSource } from './ios-run-script.js';
 import { compareConfigEntries, listDebugFormatsByConfig } from './ios-build-configs.js';
 
 const PLUGIN_MARKERS = ['com.google.firebase.crashlytics', 'libs.plugins.firebase.crashlytics'];
+const PLUGIN_STATEMENT_END = /\b(?:id|alias)\s*\(|\bid\s+["']|\}/g;
+const APPLY_FALSE = /\bapply\s+false\b/;
 const MINIFY_ENABLED = /\b(?:isMinifyEnabled|minifyEnabled)\s*(?:=\s*)?true\b/;
 const MAPPING_TRUE = /\bmappingFileUploadEnabled\s*(?:=\s*)?true\b/;
 const MAPPING_FALSE = /\bmappingFileUploadEnabled\s*(?:=\s*)?false\b/;
 const DEBUG_FORMAT = /DEBUG_INFORMATION_FORMAT\s*=\s*"?([\w-]+)"?\s*;/g;
 
+/** A plugin statement runs from its marker to the next `id(`/`alias(` or closing brace, so continuation lines count. */
+function pluginStatementAfter(content, markerEnd) {
+  PLUGIN_STATEMENT_END.lastIndex = markerEnd;
+  const next = PLUGIN_STATEMENT_END.exec(content);
+  return content.slice(markerEnd, next ? next.index : content.length);
+}
+
+function isMarkerApplied(content, marker) {
+  for (let at = content.indexOf(marker); at !== -1; at = content.indexOf(marker, at + marker.length)) {
+    if (!APPLY_FALSE.test(pluginStatementAfter(content, at + marker.length))) return true;
+  }
+  return false;
+}
+
 function appliesCrashlytics(content) {
-  return content.split('\n').some((line) => (
-    PLUGIN_MARKERS.some((marker) => line.includes(marker)) && !/\bapply\s+false\b/.test(line)
-  ));
+  return PLUGIN_MARKERS.some((marker) => isMarkerApplied(content, marker));
 }
 
 function resolveMappingUpload(contents) {

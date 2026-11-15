@@ -368,3 +368,25 @@ test('a pbxproj larger than the general read cap is still parsed in full', (t) =
   assert.equal(ios.debugInformationFormatsByConfig.length, 1);
   assert.equal(ios.runScriptSource, PBX);
 });
+
+test('a multi-line plugins entry ending in apply false does not count as applied', (t) => {
+  const { android } = detectTree(t, {
+    'build.gradle.kts': 'plugins {\n  id("com.google.firebase.crashlytics")\n    version "3.0.0"\n    apply false\n}\n',
+  });
+  assert.equal(android.crashlyticsPlugin, false);
+});
+
+test('apply false of one plugin does not hide another applied Crashlytics plugin', (t) => {
+  const { android } = detectTree(t, {
+    'build.gradle.kts': 'plugins {\n  id("com.google.gms.google-services") apply false\n  id("com.google.firebase.crashlytics")\n}\n',
+  });
+  assert.equal(android.crashlyticsPlugin, true);
+});
+
+test('debug-only minify and mapping flags in named("debug") blocks do not count', (t) => {
+  const { android } = detectTree(t, {
+    'app/build.gradle.kts': 'android { buildTypes {\n named("debug") { isMinifyEnabled = true\n mappingFileUploadEnabled = false }\n getByName("release") { isMinifyEnabled = false } } }',
+  });
+  assert.equal(android.minifyEnabled, false);
+  assert.equal(android.mappingFileUploadEnabled, 'unset');
+});
