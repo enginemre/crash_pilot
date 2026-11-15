@@ -1,18 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, existsSync, symlinkSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, existsSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { run, main, describeShape, WITHHELD } from '../scripts/redact-hook.js';
+import { run, main, describeShape, withholdToolResponse, WITHHELD } from '../scripts/redact-hook.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const hookPath = join(root, 'scripts', 'redact-hook.js');
+const cliPath = join(root, 'scripts', 'redact-hook-cli.js');
 const PII_YAML = 'user: |\n  id: u-1\n';
+const failingRedact = () => { throw new Error('boom'); };
 
-function runHook(stdin, env = {}) {
-  return spawnSync(process.execPath, [hookPath], {
+function runHook(stdin, env = {}, entry = cliPath) {
+  return spawnSync(process.execPath, [entry], {
     input: stdin,
     encoding: 'utf8',
     env: { ...process.env, ...env },
@@ -26,6 +27,42 @@ function hookInput(toolResponse) {
 function updatedOutput(result) {
   assert.equal(result.status, 0);
   return JSON.parse(result.stdout).hookSpecificOutput.updatedToolOutput;
+}
+
+function captureMain(options) {
+  const chunks = [];
+  main({ ...options, write: (chunk) => chunks.push(chunk) });
+  return chunks;
+}
+
+function captureStderr(fn) {
+  const chunks = [];
+  const original = process.stderr.write;
+  process.stderr.write = (chunk) => { chunks.push(String(chunk)); return true; };
+  try {
+    return { value: fn(), stderr: chunks.join('') };
+  } finally {
+    process.stderr.write = original;
+  }
+}
+
+// Shape without string lengths: the withheld text is shorter than the original.
+function skeleton(value) {
+  if (typeof value === 'string') return 'string';
+  if (Array.isArray(value)) return value.map(skeleton);
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, k === 'type' ? v : skeleton(v)]));
+  }
+  return value === null ? 'null' : typeof value;
+}
+
+function assertUnknownShapeFailClosed(output) {
+  assert.equal(output.hookSpecificOutput.hookEventName, 'PostToolUse');
+  assert.equal(output.hookSpecificOutput.updatedToolOutput, WITHHELD);
+  assert.equal(output.decision, 'block');
+  assert.match(output.reason, /withheld/);
+  assert.equal(output.continue, false);
+  assert.match(output.stopReason, /withheld/);
 }
 
 test('redacts CallToolResult object', () => {
@@ -53,20 +90,99 @@ test('prints nothing when no PII', () => {
   assert.equal(result.stdout, '');
 });
 
-test('prints nothing for non-JSON stdin', () => {
+test('fails closed for non-JSON stdin', () => {
   const result = runHook('not json at all');
   assert.equal(result.status, 0);
-  assert.equal(result.stdout, '');
+  assertUnknownShapeFailClosed(JSON.parse(result.stdout));
+  assert.ok(result.stderr.includes('not JSON'));
 });
 
-test('returns null when tool_response is missing', () => {
-  assert.equal(run({ tool_name: 'x' }), null);
+test('fails closed when tool_response is missing', () => {
+  assertUnknownShapeFailClosed(run({ tool_name: 'x' }));
 });
 
-test('fails closed when redaction throws', () => {
-  const result = run({ tool_response: 'x' }, { redact: () => { throw new Error('x'); } });
-  assert.equal(result.hookSpecificOutput.hookEventName, 'PostToolUse');
-  assert.equal(result.hookSpecificOutput.updatedToolOutput, WITHHELD);
+test('withheld content-block array keeps every block, its type and its other fields', () => {
+  const input = [
+    { type: 'text', text: PII_YAML, annotations: { audience: ['assistant'] } },
+    { type: 'text', text: 'second jane.doe@example.com' },
+  ];
+  const output = run({ tool_response: input }, { redact: failingRedact });
+  const withheld = output.hookSpecificOutput.updatedToolOutput;
+  assert.deepEqual(skeleton(withheld), skeleton(input));
+  assert.deepEqual(describeShape(withheld)['array(2)'].type, describeShape(input)['array(2)'].type);
+  for (const block of withheld) {
+    assert.equal(block.type, 'text');
+    assert.equal(block.text, WITHHELD);
+  }
+  assert.deepEqual(withheld[0].annotations, { audience: ['assistant'] });
+  assert.ok(!JSON.stringify(withheld).includes('u-1'));
+  assert.ok(!JSON.stringify(withheld).includes('jane.doe'));
+  assert.equal(output.decision, undefined);
+});
+
+test('withheld output turns a non-text block into a text block of the same position', () => {
+  const input = [{ type: 'text', text: PII_YAML }, { type: 'image', data: 'dS0x', mimeType: 'image/png' }];
+  const withheld = withholdToolResponse(input);
+  assert.equal(withheld.length, 2);
+  assert.deepEqual(withheld[1], { type: 'text', text: WITHHELD });
+  assert.ok(!JSON.stringify(withheld).includes('dS0x'));
+});
+
+test('withheld CallToolResult keeps content and isError but drops data-bearing keys', () => {
+  const input = {
+    content: [{ type: 'text', text: PII_YAML }],
+    structuredContent: { email: 'jane.doe@example.com' },
+    isError: false,
+  };
+  const output = run({ tool_response: input }, { redact: failingRedact });
+  const withheld = output.hookSpecificOutput.updatedToolOutput;
+  assert.deepEqual(withheld, { content: [{ type: 'text', text: WITHHELD }], isError: false });
+});
+
+test('withheld plain string is the WITHHELD message', () => {
+  const output = run({ tool_response: PII_YAML }, { redact: failingRedact });
+  assert.equal(output.hookSpecificOutput.updatedToolOutput, WITHHELD);
+  assert.equal(output.decision, undefined);
+});
+
+test('an unknown tool_response shape fails closed with block, stop and the WITHHELD string', () => {
+  for (const response of [null, 42, { foo: 'jane.doe@example.com' }, [{ text: 'no type' }], ['bare string item']]) {
+    const output = run({ tool_response: response }, { redact: failingRedact });
+    assertUnknownShapeFailClosed(output);
+    assert.ok(!JSON.stringify(output).includes('jane.doe'));
+  }
+});
+
+test('run reports the error name on stderr, never its message', () => {
+  const { value, stderr } = captureStderr(() => run(
+    { tool_response: PII_YAML },
+    { redact: () => { throw new TypeError('secret jane.doe@example.com'); } },
+  ));
+  assert.equal(value.hookSpecificOutput.updatedToolOutput, WITHHELD);
+  assert.ok(stderr.includes('TypeError'));
+  assert.ok(!stderr.includes('jane.doe'));
+});
+
+test('main fails closed when stdin cannot be read, with exactly one JSON write', () => {
+  const { value: chunks } = captureStderr(() => captureMain({ readInput: () => { throw new Error('EAGAIN'); } }));
+  assert.equal(chunks.length, 1);
+  assertUnknownShapeFailClosed(JSON.parse(chunks[0]));
+});
+
+test('main keeps the input shape when redaction fails after stdin was parsed', () => {
+  const { value: chunks } = captureStderr(() => captureMain({
+    readInput: () => hookInput([{ type: 'text', text: PII_YAML }]),
+    redact: failingRedact,
+  }));
+  assert.equal(chunks.length, 1);
+  const withheld = JSON.parse(chunks[0]).hookSpecificOutput.updatedToolOutput;
+  assert.deepEqual(withheld, [{ type: 'text', text: WITHHELD }]);
+});
+
+test('main writes the redacted output in one write', () => {
+  const chunks = captureMain({ readInput: () => hookInput([{ type: 'text', text: PII_YAML }]) });
+  assert.equal(chunks.length, 1);
+  assert.ok(!chunks[0].includes('u-1'));
 });
 
 test('describeShape returns types only', () => {
@@ -100,34 +216,33 @@ test('unwritable shape log does not affect redaction', () => {
   assert.ok(result.stderr.length > 0);
 });
 
-test('hook matcher covers every registration', () => {
+test('hook registration runs the guard-free CLI entry for every Crashlytics tool', () => {
   const hooks = JSON.parse(readFileSync(join(root, 'hooks', 'hooks.json'), 'utf8'));
-  const matcher = new RegExp(hooks.hooks.PostToolUse[0].matcher);
+  const registration = hooks.hooks.PostToolUse[0];
+  assert.equal(registration.hooks[0].command, 'node "${CLAUDE_PLUGIN_ROOT}/scripts/redact-hook-cli.js"');
+  const matcher = new RegExp(registration.matcher);
   assert.ok(matcher.test('mcp__plugin_crashpilot_firebase__crashlytics_get_issue'));
   assert.ok(matcher.test('mcp__firebase__crashlytics_list_events'));
   assert.ok(matcher.test('mcp__plugin_firebase_firebase__crashlytics_batch_get_events'));
   assert.ok(!matcher.test('mcp__firebase__firebase_get_environment'));
 });
 
-test('fails closed when stdin cannot be read', () => {
-  const chunks = [];
-  const originalWrite = process.stdout.write;
-  process.stdout.write = (chunk) => { chunks.push(chunk); return true; };
-  try {
-    main(() => { throw new Error('EAGAIN'); });
-  } finally {
-    process.stdout.write = originalWrite;
-  }
-  const out = JSON.parse(chunks.join(''));
-  assert.equal(out.hookSpecificOutput.updatedToolOutput, WITHHELD);
-});
-
 test('runs when invoked through a symlinked path', () => {
   const link = join(mkdtempSync(join(tmpdir(), 'crashpilot-link-')), 'scripts');
   symlinkSync(join(root, 'scripts'), link);
-  const result = spawnSync(process.execPath, [join(link, 'redact-hook.js')], {
-    input: hookInput(PII_YAML),
-    encoding: 'utf8',
-  });
+  const result = runHook(hookInput(PII_YAML), {}, join(link, 'redact-hook-cli.js'));
   assert.ok(!updatedOutput(result).includes('u-1'));
+});
+
+test('the CLI entry fails closed when the hook module cannot be loaded', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'crashpilot-cli-'));
+  const lonely = join(dir, 'redact-hook-cli.js');
+  copyFileSync(cliPath, lonely);
+  const result = runHook(hookInput(PII_YAML), {}, lonely);
+  assert.equal(result.status, 0);
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.decision, 'block');
+  assert.equal(output.continue, false);
+  assert.equal(typeof output.hookSpecificOutput.updatedToolOutput, 'string');
+  assert.ok(!result.stdout.includes('u-1'));
 });

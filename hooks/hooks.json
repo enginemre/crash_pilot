@@ -3,7 +3,7 @@
   "hooks": {
     "PostToolUse": [
       { "matcher": "mcp__.*crashlytics_.*",
-        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/redact-hook.js\"", "timeout": 30 }] }
+        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/redact-hook-cli.js\"", "timeout": 30 }] }
     ]
   }
 }
