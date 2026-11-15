@@ -1,0 +1,36 @@
+{
+  "project_info": {
+    "project_number": "123456789012",
+    "project_id": "crashpilot-fixture",
+    "storage_bucket": "crashpilot-fixture.appspot.com"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:123456789012:android:aaaa0000000000000002",
+        "android_client_info": {
+          "package_name": "com.example.crashpilot.prod"
+        }
+      },
+      "api_key": [
+        {
+          "current_key": "FAKE_KEY_FOR_TESTS"
+        }
+      ]
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:123456789012:android:aaaa0000000000000003",
+        "android_client_info": {
+          "package_name": "com.example.crashpilot.prod.wear"
+        }
+      },
+      "api_key": [
+        {
+          "current_key": "FAKE_KEY_FOR_TESTS"
+        }
+      ]
+    }
+  ],
+  "configuration_version": "1"
+}
