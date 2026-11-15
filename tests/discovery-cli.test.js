@@ -158,6 +158,20 @@ test('detectors use the Gradle sources they are given instead of re-reading the 
   assert.equal(detectSymbolUpload(root, files, noPlugin).android.crashlyticsPlugin, true);
 });
 
+test('discover() reads the Gradle sources once and every detector uses that map', () => {
+  const root = mkdtempSync(join(tmpdir(), 'crashpilot-discovery-'));
+  let reads = 0;
+  const readSources = () => {
+    reads += 1;
+    return new Map([['app/build.gradle', 'plugins { id("com.android.application") }\nandroid { productFlavors { create("only") { } } }']]);
+  };
+  const json = discover(root, { readSources });
+  assert.equal(reads, 1);
+  assert.deepEqual(json.platforms, ['android']);
+  assert.deepEqual(json.declaredFlavors.map((f) => f.flavor), ['only']);
+  assert.deepEqual(json.symbolUpload.android.crashlyticsPlugin, false);
+});
+
 test('names the discovery step when a failure carries no detector', () => {
   const io = captureIo();
   const status = main([fixture('android-flavors')], { ...io, discover: () => { throw new Error('boom'); } });

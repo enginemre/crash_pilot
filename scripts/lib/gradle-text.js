@@ -160,25 +160,30 @@ function parseFlavorBlocks(body) {
   return flavors;
 }
 
-/** End of the statement starting at `start`: a newline or `;` at parenthesis depth 0, so `f(\n"a"\n)` is one statement. */
-function statementEnd(text, start) {
+/**
+ * End of the statement starting at `start`: a newline or `;` at parenthesis depth 0, so `f(\n"a"\n)` is one statement.
+ * It never runs past `limit` (the next statement of the same kind), which keeps unclosed parentheses linear overall.
+ */
+function statementEnd(text, start, limit) {
   let depth = 0;
-  for (let i = start; i < text.length; i++) {
+  for (let i = start; i < limit; i++) {
     if (text[i] === '(') depth++;
     else if (text[i] === ')') depth--;
     else if ((text[i] === '\n' || text[i] === ';') && depth <= 0) return i;
   }
-  return text.length;
+  return limit;
 }
 
 /** Dimension names written as string literals in `flavorDimensions` / `flavorDimension` statements. */
 export function parseFlavorDimensions(text) {
-  const names = [...text.matchAll(FLAVOR_DIMENSIONS_NAME)].flatMap((match) => {
+  const matches = [...text.matchAll(FLAVOR_DIMENSIONS_NAME)];
+  const names = new Set();
+  matches.forEach((match, i) => {
     const start = match.index + match[0].length;
-    const statement = text.slice(start, statementEnd(text, start));
-    return [...statement.matchAll(STRING_LITERAL)].map((literal) => literal[2]);
+    const statement = text.slice(start, statementEnd(text, start, matches[i + 1]?.index ?? text.length));
+    for (const literal of statement.matchAll(STRING_LITERAL)) names.add(literal[2]);
   });
-  return [...new Set(names)];
+  return [...names];
 }
 
 function headerBuildTypeName(header) {
