@@ -83,6 +83,27 @@ test('the CLI answers stdin above the read cap with the constant-size unknown-sh
   assert.match(result.stderr, /stdin exceeds/);
 });
 
+test('the read cap shrinks with the V8 heap limit and never exceeds 16 MiB', () => {
+  const MiB = 1024 * 1024;
+  assert.equal(stdin.readCapBytes(4192 * MiB), 16 * MiB);
+  assert.equal(stdin.readCapBytes(1600 * MiB), 16 * MiB);
+  assert.equal(stdin.readCapBytes(608 * MiB), Math.floor(544 * MiB / 96));
+  assert.equal(stdin.readCapBytes(352 * MiB), 3 * MiB);
+  assert.equal(stdin.readCapBytes(160 * MiB), 1 * MiB);
+  assert.equal(stdin.readCapBytes(32 * MiB), 0);
+});
+
+test('a small heap limit lowers the cap so an adversarial input is withheld instead of crashing the hook', () => {
+  // About 15 MiB of empty objects: at a 256 MB heap the main thread ran out of memory parsing it.
+  const input = `{"tool_name":"mcp__x__crashlytics_get_issue","tool_response":[${Array(5_000_000).fill('{}').join(',')}]}`;
+  const result = spawnSync(process.execPath, [cliPath], {
+    input, encoding: 'utf8', maxBuffer: 1 << 20, env: { ...process.env, NODE_OPTIONS: '--max-old-space-size=256' },
+  });
+  assert.equal(result.status, 0, result.stderr.slice(-300));
+  assert.ok(result.stdout.length > 0 && result.stdout.length < 1024, `${result.stdout.length} bytes of output`);
+  assertUnknownShape(JSON.parse(result.stdout));
+});
+
 test('withholding a flood of blocks falls back to the unknown shape instead of one block per block', async () => {
   const flood = Array.from({ length: 5000 }, () => ({ type: 't' }));
   const { chunks } = await captureMain({ readInput: () => hookInput(flood), redact: () => { throw new Error('boom'); } });
@@ -222,4 +243,10 @@ test('the CLI exits on its own with the withheld output when stdin never closes'
   assert.equal(code, 0);
   assert.ok(performance.now() - started < 8000);
   assertUnknownShape(JSON.parse(stdout));
+});
+
+test('the worker sends no value back when nothing was masked', async () => {
+  const result = await redactInWorker([{ type: 'text', text: 'NullPointerException at Foo.kt:12' }]);
+  assert.equal(result.count, 0);
+  assert.equal(result.value, undefined);
 });
