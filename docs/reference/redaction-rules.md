@@ -70,10 +70,10 @@ A key is also sensitive when its last token is `token` (`fcmToken`, `pushToken`,
 
 ## Key rules in text
 
-- On a `key: value` or `key=value` pair, on a line or inside `{ … }` breadcrumb parameters, a sensitive or identifier key has its value replaced. Inside `{ … }` the value ends at the next `, <key>:` (or `, <key>=`) or at `}`, so `{ full_name: Jane Example, Esq, method: password }` keeps `method: password` and masks the whole name. Without either terminator in the next 4096 characters, the value runs to the end of the line. On a plain line it runs to the end of the line, so `home_address: 221B Baker St, London` is fully masked.
+- On a `key: value` or `key=value` pair, on a line or inside `{ … }` breadcrumb parameters, a sensitive or identifier key has its value replaced. Inside `{ … }` the value ends at the next `, <key>:` (or `, <key>=`; the key may be quoted, as in inline JSON `,"frame":`) or at `}`, so `{ full_name: Jane Example, Esq, method: password }` keeps `method: password` and masks the whole name. Without either terminator in the next 4096 characters, the value runs to the end of the line. On a plain line it runs to the end of the line, so `home_address: 221B Baker St, London` is fully masked.
 - When a sensitive or identifier key's value is a YAML block header, the header is kept and every following line indented deeper than the key is replaced with `[REDACTED]` (indentation kept). A block header is `|` or `>` followed by an optional indentation digit (1-9) and chomping sign (`+` or `-`) in either order: `|`, `|-`, `>+`, `|2-`, `|-2`. `firebase-tools` emits `|2-` when a value starts with spaces. Blank lines pass through, and the block ends at the first non-blank line that is not indented deeper than the key.
 - A `user:` line (optionally followed by a block header) followed by an indented `id: <value>` line has that `id` value replaced. Only an `id` at the first indentation level of the block is replaced. When the `id` value is itself a block header, its body is masked like a sensitive key's block.
-- Pair scanning is linear in the line length, so a long line cannot make the hook run into its timeout.
+- Pair scanning, the braced-value terminator and the `Basic` rule run in time linear in the line length. Measured on Node 26 for the worst shapes in the tests (colon-hex runs, whitespace-padded or unclosed braces, inline JSON, a long `Basic` token): under 0.5 s per MB. Linear time does not bound arbitrarily large output.
 
 ## Key rules in objects
 

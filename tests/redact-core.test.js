@@ -228,3 +228,23 @@ test('long colon-hex and key-like lines redact in linear time', () => {
     assert.ok(performance.now() - start < 1000, line.slice(0, 12));
   }
 });
+
+test('whitespace-padded braced text redacts in linear time', () => {
+  const line = `{ ${`a: x${' '.repeat(60)}`.repeat(16000)}`;
+  const start = performance.now();
+  redactText(line);
+  assert.ok(performance.now() - start < 1000, `${line.length} chars`);
+});
+
+test('a sensitive value in inline JSON ends at the next quoted key', () => {
+  assert.equal(
+    redactText('message: {"email":"a@b.co","frame":"CartViewModel.kt:142"}').text,
+    `message: {"email":${REDACTED},"frame":"CartViewModel.kt:142"}`,
+  );
+});
+
+test('basic rule is linear on a long lowercase run', () => {
+  const start = performance.now();
+  redactText(`Basic ${'a'.repeat(200000)}`);
+  assert.ok(performance.now() - start < 1000);
+});

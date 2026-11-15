@@ -21,7 +21,9 @@ function passesLuhn(match) {
 export const VALUE_RULES = [
   { name: 'jwt', re: /\beyJ[\w-]+\.eyJ[\w-]+\.[\w-]*/g },
   { name: 'bearer', re: /\bBearer\s+(?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+/-]{8,}=*/g },
-  { name: 'basic', re: /\bBasic\s+(?=[A-Za-z0-9+/]*[a-z][A-Za-z0-9+/]*[A-Z0-9+/])[A-Za-z0-9+/]{8,}={0,2}/g },
+  // A lowercase letter followed later by an uppercase letter, digit, `+` or `/`. The classes in the
+  // lookahead are disjoint, so it cannot backtrack quadratically on a long single-class run.
+  { name: 'basic', re: /\bBasic\s+(?=[A-Z0-9+/]*[a-z]+[A-Z0-9+/])[A-Za-z0-9+/]{8,}={0,2}/g },
   { name: 'google-api-key', re: /\bAIza[0-9A-Za-z_-]{35}(?![\w-])/g },
   { name: 'aws-access-key', re: /\bAKIA[0-9A-Z]{16}\b/g },
   { name: 'email', re: /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g },

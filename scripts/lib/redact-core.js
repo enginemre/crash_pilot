@@ -8,8 +8,9 @@ const VERSION_KEY = /version/i;
 const BLOCK_HEADER = '[|>](?:[1-9][+-]?|[+-][1-9]?)?';
 const USER_HEADER = new RegExp(`^(\\s*(?:-\\s+)?)user\\s*:\\s*(?:${BLOCK_HEADER})?\\s*$`);
 const BLOCK_INDICATOR = new RegExp(`^${BLOCK_HEADER}$`);
-// Inside `{ … }` a value ends at `, <key>:` or at the closing brace.
-const BRACED_VALUE_END = /,\s*[A-Za-z_][\w.-]*\s*[:=]|\s*\}/;
+// Inside `{ … }` a value ends at `, <key>:` (the key may be quoted, as in inline JSON) or at `}`.
+// No `\s*` before `}`: the caller trims, and a leading `\s*` backtracks over every whitespace run.
+const BRACED_VALUE_END = /,\s*["']?[A-Za-z_][\w.-]*["']?\s*[:=]|\}/;
 const BRACED_SEARCH_WINDOW = 4096;
 const ID_LINE = /^(\s*id\s*:\s*)(\S.*?)(\s*)$/;
 
