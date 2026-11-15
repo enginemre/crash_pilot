@@ -172,6 +172,7 @@ Limits:
 | `android.mappingFileUploadEnabled` | `"true"`, `"false"` or `"unset"` | Value of `mappingFileUploadEnabled`. |
 | `ios` | object or null | `null` when no Xcode project settings are detected. |
 | `ios.debugInformationFormats` | string[] | `DEBUG_INFORMATION_FORMAT` values, for example `dwarf-with-dsym`. |
+| `ios.debugInformationFormatsByConfig` | object[] | `DEBUG_INFORMATION_FORMAT` per build configuration and owner; see [iOS build configurations](#ios-build-configurations). |
 | `ios.crashlyticsRunScript` | boolean | A Crashlytics upload marker was found; see [iOS run script](#ios-run-script). |
 | `ios.runScriptSource` | string or null | POSIX path, relative to `root`, of the first file holding the marker: a `project.pbxproj` or a script it runs. `null` when `crashlyticsRunScript` is `false`. |
 
@@ -190,13 +191,37 @@ Limits on referenced scripts:
 - A path that contains another variable or a glob (`$`, `{`, `}`, `*`, `?`, `[`, `]`) is skipped, as is a `shellScript` value that cannot be parsed.
 - Scripts are followed one level deep. A script that a referenced script calls is not read.
 
+### iOS build configurations
+
+Each `project.pbxproj` is parsed as a whole, and every `XCBuildConfiguration` object gives one entry:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `pbxproj` | string | POSIX path of the `project.pbxproj`, relative to `root`. |
+| `ownerKind` | `"project"`, `"target"` or null | Owner of the `XCConfigurationList` that lists the configuration. `PBXProject` is `"project"`; `PBXNativeTarget`, `PBXAggregateTarget` and `PBXLegacyTarget` are `"target"`. |
+| `ownerName` | string or null | Name from the list's comment, `/* Build configuration list for PBXNativeTarget "<name>" */`. |
+| `configuration` | string | The object's own `name`, which Xcode writes after its `buildSettings` block. Quoted names keep their spaces (`App Store`). |
+| `value` | string or null | `DEBUG_INFORMATION_FORMAT` from the object's own `buildSettings`. |
+| `line` | number or null | 1-based line of that setting in the `project.pbxproj`; `null` when `value` is `null`. |
+
+`value: null` means the configuration does not set it, so it inherits from the project-level configuration of the same name (or Xcode default). A `.xcconfig` named by `baseConfigurationReference` can also supply the value; discovery does not read it.
+
+`ownerKind` and `ownerName` are `null` when no `XCConfigurationList` lists the object, or its comment is missing or names another owner type.
+
+Entries are sorted by `pbxproj`, then `ownerKind` (`project`, `target`, then `null`), `ownerName`, and `configuration`.
+
+Limits:
+- Conditional variants such as `"DEBUG_INFORMATION_FORMAT[sdk=iphoneos*]"` are not reported. Only the plain key sets `value`.
+- A configuration whose `name` or value is not a plain string gets no entry.
+- A `project.pbxproj` that cannot be parsed, for example one cut off at the 2 MiB read limit or with unbalanced braces, contributes no entries. `debugInformationFormats` still lists its values.
+
 `mappingFileUploadEnabled: "unset"` means the project does not set it, so the Crashlytics Gradle plugin default applies: the mapping upload is enabled for minified build types.
 
 ## Detection scope
 
 - `testStack` and `symbolUpload` come from static text scans of Gradle and `project.pbxproj` files, plus the scripts a `project.pbxproj` run script references. They are advisory.
 - Comments are stripped, and assignments inside `debug {` or `getByName("debug")` blocks are ignored.
-- Other build-type, flavor or module scoping is not resolved.
+- `ios.debugInformationFormatsByConfig` is scoped to each build configuration and owner. Other build-type, flavor or module scoping is not resolved.
 - Files are read up to 2 MiB each.
 
 ## `config`

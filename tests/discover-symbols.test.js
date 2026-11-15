@@ -66,6 +66,7 @@ test('ios formats are distinct, sorted, and script detected via upload-symbols',
   });
   assert.deepEqual(ios, {
     debugInformationFormats: ['dwarf', 'dwarf-with-dsym'],
+    debugInformationFormatsByConfig: [],
     crashlyticsRunScript: true,
     runScriptSource: 'B.xcodeproj/project.pbxproj',
   });
@@ -140,6 +141,14 @@ test('array-form shellScript calling an external script with a case-mismatched d
   const { ios } = detectFixture('ios-env-plists');
   assert.deepEqual(ios, {
     debugInformationFormats: ['dwarf-with-dsym'],
+    debugInformationFormatsByConfig: [{
+      pbxproj: 'App.xcodeproj/project.pbxproj',
+      ownerKind: null,
+      ownerName: null,
+      configuration: 'Release',
+      value: 'dwarf-with-dsym',
+      line: 34,
+    }],
     crashlyticsRunScript: true,
     runScriptSource: 'Scripts/upload-dsyms.sh',
   });
@@ -215,4 +224,72 @@ test('a script outside the walked files is not read', (t) => {
     'Pods/dsym.sh': 'upload-symbols\n',
   });
   assert.equal(ios.crashlyticsRunScript, false);
+});
+
+const CONFIGS_PBX = 'App.xcodeproj/project.pbxproj';
+
+function byConfig(pbxproj, ownerKind, configuration, value, line) {
+  return { pbxproj, ownerKind, ownerName: ownerKind ? 'App' : null, configuration, value, line };
+}
+
+test('each DEBUG_INFORMATION_FORMAT is attributed to its own configuration and owner', () => {
+  const { ios } = detectFixture('ios-build-configs');
+  assert.deepEqual(ios.debugInformationFormatsByConfig, [
+    byConfig(CONFIGS_PBX, 'project', 'App Store', 'dwarf-with-dsym', 93),
+    byConfig(CONFIGS_PBX, 'project', 'Debug', 'dwarf', 55),
+    byConfig(CONFIGS_PBX, 'project', 'Release', 'dwarf-with-dsym', 63),
+    byConfig(CONFIGS_PBX, 'project', 'Staging', 'dwarf', 72),
+    byConfig(CONFIGS_PBX, 'target', 'Debug', 'dwarf-with-dsym', 79),
+    byConfig(CONFIGS_PBX, 'target', 'Release', null, null),
+    byConfig(CONFIGS_PBX, 'target', 'Staging', 'dwarf-with-dsym', 86),
+  ]);
+  assert.deepEqual(ios.debugInformationFormats, ['dwarf', 'dwarf-with-dsym']);
+});
+
+test('dwarf lines that follow a Release object are not attributed to Release', () => {
+  const { ios } = detectFixture('ios-build-configs');
+  const dwarf = ios.debugInformationFormatsByConfig.filter((entry) => entry.value === 'dwarf');
+  assert.deepEqual(dwarf.map((entry) => [entry.ownerKind, entry.configuration]), [['project', 'Debug'], ['project', 'Staging']]);
+});
+
+function configObject(id, name, settings) {
+  return `\t\t${id} /* ${name} */ = {\n\t\t\tisa = XCBuildConfiguration;\n`
+    + `\t\t\tbuildSettings = {\n${settings}\t\t\t};\n\t\t\tname = ${name};\n\t\t};\n`;
+}
+
+function pbxWithObjects(objects) {
+  return `// !$*UTF8*$!\n{\n\tobjects = {\n${objects}\t};\n}\n`;
+}
+
+test('a configuration without a configuration list has a null owner', (t) => {
+  const { ios } = detectTree(t, {
+    [PBX]: pbxWithObjects(configObject('E1', 'Release', '\t\t\t\tDEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";\n')),
+  });
+  assert.deepEqual(ios.debugInformationFormatsByConfig, [byConfig(PBX, null, 'Release', 'dwarf-with-dsym', 7)]);
+});
+
+test('a quoted configuration name keeps its space', (t) => {
+  const { ios } = detectTree(t, {
+    [PBX]: pbxWithObjects(configObject('E1', '"Ad Hoc"', '\t\t\t\tDEBUG_INFORMATION_FORMAT = dwarf;\n')),
+  });
+  assert.equal(ios.debugInformationFormatsByConfig[0].configuration, 'Ad Hoc');
+});
+
+test('an unbalanced or truncated pbxproj yields no per-configuration entries', (t) => {
+  const whole = pbxWithObjects(configObject('E1', 'Release', '\t\t\t\tDEBUG_INFORMATION_FORMAT = dwarf;\n'));
+  const { ios } = detectTree(t, { [PBX]: whole.slice(0, whole.indexOf('name = Release')) });
+  assert.deepEqual(ios.debugInformationFormatsByConfig, []);
+  assert.deepEqual(ios.debugInformationFormats, ['dwarf']);
+});
+
+test('per-configuration entries are sorted by pbxproj path first', (t) => {
+  const release = configObject('E1', 'Release', '\t\t\t\tDEBUG_INFORMATION_FORMAT = dwarf;\n');
+  const { ios } = detectTree(t, {
+    'b/B.xcodeproj/project.pbxproj': pbxWithObjects(release),
+    'a/A.xcodeproj/project.pbxproj': pbxWithObjects(release),
+  });
+  assert.deepEqual(ios.debugInformationFormatsByConfig.map((entry) => entry.pbxproj), [
+    'a/A.xcodeproj/project.pbxproj',
+    'b/B.xcodeproj/project.pbxproj',
+  ]);
 });

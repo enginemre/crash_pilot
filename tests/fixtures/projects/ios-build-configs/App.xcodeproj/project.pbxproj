@@ -1,0 +1,124 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 60;
+	objects = {
+
+/* Begin PBXNativeTarget section */
+		DDDD00000000000000000010 /* App */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = DDDD00000000000000000031 /* Build configuration list for PBXNativeTarget "App" */;
+			buildPhases = (
+				DDDD00000000000000000020 /* Generate Config */,
+			);
+			name = App;
+			productName = App;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		DDDD00000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			buildConfigurationList = DDDD00000000000000000030 /* Build configuration list for PBXProject "App" */;
+			compatibilityVersion = "Xcode 14.0";
+			mainGroup = DDDD00000000000000000002;
+			targets = (
+				DDDD00000000000000000010 /* App */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		DDDD00000000000000000020 /* Generate Config */ = {
+			isa = PBXShellScriptBuildPhase;
+			name = "Generate Config";
+			shellPath = /bin/sh;
+			shellScript = "echo \"{\" > \"${DERIVED_FILE_DIR}/config.json\"\nname = Release;\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		DDDD00000000000000000040 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"DEBUG_INFORMATION_FORMAT[sdk=iphonesimulator*]" = dwarf;
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.crashpilot;
+			};
+			name = Release;
+		};
+		DDDD00000000000000000041 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ONLY_ACTIVE_ARCH = YES;
+			};
+			name = Debug;
+		};
+		DDDD00000000000000000042 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				/* a stray comment: name = Debug; { */
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		DDDD00000000000000000043 /* Staging */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEBUG_INFORMATION_FORMAT = dwarf;
+			};
+			name = Staging;
+		};
+		DDDD00000000000000000044 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+			};
+			name = Debug;
+		};
+		DDDD00000000000000000045 /* Staging */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+			};
+			name = Staging;
+		};
+		DDDD00000000000000000046 /* App Store */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+			};
+			name = "App Store";
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		DDDD00000000000000000030 /* Build configuration list for PBXProject "App" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DDDD00000000000000000041 /* Debug */,
+				DDDD00000000000000000042 /* Release */,
+				DDDD00000000000000000043 /* Staging */,
+				DDDD00000000000000000046 /* App Store */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		DDDD00000000000000000031 /* Build configuration list for PBXNativeTarget "App" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DDDD00000000000000000044 /* Debug */,
+				DDDD00000000000000000040 /* Release */,
+				DDDD00000000000000000045 /* Staging */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = DDDD00000000000000000001 /* Project object */;
+}

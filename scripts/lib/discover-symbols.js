@@ -2,6 +2,7 @@ import { posix } from 'node:path';
 import { readCapped } from './read-capped.js';
 import { removeDebugBlocks, stripGradleComments } from './gradle-text.js';
 import { findRunScriptSource } from './ios-run-script.js';
+import { compareConfigEntries, listDebugFormatsByConfig } from './ios-build-configs.js';
 
 const GRADLE_FILES = ['build.gradle', 'build.gradle.kts'];
 const PLUGIN_MARKERS = ['com.google.firebase.crashlytics', 'libs.plugins.firebase.crashlytics'];
@@ -51,9 +52,11 @@ function detectIos(root, files) {
   if (paths.length === 0) return null;
   const projects = readAll(root, paths).map((content, i) => ({ path: paths[i], content }));
   const formats = new Set(projects.flatMap((project) => extractDebugFormats(project.content)));
+  const byConfig = projects.flatMap((project) => listDebugFormatsByConfig(project.path, project.content));
   const runScriptSource = findRunScriptSource(root, projects, files);
   return {
     debugInformationFormats: [...formats].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    debugInformationFormatsByConfig: byConfig.sort(compareConfigEntries),
     crashlyticsRunScript: runScriptSource !== null,
     runScriptSource,
   };

@@ -1,5 +1,6 @@
 import { posix } from 'node:path';
 import { readCapped } from './read-capped.js';
+import { unescapePbxString } from './pbxproj.js';
 
 // `Crashlytics/run` covers CocoaPods (FirebaseCrashlytics/run) and SwiftPM (firebase-ios-sdk/Crashlytics/run).
 const RUN_SCRIPT_MARKERS = ['Crashlytics/run', 'upload-symbols'];
@@ -9,14 +10,9 @@ const ARRAY_ITEM = /\s*"((?:[^"\\]|\\.)*)"\s*,?/y;
 const ARRAY_END = /\s*\)/y;
 const SCRIPT_REF = /\$(?:\{(?:SRCROOT|PROJECT_DIR)\}|SRCROOT|PROJECT_DIR)\/([^\s"'`;|&<>()\\]+)/g;
 const UNSURE_PATH = /[$*?[\]{}]/;
-const ESCAPES = { n: '\n', t: '\t' };
 
 export function hasRunScriptMarker(text) {
   return RUN_SCRIPT_MARKERS.some((marker) => text.includes(marker));
-}
-
-function unescapePbxString(text) {
-  return text.replace(/\\([\s\S])/g, (_, char) => ESCAPES[char] ?? char);
 }
 
 function readStickyMatch(pattern, content, index) {
