@@ -1,12 +1,13 @@
 import { posix } from 'node:path';
 import { readCapped } from './read-capped.js';
+import { normalizeCatalogEntries, stripGradleComments } from './gradle-text.js';
 
 const ANDROID_BUILD_FILES = ['build.gradle', 'build.gradle.kts', 'libs.versions.toml'];
 const TEST_SOURCE_SET = /^(?:(.+)\/)?src\/((?:test|androidTest)[^/]*)\//;
 const XCTEST_SWIFT = /^\s*(?:@testable\s+)?import\s+XCTest\b/m;
 const SWIFT_TESTING = /^\s*(?:@testable\s+)?import\s+Testing\b/m;
 
-const FRAMEWORK_MARKERS = { junit4: 'junit:junit', junit5: 'org.junit.jupiter', kotest: 'io.kotest' };
+const FRAMEWORK_MARKERS = { junit4: 'junit:junit', junit5: ['org.junit.jupiter', 'junit-bom'], kotest: 'io.kotest' };
 const MOCKING_MARKERS = { mockk: 'io.mockk', mockito: 'org.mockito' };
 const LIBRARY_MARKERS = {
   turbine: 'app.cash.turbine',
@@ -20,11 +21,16 @@ function sortedUnique(values) {
 }
 
 function matchingKeys(markers, text) {
-  return Object.keys(markers).filter((key) => text.includes(markers[key]));
+  return Object.keys(markers).filter((key) => [markers[key]].flat().some((marker) => text.includes(marker)));
+}
+
+function readBuildFile(root, file) {
+  const content = readCapped(root, file) ?? '';
+  return file.endsWith('.toml') ? normalizeCatalogEntries(content) : stripGradleComments(content);
 }
 
 function readAll(root, files) {
-  return files.map((file) => readCapped(root, file) ?? '').join('\n');
+  return files.map((file) => readBuildFile(root, file)).join('\n');
 }
 
 function findTestSourceSets(files) {

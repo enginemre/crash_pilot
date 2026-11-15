@@ -70,3 +70,38 @@ test('ios formats are distinct, sorted, and script detected via upload-symbols',
 test('empty project yields null platforms', (t) => {
   assert.deepEqual(detectTree(t, { 'README.md': 'x' }), { android: null, ios: null });
 });
+
+test('minify only inside a debug block is ignored', (t) => {
+  const { android } = detectTree(t, {
+    'app/build.gradle.kts': 'buildTypes {\n  debug {\n    isMinifyEnabled = true\n  }\n  getByName("debug") { isMinifyEnabled = true }\n  release { isMinifyEnabled = false }\n}\n',
+  });
+  assert.equal(android.minifyEnabled, false);
+});
+
+test('commented-out minify is ignored', (t) => {
+  const { android } = detectTree(t, {
+    'app/build.gradle.kts': '// isMinifyEnabled = true\n/* minifyEnabled true */\n',
+  });
+  assert.equal(android.minifyEnabled, false);
+});
+
+test('mapping upload disabled only in debug block stays unset', (t) => {
+  const { android } = detectTree(t, {
+    'app/build.gradle.kts': 'buildTypes { debug { configure<CrashlyticsExtension> { mappingFileUploadEnabled = false } } }\n',
+  });
+  assert.equal(android.mappingFileUploadEnabled, 'unset');
+});
+
+test('URL strings with // do not break detection', (t) => {
+  const { android } = detectTree(t, {
+    'app/build.gradle.kts': 'val u = "https://example.com/x" ; isMinifyEnabled = true\n',
+  });
+  assert.equal(android.minifyEnabled, true);
+});
+
+test('root plugin with apply false does not count', (t) => {
+  const root = { 'build.gradle.kts': 'plugins { id("com.google.firebase.crashlytics") version "3.0.2" apply false }\n' };
+  assert.equal(detectTree(t, root).android.crashlyticsPlugin, false);
+  const withApp = { ...root, 'app/build.gradle.kts': 'plugins { id("com.google.firebase.crashlytics") }\n' };
+  assert.equal(detectTree(t, withApp).android.crashlyticsPlugin, true);
+});

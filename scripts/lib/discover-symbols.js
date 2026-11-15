@@ -1,5 +1,6 @@
 import { posix } from 'node:path';
 import { readCapped } from './read-capped.js';
+import { removeDebugBlocks, stripGradleComments } from './gradle-text.js';
 
 const GRADLE_FILES = ['build.gradle', 'build.gradle.kts'];
 const PLUGIN_MARKERS = ['com.google.firebase.crashlytics', 'libs.plugins.firebase.crashlytics'];
@@ -13,6 +14,16 @@ function readAll(root, files) {
   return files.map((file) => readCapped(root, file) ?? '');
 }
 
+function readGradle(root, files) {
+  return readAll(root, files).map(stripGradleComments);
+}
+
+function appliesCrashlytics(content) {
+  return content.split('\n').some((line) => (
+    PLUGIN_MARKERS.some((marker) => line.includes(marker)) && !/\bapply\s+false\b/.test(line)
+  ));
+}
+
 function resolveMappingUpload(contents) {
   if (contents.some((c) => MAPPING_TRUE.test(c))) return 'true';
   if (contents.some((c) => MAPPING_FALSE.test(c))) return 'false';
@@ -22,11 +33,12 @@ function resolveMappingUpload(contents) {
 function detectAndroid(root, files) {
   const gradleFiles = files.filter((file) => GRADLE_FILES.includes(posix.basename(file)));
   if (gradleFiles.length === 0) return null;
-  const contents = readAll(root, gradleFiles);
+  const contents = readGradle(root, gradleFiles);
+  const releaseContents = contents.map(removeDebugBlocks);
   return {
-    crashlyticsPlugin: contents.some((c) => PLUGIN_MARKERS.some((marker) => c.includes(marker))),
-    minifyEnabled: contents.some((c) => MINIFY_ENABLED.test(c)),
-    mappingFileUploadEnabled: resolveMappingUpload(contents),
+    crashlyticsPlugin: contents.some(appliesCrashlytics),
+    minifyEnabled: releaseContents.some((c) => MINIFY_ENABLED.test(c)),
+    mappingFileUploadEnabled: resolveMappingUpload(releaseContents),
   };
 }
 

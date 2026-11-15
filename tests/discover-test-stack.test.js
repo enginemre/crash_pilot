@@ -76,3 +76,23 @@ test('ios detects XCTest in .m files and ignores non-test directories', (t) => {
 test('empty project yields null platforms', (t) => {
   assert.deepEqual(detectTree(t, { 'README.md': 'x' }), { android: null, ios: null });
 });
+
+test('catalog group/name entries and junit-bom are normalised', (t) => {
+  const { android } = detectTree(t, {
+    'gradle/libs.versions.toml': [
+      '[libraries]',
+      'junit = { group = "junit", name = "junit", version.ref = "junit" }',
+      'mockk = { name = "mockk", group = "io.mockk", version = "1" }',
+      'junit-bom = { module = "org.junit:junit-bom", version = "5.10.0" }',
+    ].join('\n'),
+  });
+  assert.deepEqual(android.frameworks, ['junit4', 'junit5']);
+  assert.deepEqual(android.mocking, ['mockk']);
+});
+
+test('commented-out dependencies are ignored', (t) => {
+  const { android } = detectTree(t, {
+    'app/build.gradle.kts': '// testImplementation("io.mockk:mockk:1")\n',
+  });
+  assert.deepEqual(android.mocking, []);
+});
