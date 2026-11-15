@@ -97,7 +97,7 @@ On any failure the hook replaces the output with the `WITHHELD` message, `[Crash
 | Case | `updatedToolOutput` |
 | --- | --- |
 | Redaction throws, `tool_response` is a string | The `WITHHELD` string. |
-| Redaction throws, `tool_response` is an array of content blocks | The same array. Every `type: "text"` block keeps its other fields and gets `text: WITHHELD`. Any other block becomes `{ "type": "text", "text": WITHHELD }`, so the array length is unchanged. |
+| Redaction throws, `tool_response` is an array of content blocks | An array of the same length in which every block is exactly `{ "type": "text", "text": WITHHELD }`. No original field is kept: `_meta`, `annotations` and other optional fields can carry the same data. |
 | Redaction throws, `tool_response` is `{ "content": [blocks] }` | `{ "content": [withheld blocks] }`, plus `isError` when it is a boolean. Other keys, such as `structuredContent`, are dropped because they can carry the same data. |
 | Unknown shape: stdin cannot be read, stdin is not JSON, `tool_response` is missing, or it is none of the shapes above | No same-shape value can be built. The hook writes the `WITHHELD` string as `updatedToolOutput`, plus `decision: "block"` with the message as `reason`, and `continue: false` with a `stopReason`. |
 | The hook module cannot be loaded | `scripts/redact-hook-cli.js` writes the unknown-shape output itself. |

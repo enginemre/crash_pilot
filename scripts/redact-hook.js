@@ -32,12 +32,13 @@ export function unknownShapeOutput() {
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isContentBlock = (value) => isObject(value) && typeof value.type === 'string';
 
-function withholdBlock(block) {
-  return block.type === 'text' ? { ...block, text: WITHHELD } : { type: 'text', text: WITHHELD };
+// No original field survives: `_meta`, `annotations` and the like can carry the same data.
+function withholdBlock() {
+  return { type: 'text', text: WITHHELD };
 }
 
 function withholdBlocks(blocks) {
-  return Array.isArray(blocks) && blocks.every(isContentBlock) ? blocks.map(withholdBlock) : undefined;
+  return Array.isArray(blocks) && blocks.every(isContentBlock) ? blocks.map(() => withholdBlock()) : undefined;
 }
 
 function withholdCallToolResult(result) {

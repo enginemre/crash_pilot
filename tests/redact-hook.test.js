@@ -46,16 +46,6 @@ function captureStderr(fn) {
   }
 }
 
-// Shape without string lengths: the withheld text is shorter than the original.
-function skeleton(value) {
-  if (typeof value === 'string') return 'string';
-  if (Array.isArray(value)) return value.map(skeleton);
-  if (value !== null && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, k === 'type' ? v : skeleton(v)]));
-  }
-  return value === null ? 'null' : typeof value;
-}
-
 function assertUnknownShapeFailClosed(output) {
   assert.equal(output.hookSpecificOutput.hookEventName, 'PostToolUse');
   assert.equal(output.hookSpecificOutput.updatedToolOutput, WITHHELD);
@@ -101,23 +91,25 @@ test('fails closed when tool_response is missing', () => {
   assertUnknownShapeFailClosed(run({ tool_name: 'x' }));
 });
 
-test('withheld content-block array keeps every block, its type and its other fields', () => {
+test('withheld content-block array keeps every block as a bare text block', () => {
   const input = [
     { type: 'text', text: PII_YAML, annotations: { audience: ['assistant'] } },
     { type: 'text', text: 'second jane.doe@example.com' },
   ];
   const output = run({ tool_response: input }, { redact: failingRedact });
   const withheld = output.hookSpecificOutput.updatedToolOutput;
-  assert.deepEqual(skeleton(withheld), skeleton(input));
+  assert.deepEqual(withheld, [{ type: 'text', text: WITHHELD }, { type: 'text', text: WITHHELD }]);
   assert.deepEqual(describeShape(withheld)['array(2)'].type, describeShape(input)['array(2)'].type);
-  for (const block of withheld) {
-    assert.equal(block.type, 'text');
-    assert.equal(block.text, WITHHELD);
-  }
-  assert.deepEqual(withheld[0].annotations, { audience: ['assistant'] });
-  assert.ok(!JSON.stringify(withheld).includes('u-1'));
-  assert.ok(!JSON.stringify(withheld).includes('jane.doe'));
   assert.equal(output.decision, undefined);
+});
+
+test('withheld blocks never carry original fields such as _meta', () => {
+  const input = [{ type: 'text', text: 'email: a@b.co', _meta: { email: 'leak@example.com' }, annotations: { note: 'leak-note' } }];
+  const output = run({ tool_response: input }, { redact: failingRedact });
+  const serialised = JSON.stringify(output);
+  for (const original of ['a@b.co', 'leak@example.com', 'leak-note', '_meta', 'annotations']) {
+    assert.ok(!serialised.includes(original), original);
+  }
 });
 
 test('withheld output turns a non-text block into a text block of the same position', () => {
