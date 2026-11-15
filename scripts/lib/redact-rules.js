@@ -7,6 +7,17 @@ const hextet = '[0-9a-f]{1,4}';
 const countDigits = (s) => s.replace(/\D/g, '').length;
 const inRange = (n, min, max) => n >= min && n <= max;
 
+function passesLuhn(match) {
+  const digits = match.replace(/\D/g, '');
+  let sum = 0;
+  for (let i = 0; i < digits.length; i++) {
+    let d = Number(digits[digits.length - 1 - i]);
+    if (i % 2 === 1) d = d * 2 > 9 ? d * 2 - 9 : d * 2;
+    sum += d;
+  }
+  return sum % 10 === 0;
+}
+
 export const VALUE_RULES = [
   { name: 'jwt', re: /\beyJ[\w-]+\.eyJ[\w-]+\.[\w-]*/g },
   { name: 'bearer', re: /\bBearer\s+(?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+/-]{8,}=*/g },
@@ -15,9 +26,16 @@ export const VALUE_RULES = [
   { name: 'aws-access-key', re: /\bAKIA[0-9A-Z]{16}\b/g },
   { name: 'email', re: /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g },
   {
+    // Grouped 4-4-4-4 or 4-6-5, or 15-16 contiguous digits with a card prefix; Luhn-checked.
+    name: 'card-number',
+    re: /(?<![\w.:/+-])(?:\d{4} \d{4} \d{4} \d{4}|\d{4}-\d{4}-\d{4}-\d{4}|\d{4} \d{6} \d{5}|\d{4}-\d{6}-\d{5}|[3-6]\d{14,15})(?![\w:/]|[.-]\d)/g,
+    accept: passesLuhn,
+    skipInVersionKeys: true,
+  },
+  {
     name: 'ipv6',
     re: new RegExp(
-      `(?<![\\w:])(?:(?:${hextet}:){7}${hextet}|(?=[0-9a-f:]*\\d)(?:${hextet}(?::${hextet}){0,6})?::(?:${hextet}(?::${hextet}){0,6})?)(?![\\w:])`,
+      `(?<![\\w:])(?:(?:${hextet}:){7}${hextet}|(?=[0-9a-f:]{0,38}\\d)(?:${hextet}(?::${hextet}){0,6})?::(?:${hextet}(?::${hextet}){0,6})?)(?![\\w:])`,
       'gi',
     ),
   },
@@ -48,12 +66,18 @@ const SENSITIVE_NAMES = [
   'auth_token', 'authorization', 'auth_header', 'access_token', 'refresh_token', 'id_token', 'api_key',
   'ssn', 'iban', 'card_number', 'cvv',
   'home_address', 'ip_address', 'street_address',
-  'first_name', 'last_name', 'full_name', 'user_name', 'username',
+  'shipping_address', 'billing_address', 'delivery_address', 'postal_address', 'mailing_address',
+  'first_name', 'last_name', 'full_name', 'user_name', 'username', 'surname',
+  'user_id', 'cookie',
   'birth_date', 'dob',
 ].map((name) => name.split('_'));
 
 // Sensitive wherever they appear in the key.
 const ANYWHERE_NAMES = ['password', 'passwd', 'secret', 'private_key'].map((name) => name.split('_'));
+
+// Sensitive only as the whole key, and only when the value is not a memory address.
+const WHOLE_KEY_NAMES = ['address'];
+const MEMORY_ADDRESS = /^['"]?(?:0x[0-9a-f]+|\d+)['"]?$/i;
 
 export const IDENTIFIER_KEYS = ['installationUuid', 'sessionId', 'firebaseInstallationId'];
 
@@ -93,4 +117,14 @@ const IDENTIFIER_TOKENS = IDENTIFIER_KEYS.map((k) => tokenizeKey(k).join('_'));
 export function isIdentifierKey(key) {
   if (typeof key !== 'string') return false;
   return IDENTIFIER_TOKENS.includes(tokenizeKey(key).join('_'));
+}
+
+function isWholeKeySensitive(key, value) {
+  if (typeof key !== 'string' || !WHOLE_KEY_NAMES.includes(tokenizeKey(key).join('_'))) return false;
+  return !MEMORY_ADDRESS.test(String(value).trim());
+}
+
+/** True when the value under this key must be masked: a sensitive or identifier key, or a whole-key match. */
+export function isRedactablePair(key, value) {
+  return isSensitiveKey(key) || isIdentifierKey(key) || isWholeKeySensitive(key, value);
 }

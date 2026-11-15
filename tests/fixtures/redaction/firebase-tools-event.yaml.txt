@@ -1,0 +1,25 @@
+- name: |
+    projects/123456789012/apps/1:123456789012:android:0a1b2c3d4e5f6a7b/events/67A3B2C1000000011B2C3D4E5F607182
+  platform: |
+    android
+  eventTime: |
+    '2025-10-30T06:56:43.147Z'
+  issue: |
+    id: 5f2c9a7d3e1b4c6a8f0e2d4b6a8c0e1f
+    errorType: FATAL
+  user: |
+    id: |2-
+        synthetic-user-4711
+      second-user-line
+  customKeys: |
+    auth_token: |2-
+        tok-first-line
+      secret-two
+    shipping_address: 1 Synthetic Way, Testville
+    user_tier: gold
+    screen: checkout
+  breadcrumbs: '[2025-10-30T06:56:40.000Z] profile_saved { full_name: Jane Q. Example, Esq, method: password }'
+  logs: '[2025-10-30T06:56:41.000Z] paid with 4111 1111 1111 1111 at checkout'
+  exceptions: |-
+    java.lang.IllegalStateException: cart empty
+    at com.example.checkout.CartViewModel.applyCoupon (CartViewModel.kt:142)

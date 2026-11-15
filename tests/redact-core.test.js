@@ -30,6 +30,24 @@ const PII_SAMPLES = [
   ['AKIAIOSFODNN7EXAMPLE', 'AKIAIOSFODNN7EXAMPLE'],
   ['installationUuid: 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed', '1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed'],
   ['sessionId: 64F5A1B2C3D4', '64F5A1B2C3D4'],
+  ['address: 12 Baker Street, London', 'Baker'],
+  ['shipping_address: 1 Synthetic Way, Testville', 'Synthetic'],
+  ['billingAddress: 1 Synthetic Way', 'Synthetic'],
+  ['delivery_address: 1 Synthetic Way', 'Synthetic'],
+  ['postalAddress: 1 Synthetic Way', 'Synthetic'],
+  ['mailing_address: 1 Synthetic Way', 'Synthetic'],
+  ['userId: u-4711', 'u-4711'],
+  ['user_id: u-4711', 'u-4711'],
+  ['surname: Example', 'Example'],
+  ['cookie: SID=abcdef0123456789abcdef', 'abcdef0123456789abcdef'],
+  ['Set-Cookie: SID=abcdef0123456789abcdef; Path=/', 'abcdef0123456789abcdef'],
+  ['paid with 4111 1111 1111 1111 at checkout', '4111 1111 1111 1111'],
+  ['card 4111-1111-1111-1111 declined', '4111-1111-1111-1111'],
+  ['card 4111111111111111 declined', '4111111111111111'],
+  ['card 5555555555554444 declined', '5555555555554444'],
+  ['amex 378282246310005 declined', '378282246310005'],
+  ['amex 3782 822463 10005 declined', '3782 822463 10005'],
+  ['card 6011 1111 1111 1117 declined', '6011 1111 1111 1117'],
 ];
 
 const EVIDENCE = [
@@ -57,6 +75,19 @@ const EVIDENCE = [
   'phone_model: SM-G991B',
   'email_verified: true',
   'auth_token_expiry: 2025-10-30T06:56:43Z',
+  'address_book_count: 3',
+  'address: 0x0000000104a3c2f8',
+  'address: 4371234567',
+  "address: '4371234567'",
+  'cookie_consent: true',
+  'userIdHash: present',
+  'eventTimeMs: 1730271403147',
+  'timestampNanos: 1730271403147123456',
+  'buildNumber: 1234567890123456',
+  'luhn fails 4111 1111 1111 1112 here',
+  'offset 4111111111111112 not luhn',
+  'checksum: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
+  'buildUuid: 1B9D6BCD-BBFD-4B2D-9B5D-AB8DFBBD4BED',
 ];
 
 test('redacts every PII sample', () => {
@@ -137,4 +168,63 @@ test('email rule is linear on long word runs', () => {
   const start = performance.now();
   redactText('a'.repeat(100000));
   assert.ok(performance.now() - start < 500);
+});
+
+test('redacts block bodies whose header has an indentation indicator', () => {
+  for (const header of ['|2-', '|-2', '|2', '>+', '>1-']) {
+    const { text } = redactText(`customKeys: |\n    auth_token: ${header}\n        tok-first-line\n      secret-two\n    user_tier: gold\n`);
+    assert.ok(!text.includes('tok-first-line'), header);
+    assert.ok(!text.includes('secret-two'), header);
+    assert.ok(text.includes(`auth_token: ${header}`), header);
+    assert.ok(text.includes('    user_tier: gold\n'), header);
+  }
+});
+
+test('redacts user.id under a user header with an indentation indicator', () => {
+  const { text } = redactText('user: |2-\n    id: u-4711\n    tier: gold\n');
+  assert.ok(!text.includes('u-4711'));
+  assert.ok(text.includes('tier: gold'));
+});
+
+test('redacts a user.id whose value is itself a block scalar', () => {
+  const { text } = redactText('  user: |\n    id: |2-\n        synthetic-user-4711\n      second-user-line\n  customKeys: |\n    screen: checkout\n');
+  assert.ok(!text.includes('synthetic-user-4711'));
+  assert.ok(!text.includes('second-user-line'));
+  assert.ok(text.includes('    screen: checkout'));
+});
+
+test('redacts the firebase-tools formatted event fixture', () => {
+  // Generated once with firebase-tools 15.36.0 toText() and js-yaml 4.3.2 from a synthetic event.
+  const fixture = readFileSync(new URL('./fixtures/redaction/firebase-tools-event.yaml.txt', import.meta.url), 'utf8');
+  const { text } = redactText(fixture);
+  for (const gone of ['synthetic-user-4711', 'second-user-line', 'tok-first-line', 'secret-two', 'Synthetic Way', 'Testville', 'Jane', 'Esq', '4111']) {
+    assert.ok(!text.includes(gone), `leaked ${gone}`);
+  }
+  for (const kept of ['CartViewModel.kt:142', 'user_tier: gold', 'screen: checkout', 'method: password',
+    '67A3B2C1000000011B2C3D4E5F607182', '2025-10-30T06:56:43.147Z', '5f2c9a7d3e1b4c6a8f0e2d4b6a8c0e1f', 'errorType: FATAL']) {
+    assert.ok(text.includes(kept), `lost ${kept}`);
+  }
+});
+
+test('a sensitive breadcrumb value ends at the next key or the closing brace, not at its own comma', () => {
+  assert.equal(
+    redactText('[t] profile_saved { full_name: Jane Q. Example, Esq, method: password }').text,
+    `[t] profile_saved { full_name: ${REDACTED}, method: password }`,
+  );
+  assert.equal(redactText('[t] saved { full_name: Jane, Esq }').text, `[t] saved { full_name: ${REDACTED} }`);
+});
+
+test('bare address keys are masked by value, memory addresses kept', () => {
+  assert.equal(redactValue({ address: '12 Baker Street' }).value.address, REDACTED);
+  assert.equal(redactValue({ address: '0x0000000104a3c2f8' }).value.address, '0x0000000104a3c2f8');
+  assert.equal(redactValue({ address: 4371234567 }).value.address, 4371234567);
+  assert.equal(redactValue({ crashAddress: '12 Baker Street' }).value.crashAddress, '12 Baker Street');
+});
+
+test('long colon-hex and key-like lines redact in linear time', () => {
+  for (const line of ['ab:'.repeat(100000), `{ ${'ab:'.repeat(100000)}`, `{ ${'ab: x, '.repeat(40000)}`]) {
+    const start = performance.now();
+    redactText(line);
+    assert.ok(performance.now() - start < 1000, line.slice(0, 12));
+  }
 });

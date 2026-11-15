@@ -1,15 +1,19 @@
-import { VALUE_RULES, isSensitiveKey, isIdentifierKey } from './redact-rules.js';
+import { VALUE_RULES, isRedactablePair } from './redact-rules.js';
 
 export const REDACTED = '[REDACTED]';
 
 const KEY_PAIR = /(?<![\w.-])([A-Za-z_][\w.-]*)(["']?\s*[:=]\s*)/g;
 const VERSION_KEY = /version/i;
-const USER_HEADER = /^(\s*(?:-\s+)?)user\s*:\s*(?:[|>][+-]?)?\s*$/;
-const BLOCK_INDICATOR = /^[|>][+-]?$/;
+// YAML block header: `|` or `>`, then an optional indentation digit and chomping sign in either order.
+const BLOCK_HEADER = '[|>](?:[1-9][+-]?|[+-][1-9]?)?';
+const USER_HEADER = new RegExp(`^(\\s*(?:-\\s+)?)user\\s*:\\s*(?:${BLOCK_HEADER})?\\s*$`);
+const BLOCK_INDICATOR = new RegExp(`^${BLOCK_HEADER}$`);
+// Inside `{ … }` a value ends at `, <key>:` or at the closing brace.
+const BRACED_VALUE_END = /,\s*[A-Za-z_][\w.-]*\s*[:=]|\s*\}/;
+const BRACED_SEARCH_WINDOW = 4096;
 const ID_LINE = /^(\s*id\s*:\s*)(\S.*?)(\s*)$/;
 
 const unchanged = (text) => ({ text, count: 0 });
-const isRedactableKey = (key) => isSensitiveKey(key) || isIdentifierKey(key);
 
 function parseJsonContainer(text) {
   const trimmed = text.trim();
@@ -22,22 +26,34 @@ function parseJsonContainer(text) {
   }
 }
 
-function isInsideBraces(line, start) {
-  const before = line.slice(0, start);
-  return before.split('{').length > before.split('}').length;
+// Brace depth before each position, so a long line costs one pass instead of one pass per pair.
+function braceDepths(line) {
+  const depths = new Int32Array(line.length + 1);
+  let depth = 0;
+  for (let i = 0; i < line.length; i++) {
+    depths[i] = depth;
+    if (line[i] === '{') depth++;
+    else if (line[i] === '}') depth--;
+  }
+  depths[line.length] = depth;
+  return depths;
 }
 
-// Only inside `{ … }` breadcrumb params do `,` and `}` end a value.
-function findValueEnd(line, start) {
-  const stop = isInsideBraces(line, start) ? line.slice(start).search(/[,}]/) : -1;
-  const raw = stop === -1 ? line.length : start + stop;
-  return start + line.slice(start, raw).trimEnd().length;
+// Only inside `{ … }` breadcrumb params does anything but the line end close a value.
+// The search window bounds the cost; without a terminator in it the value runs to the line end.
+function findValueEnd(line, start, layout) {
+  const lineEnd = Math.max(start, layout.trimmedLength);
+  if (layout.depths[start] <= 0) return lineEnd;
+  const window = line.slice(start, start + BRACED_SEARCH_WINDOW);
+  const stop = window.search(BRACED_VALUE_END);
+  return stop === -1 ? lineEnd : start + window.slice(0, stop).trimEnd().length;
 }
 
 function scanPairs(line) {
+  const layout = { depths: braceDepths(line), trimmedLength: line.trimEnd().length };
   return [...line.matchAll(KEY_PAIR)].map((m) => {
     const start = m.index + m[0].length;
-    return { key: m[1], start, end: findValueEnd(line, start) };
+    return { key: m[1], start, end: findValueEnd(line, start, layout) };
   });
 }
 
@@ -47,8 +63,9 @@ function redactSensitivePairs(line) {
   let count = 0;
   let blockOpen = false;
   for (const { key, start, end } of scanPairs(line)) {
-    if (start < cursor || start === end || !isRedactableKey(key)) continue;
+    if (start < cursor || start === end) continue;
     const value = line.slice(start, end);
+    if (!isRedactablePair(key, value)) continue;
     if (BLOCK_INDICATOR.test(value)) {
       blockOpen = true;
       continue;
@@ -76,6 +93,10 @@ function redactUserBlockId(line, state) {
   state.user.child ??= indent;
   const id = indent === state.user.child ? ID_LINE.exec(line) : null;
   if (!id || id[2] === REDACTED) return unchanged(line);
+  if (BLOCK_INDICATOR.test(id[2])) {
+    state.block = { indent };
+    return unchanged(line);
+  }
   return { text: id[1] + REDACTED + id[3], count: 1 };
 }
 
@@ -146,7 +167,7 @@ function redactString(str, ctx) {
 
 function shouldMaskByKey(value, { key, parentKey }) {
   if (key === null || value === null || value === undefined || value === '' || value === REDACTED) return false;
-  return isRedactableKey(key) || (key === 'id' && parentKey === 'user');
+  return isRedactablePair(key, value) || (key === 'id' && parentKey === 'user');
 }
 
 function walkArray(items, ctx) {
