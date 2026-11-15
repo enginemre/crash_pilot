@@ -1,7 +1,6 @@
-import { closeSync, openSync, readSync } from 'node:fs';
-import { join, posix } from 'node:path';
+import { posix } from 'node:path';
+import { readCapped } from './read-capped.js';
 
-const MAX_READ_BYTES = 2 * 1024 * 1024;
 const GRADLE_FILES = ['build.gradle.kts', 'build.gradle'];
 const KMP_MARKERS = [
   'kotlin("multiplatform")',
@@ -10,21 +9,6 @@ const KMP_MARKERS = [
 ];
 const FLUTTER_KEY = /^flutter:/m;
 const FLUTTER_SDK_DEPENDENCY = /^\s+sdk:\s*flutter\s*$/m;
-
-/** Reads at most MAX_READ_BYTES of a file; returns null when unreadable. */
-function readCapped(root, relPath) {
-  let fd;
-  try {
-    fd = openSync(join(root, relPath), 'r');
-    const buffer = Buffer.alloc(MAX_READ_BYTES);
-    const bytesRead = readSync(fd, buffer, 0, MAX_READ_BYTES, 0);
-    return buffer.toString('utf8', 0, bytesRead);
-  } catch {
-    return null;
-  } finally {
-    if (fd !== undefined) closeSync(fd);
-  }
-}
 
 function filesNamed(files, names) {
   return files.filter((file) => names.includes(posix.basename(file)));
