@@ -2,7 +2,7 @@
 name: doctor
 description: "Check CrashPilot setup: discover Firebase apps/flavors, verify Crashlytics MCP access and auth with one real read, check mapping/dSYM upload config, optionally save .crashpilot.json. Use when setting up CrashPilot or when Crashlytics tools fail."
 argument-hint: "[project-root]"
-allowed-tools: Bash(node:*), Read, Glob, Grep
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/discovery.js" *), Read, Glob, Grep
 ---
 
 # CrashPilot doctor
@@ -32,7 +32,7 @@ References (read when you can; the essentials are repeated below):
 
 ## Step 1: Discovery
 
-Run:
+Run it exactly in this form, quotes included; the skill pre-approves only this command:
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/discovery.js" "<root>"
@@ -70,7 +70,10 @@ Show every app. Never drop or merge rows:
 Write a `null` variant as `(default)`.
 
 - `.crashpilot.json` has `apps.<platform>`: that is the user's earlier choice. Mark it and use it for step 5.
-- Interactive: ask which app CrashPilot should use, once per platform, one option per app.
+- Interactive: ask which app CrashPilot should use, once per platform. AskUserQuestion takes 2–4 options per question:
+  - 2–4 apps: one option per app.
+  - More than 4: show the numbered table and ask for the number in plain text, or split the apps across several questions. Never drop or merge rows.
+  - Exactly 1: still confirm it, with an explicit "skip this platform" option.
 - Non-interactive: do not choose. Note "app choice needed" and continue with steps 3, 4 and 6.
 
 ## Step 3: Crashlytics MCP tools
@@ -84,6 +87,7 @@ Look for tools ending in `crashlytics_get_report` and `firebase_get_environment`
 Report every prefix you find, and the server status if you can see it (connected, pending, failed).
 
 - **More than one prefix:** ⚠️ duplicate servers. Recommend keeping one (disable Firebase's own plugin or remove the extra `.mcp.json` entry). Use one prefix consistently and name it.
+- **Server still starting** (status `pending`, or ToolSearch says it is still connecting): retry the lookup once. Still pending: ⚠️ "Firebase MCP server still starting; re-run doctor". Not ❌.
 - **None:** ❌ "Crashlytics MCP not available". Fix: run `/mcp` and check or reconnect the `firebase` server of the `crashpilot` plugin. It runs `npx -y firebase-tools@latest mcp --only crashlytics`, so it needs Node 20+ and network access. Then `firebase login`.
 - **Listed:** not a pass yet. The row turns ✅ only after a call in step 4 or 5 succeeds. If those calls are denied or unavailable: ⚠️ "listed under `<prefix>`; calls denied, could not verify". Fix: rerun `/crashpilot:doctor` interactively and allow the read-only Firebase calls; `/mcp` shows the server status.
 
@@ -94,7 +98,9 @@ Call `firebase_get_environment`.
 - Signed in (user or ADC) with an active project: ✅. Name the project.
 - Not signed in: ❌. Fix: `firebase login` (or `npx -y firebase-tools@latest login`), then reconnect via `/mcp`.
 - Denied or no tool: ⚠️ "could not verify (permission denied / not available)". Fix: run `/crashpilot:doctor` in an interactive session and allow the read-only Firebase calls; `firebase login` if needed.
-- Optional: call `firebase_list_apps` and compare with the discovered appIds. Flag any appId the project does not contain (wrong project or stale config file).
+- Optional: call `firebase_list_apps` and compare with the discovered appIds. An appId reads `1:<projectNumber>:<platform>:<hash>`.
+  - Different project number from the listed apps: note "different Firebase project (expected for separate prod/staging projects)". This is not an error.
+  - Same project number but missing from the list: flag it (deleted app or stale config file).
 
 ## Step 5: One real read
 
@@ -109,11 +115,19 @@ Needs the chosen app from step 2. Without a choice: ⚠️ "not run: needs app c
 | 404 "Method not found" | ❌ service-account auth; run `firebase login` |
 | 403 / permission error | ❌ the signed-in account lacks Crashlytics access to that Firebase project |
 | Invalid report name | Retry once with a name the error lists |
-| Denied by the permission system | ⚠️ could not verify |
+| Denied by the permission system | ⚠️ could not verify; rerun `/crashpilot:doctor` in an interactive session and allow the read-only Firebase calls when prompted |
 
 ## Step 6: Symbol upload
 
-Discovery flags are hints. Before you report ⚠️ or ❌, Read the relevant Gradle or `project.pbxproj` lines and quote them with `file:line`.
+**Scope.** Android conditions apply to minified, non-debug build types, evaluated per app module. iOS conditions apply to the Release configuration. Discovery flags are unscoped hints.
+
+Read the relevant Gradle or `project.pbxproj` lines and quote them with `file:line`:
+- before every ⚠️ or ❌;
+- before a ✅ too, when the hint cannot settle scope: more than one Android app module, `debugInformationFormats` empty or with more than one value, or `symbolUpload.<platform>` is `null`.
+
+⚠️ "could not verify" (not ❌), with what to check, when the files you can read do not settle it:
+- `symbolUpload.<platform>` is `null` and reading did not settle it;
+- the iOS settings live in an `.xcconfig` (`baseConfigurationReference`) or in a generated, gitignored project (XcodeGen `project.yml`, Tuist `Project.swift`).
 
 **Android.** Evaluate per app module, first matching row wins:
 
@@ -121,7 +135,8 @@ Discovery flags are hints. Before you report ⚠️ or ❌, Read the relevant Gr
 | --- | --- |
 | Crashlytics plugin not applied, minify on | ❌ no plugin means no mapping upload; release stack traces stay obfuscated |
 | Crashlytics plugin not applied, minify off | ⚠️ apply the plugin; Crashlytics needs it for build IDs |
-| `mappingFileUploadEnabled` explicitly `false` | ⚠️ mapping upload turned off |
+| `mappingFileUploadEnabled = false` in a minified non-debug build type | ⚠️ mapping upload turned off |
+| `mappingFileUploadEnabled = false` only in debug build types | ✅ disabled for debug only |
 | `mappingFileUploadEnabled` unset, minify on | ✅ default upload applies: the Crashlytics Gradle plugin uploads mapping files for minified build types |
 | `mappingFileUploadEnabled` `true`, or minify off | ✅ |
 
@@ -131,13 +146,13 @@ Fixes:
   ```kotlin
   firebaseCrashlytics { mappingFileUploadEnabled = true }
   ```
-  and upload mapping files for builds already shipped with `./gradlew uploadCrashlyticsMappingFile<Variant>`, where `<Variant>` is flavor plus build type, for example `uploadCrashlyticsMappingFileProdRelease`.
+  For a manual upload, run `./gradlew uploadCrashlyticsMappingFile<Variant>` as part of the same build that produces the release artifact, for example a CI step right after assembling the variant. `<Variant>` is flavor plus build type, for example `uploadCrashlyticsMappingFileProdRelease`. A later upload from a fresh checkout won't deobfuscate builds that have already shipped.
 
 **iOS:**
 
 | Condition | Status and fix |
 | --- | --- |
-| No `dwarf-with-dsym` in `DEBUG_INFORMATION_FORMAT` | ❌ set `DEBUG_INFORMATION_FORMAT = dwarf-with-dsym` for the Release configuration |
+| No `dwarf-with-dsym` for the Release configuration | ❌ set `DEBUG_INFORMATION_FORMAT = dwarf-with-dsym` for the Release configuration |
 | No Crashlytics Run Script build phase | ⚠️ add a Run Script phase calling `"${BUILD_DIR%/Build/*}/SourcePackages/checkouts/firebase-ios-sdk/Crashlytics/run"` (SwiftPM) or `"${PODS_ROOT}/FirebaseCrashlytics/run"` (CocoaPods); upload missed dSYMs with `upload-symbols -gsp <GoogleService-Info.plist> -p ios <dSYMs>` |
 | Both present | ✅ dSYMs generated and uploaded |
 
@@ -154,7 +169,7 @@ Include only the platforms the user chose. No choice or no consent: write nothin
 ## Output
 
 1. The apps table (step 2), the test stack, and discovery warnings, each value with its provenance.
-2. Symbol-upload details, with `file:line` evidence for every ⚠️ and ❌.
+2. Symbol-upload details. Label every value `script` or `inferred`, and add `file:line` wherever you read the lines (always for ⚠️ and ❌).
 3. The checklist, always with all six rows:
 
 | Check | Status | Detail and one-line fix |
@@ -163,7 +178,7 @@ Include only the platforms the user chose. No choice or no consent: write nothin
 | MCP tools | | prefix(es) found, or the remedy |
 | Auth | | |
 | Real read | | |
-| Symbol upload | | |
+| Symbol upload | | per platform; `script` or `inferred` |
 | Config | | |
 
 ✅ ran and verified. ⚠️ works with a caveat, or could not verify (say why). ❌ verified broken or missing.
@@ -180,4 +195,5 @@ Include only the platforms the user chose. No choice or no consent: write nothin
 | ✅ for MCP tools because they are listed | ✅ only after a call succeeds |
 | Retrying a denied command in another form | Use the fallback, or report "could not verify" |
 | ⚠️ for `mappingFileUploadEnabled` "unset" | The plugin default uploads mapping for minified builds: ✅ |
-| Advice from discovery flags alone | Read the Gradle or pbxproj lines first |
+| Advice from discovery flags alone | Read the Gradle or pbxproj lines first, for ✅ too when scope is unclear |
+| ❌ when symbol settings live where you cannot see them | ⚠️ "could not verify", and say what to check |
