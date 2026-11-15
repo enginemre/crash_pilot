@@ -35,3 +35,13 @@ test("package is esm with no runtime deps", () => {
   assert.equal(pkg.dependencies, undefined);
   assert.equal(pkg.private, true);
 });
+
+test("doctor skill and Crashlytics reference list the same MCP prefixes", () => {
+  const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+  const prefixes = (text) =>
+    new Set(text.match(/mcp__[a-z_]+?__/g) ?? []);
+  const skill = prefixes(read("skills/doctor/SKILL.md"));
+  const reference = prefixes(read("references/crashlytics-mcp.md"));
+  assert.ok(skill.size >= 3);
+  assert.deepEqual([...skill].sort(), [...reference].sort());
+});
