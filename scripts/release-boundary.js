@@ -2,9 +2,12 @@ import { realpathSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { findReleaseBoundary, parseDisplayVersion } from './lib/release-boundary.js';
+import { describeGitError } from './lib/release-git-error.js';
 
 const PREFIX = 'crashpilot-release-boundary:';
 const USER_ERRORS = new Set(['INVALID_VERSION', 'NOT_A_REPOSITORY']);
+// These errors are built by release-boundary.js with fixed text; anything else may carry paths and is described, not forwarded.
+const SAFE_MESSAGE_ERRORS = new Set([...USER_ERRORS, 'GIT_FAILED']);
 
 function isDirectory(path) {
   try {
@@ -28,7 +31,8 @@ export function main(args, { find = findReleaseBoundary, stdout = process.stdout
   try {
     stdout.write(`${JSON.stringify(find(repo, parseDisplayVersion(args[1]).name), null, 2)}\n`);
   } catch (error) {
-    return fail(stderr, error?.message ?? String(error), USER_ERRORS.has(error?.code) ? 1 : 2);
+    const message = SAFE_MESSAGE_ERRORS.has(error?.code) ? error.message : describeGitError(error);
+    return fail(stderr, message, USER_ERRORS.has(error?.code) ? 1 : 2);
   }
   return 0;
 }

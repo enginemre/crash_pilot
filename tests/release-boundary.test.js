@@ -209,12 +209,12 @@ test('a failing history search is reported in notes, not thrown', () => {
   const repo = makeRepo();
   commitFile(repo, 'a.txt', '1');
   const failing = (repoArg, args) => {
-    if (args[0] === 'log') throw new Error('timed out');
+    if (args[0] === 'log') throw execError({ code: 'ETIMEDOUT' }, repoArg);
     return runGit(repoArg, args);
   };
   const result = findReleaseBoundary(repo, '4.12.0', { git: failing });
   assert.equal(result.boundary, null);
-  assert.ok(result.notes.some((note) => note.includes('timed out')));
+  assert.ok(result.notes.includes('version literal search failed: timed out after 10 s'));
   assert.ok(result.notes.includes('no tag or version literal for 4.12.0'));
 });
 
@@ -254,16 +254,157 @@ test('CLI exit codes', () => {
   assert.match(plain.stderr, /not a git repository/);
 });
 
-test('main exits 2 when the boundary search throws unexpectedly', () => {
+test('main exits 2 with a fixed message when the search throws an unexpected error', () => {
   const repo = makeRepo();
   const errors = [];
   const code = main([repo, '4.12.0'], {
     find: () => {
-      throw new Error('boom');
+      throw execError({ status: 128 }, repo);
     },
     stdout: { write() {} },
     stderr: { write: (text) => errors.push(text) },
   });
   assert.equal(code, 2);
-  assert.equal(errors.join(''), 'crashpilot-release-boundary: boom\n');
+  assert.equal(errors.join(''), 'crashpilot-release-boundary: git exited with status 128\n');
+});
+
+/** Mimics execFileSync failures: the message carries the command line and stderr carries paths. */
+function execError({ code, status }, repo) {
+  return Object.assign(new Error(`Command failed: git -C ${repo} log --reverse`), {
+    code,
+    status,
+    stderr: `fatal: bad object in ${repo}`,
+  });
+}
+
+function failingOn(commands, error) {
+  return (repo, args) => {
+    if (commands.includes(args[0])) throw error(repo);
+    return runGit(repo, args);
+  };
+}
+
+test('git failures reach notes only as a fixed vocabulary, never the message, command line or repo path', () => {
+  const cases = [
+    [{ code: 'ETIMEDOUT' }, 'timed out after 10 s'],
+    [{ code: 'ENOBUFS' }, 'output too large'],
+    [{ code: 'ENOENT' }, 'git not found'],
+    [{ status: 128 }, 'git exited with status 128'],
+  ];
+  for (const [shape, expected] of cases) {
+    const repo = makeRepo();
+    commitFile(repo, 'a.txt', '1');
+    const result = findReleaseBoundary(repo, '4.12.0', { git: failingOn(['tag', 'log'], (r) => execError(shape, r)) });
+    assert.ok(result.notes.includes(`tag listing failed: ${expected}`), result.notes.join('|'));
+    assert.ok(result.notes.includes(`version literal search failed: ${expected}`), result.notes.join('|'));
+    assert.equal(JSON.stringify(result).includes(repo), false);
+    assert.equal(JSON.stringify(result).includes('Command failed'), false);
+  }
+});
+
+test('CLI exit-2 error line carries no repo path or command line', () => {
+  const repo = makeRepo();
+  const errors = [];
+  const code = main([repo, '4.12.0'], {
+    find: (repoArg, version) => findReleaseBoundary(repoArg, version, { git: failingOn(['rev-parse'], (r) => execError({ status: 1 }, r)) }),
+    stdout: { write() {} },
+    stderr: { write: (text) => errors.push(text) },
+  });
+  assert.equal(code, 2);
+  assert.equal(errors.join(''), 'crashpilot-release-boundary: git rev-parse failed: git exited with status 1\n');
+  assert.equal(errors.join('').includes(repo), false);
+});
+
+test('git missing from PATH is exit 2 with "git not found"', () => {
+  const repo = makeRepo();
+  const result = spawnSync(process.execPath, [cliPath, repo, '4.12.0'], { encoding: 'utf8', env: { ...process.env, PATH: '' } });
+  assert.equal(result.status, 2);
+  assert.equal(result.stderr, 'crashpilot-release-boundary: git rev-parse failed: git not found\n');
+});
+
+test('assertRepository: timeout is exit-2 vocabulary, only "not a git repository" is a user error', () => {
+  const repo = makeRepo();
+  const timeout = failingOn(['rev-parse'], (r) => execError({ code: 'ETIMEDOUT' }, r));
+  assert.throws(() => findReleaseBoundary(repo, '4.12.0', { git: timeout }), { code: 'GIT_FAILED', message: 'git rev-parse failed: timed out after 10 s' });
+  const notRepo = failingOn(['rev-parse'], (r) =>
+    Object.assign(execError({ status: 128 }, r), { stderr: 'fatal: not a git repository (or any of the parent directories): .git' }),
+  );
+  assert.throws(() => findReleaseBoundary(repo, '4.12.0', { git: notRepo }), { code: 'NOT_A_REPOSITORY', message: 'not a git repository' });
+  const dubious = failingOn(['rev-parse'], (r) => Object.assign(execError({ status: 128 }, r), { stderr: 'fatal: detected dubious ownership' }));
+  assert.throws(() => findReleaseBoundary(repo, '4.12.0', { git: dubious }), { code: 'GIT_FAILED' });
+});
+
+test('tag boundary survives a failing previous-tag lookup', () => {
+  const repo = makeRepo();
+  commitFile(repo, 'a.txt', '1');
+  git(repo, 'tag', 'v4.11.3');
+  const boundary = commitFile(repo, 'a.txt', '2');
+  git(repo, 'tag', 'v4.12.0');
+  const failOnPrevious = (repoArg, args) => {
+    if (args[0] === 'rev-list' && args.at(-1) === 'refs/tags/v4.11.3') throw execError({ status: 128 }, repoArg);
+    return runGit(repoArg, args);
+  };
+  const result = findReleaseBoundary(repo, '4.12.0', { git: failOnPrevious });
+  assert.equal(result.boundary.source, 'tag');
+  assert.equal(result.boundary.commit, boundary);
+  assert.equal(result.previous, null);
+  assert.ok(result.notes.includes('previous tag lookup failed: git exited with status 128'));
+  assert.equal(JSON.stringify(result).includes(repo), false);
+});
+
+test('a failing git show skips that candidate with a note and the search continues', () => {
+  const repo = makeRepo();
+  commitFile(repo, GRADLE_PATH, kotlinVersion('4.11.3'));
+  const first = commitFile(repo, GRADLE_PATH, kotlinVersion('4.12.0'));
+  commitFile(repo, GRADLE_PATH, kotlinVersion('4.12.1'));
+  const second = commitFile(repo, GRADLE_PATH, kotlinVersion('4.12.0'));
+  const failOnFirst = (repoArg, args) => {
+    if (args[0] === 'show' && args.includes(first)) throw execError({ code: 'ENOBUFS' }, repoArg);
+    return runGit(repoArg, args);
+  };
+  const result = findReleaseBoundary(repo, '4.12.0', { git: failOnFirst });
+  assert.equal(result.boundary.commit, second);
+  assert.ok(result.notes.includes(`skipped commit ${first.slice(0, 12)}: output too large`), result.notes.join('|'));
+  assert.equal(JSON.stringify(result).includes(repo), false);
+});
+
+test('SNAPSHOT flow: previous skips the same-base SNAPSHOT and finds the earlier release', () => {
+  const repo = makeRepo();
+  const earlier = commitFile(repo, GRADLE_PATH, kotlinVersion('9.8.12'));
+  commitFile(repo, GRADLE_PATH, kotlinVersion('9.8.13-SNAPSHOT'));
+  const release = commitFile(repo, GRADLE_PATH, kotlinVersion('9.8.13'));
+  const result = findReleaseBoundary(repo, '9.8.13');
+  assert.equal(result.boundary.commit, release);
+  assert.deepEqual(result.previous, { version: '9.8.12', commit: earlier, source: 'version-literal' });
+});
+
+test('SNAPSHOT flow with no earlier release: previous is null with a note, never the SNAPSHOT', () => {
+  const repo = makeRepo();
+  commitFile(repo, GRADLE_PATH, kotlinVersion('9.8.13-SNAPSHOT'));
+  const release = commitFile(repo, GRADLE_PATH, kotlinVersion('9.8.13'));
+  const result = findReleaseBoundary(repo, '9.8.13');
+  assert.equal(result.boundary.commit, release);
+  assert.equal(result.previous, null);
+  assert.ok(result.notes.some((note) => note.includes('previous version not found')));
+});
+
+for (const lookalike of ['4.12.0.1', '4.12.0-rc1', '4.12.01']) {
+  test(`literal ${lookalike} on a version key is not the boundary for 4.12.0`, () => {
+    const repo = makeRepo();
+    commitFile(repo, GRADLE_PATH, kotlinVersion('4.11.3'));
+    commitFile(repo, GRADLE_PATH, kotlinVersion(lookalike));
+    const result = findReleaseBoundary(repo, '4.12.0');
+    assert.equal(result.boundary, null);
+    assert.ok(result.notes.includes('no tag or version literal for 4.12.0'));
+  });
+}
+
+test('pickaxe loop skips a rejected first candidate, then finds the real bump', () => {
+  const repo = makeRepo();
+  const first = commitFile(repo, GRADLE_PATH, kotlinVersion('4.11.3'));
+  commitFile(repo, 'app/build.gradle', 'android {\n    defaultConfig {\n        versionName "4.12.0.1"\n    }\n}\n');
+  const bump = commitFile(repo, GRADLE_PATH, kotlinVersion('4.12.0'));
+  const result = findReleaseBoundary(repo, '4.12.0');
+  assert.equal(result.boundary.commit, bump);
+  assert.deepEqual(result.previous, { version: '4.11.3', commit: first, source: 'version-literal' });
 });

@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { describeGitError } from './release-git-error.js';
 import { findLiteralIntroduction } from './release-literal.js';
 import { findPreviousTag, findTagForVersion } from './release-tags.js';
 
@@ -38,8 +39,9 @@ function assertVersionName(versionName) {
 function assertRepository(git, repo) {
   try {
     git(repo, ['rev-parse', '--git-dir']);
-  } catch {
-    throw fail('NOT_A_REPOSITORY', `not a git repository: ${repo}`);
+  } catch (error) {
+    if (String(error?.stderr ?? '').includes('not a git repository')) throw fail('NOT_A_REPOSITORY', 'not a git repository');
+    throw fail('GIT_FAILED', `git rev-parse failed: ${describeGitError(error)}`);
   }
 }
 
@@ -55,44 +57,54 @@ function resolveTag(git, repo, tag) {
   return git(repo, ['rev-list', '-n', '1', `refs/tags/${tag}`]).trim();
 }
 
-function locateByTag({ git, repo, tags, notes }, versionName) {
+function locatePreviousTag({ git, repo, tags, notes }, versionName) {
+  const earlier = findPreviousTag(tags, versionName);
+  if (earlier === null) {
+    notes.push(`no earlier version tag before ${versionName}`);
+    return null;
+  }
+  return { version: earlier.version, commit: resolveTag(git, repo, earlier.tag), source: 'tag' };
+}
+
+function locateByTag(context, versionName) {
+  const { git, repo, tags, notes } = context;
   const tag = findTagForVersion(tags, versionName);
   if (tag === null) return null;
   const commit = resolveTag(git, repo, tag);
   const boundary = { commit, date: commitDate(git, repo, commit), source: 'tag', ref: tag };
-  const earlier = findPreviousTag(tags, versionName);
-  if (earlier === null) notes.push(`no earlier version tag before ${versionName}`);
-  const previous = earlier && { version: earlier.version, commit: resolveTag(git, repo, earlier.tag), source: 'tag' };
-  return { boundary, previous };
+  // The boundary is already known; a failure while resolving the previous tag must not discard it.
+  return { boundary, previous: attempt(notes, 'previous tag lookup', () => locatePreviousTag(context, versionName)) };
 }
 
-function locatePreviousCommit({ git, repo, tags }, previousVersion, boundaryCommit) {
+function locatePreviousCommit({ git, repo, tags, notes }, previousVersion, boundaryCommit) {
   const tag = findTagForVersion(tags, previousVersion);
   if (tag !== null) return { commit: resolveTag(git, repo, tag), source: 'tag' };
-  const introduction = findLiteralIntroduction(git, repo, previousVersion);
+  const introduction = findLiteralIntroduction(git, repo, previousVersion, notes);
   const commit = introduction && introduction.commit !== boundaryCommit ? introduction.commit : null;
   return { commit, source: 'version-literal' };
 }
 
 function locateByLiteral(context, versionName) {
   const { git, repo, notes } = context;
-  const introduction = findLiteralIntroduction(git, repo, versionName);
+  const introduction = findLiteralIntroduction(git, repo, versionName, notes);
   if (introduction === null) return null;
   const boundary = { commit: introduction.commit, date: introduction.date, source: 'version-literal', ref: null };
   if (introduction.previousVersion === null) {
     notes.push(`previous version not found in the commit that introduced ${versionName}`);
     return { boundary, previous: null };
   }
-  const located = locatePreviousCommit(context, introduction.previousVersion, boundary.commit);
+  const located =
+    attempt(notes, 'previous commit lookup', () => locatePreviousCommit(context, introduction.previousVersion, boundary.commit)) ??
+    { commit: null, source: 'version-literal' };
   return { boundary, previous: { version: introduction.previousVersion, ...located } };
 }
 
-/** Runs one lookup; a git failure becomes a note so the other lookup can still answer. */
+/** Runs one lookup; a git failure becomes a note (fixed vocabulary only) so the rest of the answer survives. */
 function attempt(notes, label, lookup) {
   try {
     return lookup();
   } catch (error) {
-    notes.push(`${label} failed: ${error?.message ?? error}`);
+    notes.push(`${label} failed: ${describeGitError(error)}`);
     return null;
   }
 }

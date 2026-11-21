@@ -18,8 +18,11 @@ tags: [rca, git, release, schema, json]
 | Wrong argument count | empty | `crashpilot-release-boundary: usage: release-boundary.js <repo> <displayVersion>` | 1 |
 | `repo` does not exist or is not a directory | empty | `crashpilot-release-boundary: repo not found or not a directory: <path>` | 1 |
 | Version name rejected (see below) | empty | `crashpilot-release-boundary: invalid version: ...` | 1 |
-| `repo` is not a git repository | empty | `crashpilot-release-boundary: not a git repository: <path>` | 1 |
-| Any other failure | empty | `crashpilot-release-boundary: <message>` | 2 |
+| `repo` is not a git repository | empty | `crashpilot-release-boundary: not a git repository` | 1 |
+| git cannot be run on the repo (not installed, timeout, other status) | empty | `crashpilot-release-boundary: git rev-parse failed: <reason>` | 2 |
+| Any other failure | empty | `crashpilot-release-boundary: <reason>` | 2 |
+
+`<reason>` is one of a fixed set of phrases: `timed out after 10 s`, `output too large`, `git not found`, `git exited with status <N>`, `git failed`. Raw git messages, command lines, stderr and the repo path are never printed or put in `notes`.
 
 The version name must match `/^[0-9A-Za-z._+-]{1,64}$/`. It is checked before any git call, so shell metacharacters never reach git.
 
@@ -44,10 +47,10 @@ When the boundary is unknown, `notes` contains `no tag or version literal for <v
 ## Lookup rules
 
 1. Tag. `git tag --list` is matched against the exact version with an optional prefix: `v4.12.0`, `4.12.0`, `release/4.12.0`, `android-4.12.0`. `14.12.0`, `4.12.01` and `4.12.0-rc1` do not match. Annotated tags resolve to their commit. `previous` is the highest dotted-numeric tag version below the searched version.
-2. Version literal, when no tag matches. Apps whose tags lag their `versionName` (tags `7.8.x`, app `9.8.13`) end up here. The oldest commit is taken that adds the literal next to `versionName`, `VERSION_NAME` or `const val versionName` in `*.gradle`, `*.gradle.kts`, `*.properties`, `*.toml`, `buildSrc/**` or `build-logic/**`. The literal must stand alone: it does not match inside `14.12.0`, `4.12.0.1` or `4.12.0-rc1`. A mention in a README, or in a dependency line such as `implementation "x:lib:4.12.0"`, is not a boundary.
-3. `previous.version` on the literal path is the version on the removed line of the same diff hunk. Its commit comes from a tag for that version if one exists, otherwise from the commit that introduced that literal.
+2. Version literal, when no tag matches. Apps whose tags lag their `versionName` (tags `7.8.x`, app `9.8.13`) end up here. The oldest commit is taken whose diff adds the literal (candidates come from `git log -G`, because `-S` misses a `9.8.13-SNAPSHOT` to `9.8.13` change) next to `versionName`, `VERSION_NAME` or `const val versionName` in `*.gradle`, `*.gradle.kts`, `*.properties`, `*.toml`, `buildSrc/**` or `build-logic/**`. The literal must stand alone: it does not match inside `14.12.0`, `4.12.0.1` or `4.12.0-rc1`. A mention in a README, or in a dependency line such as `implementation "x:lib:4.12.0"`, is not a boundary.
+3. `previous.version` on the literal path is the version on the removed line of the same diff hunk. A removed literal with the same numeric base (`9.8.13-SNAPSHOT` replaced by `9.8.13`) is the same release and is skipped; the earlier version is then read from the commit that introduced that SNAPSHOT literal (up to 3 steps), else `previous` is `null` with a note. Its commit comes from a tag for that version if one exists, otherwise from the commit that introduced that literal.
 
-A git failure in one lookup (for example a timeout on a very large history) is recorded in `notes`, and the other lookup still runs.
+A git failure in one lookup (for example a timeout on a very large history) is recorded in `notes` as `<step> failed: <reason>`, and the other lookup still runs. A failure while resolving `previous` keeps the boundary and sets `previous` to `null` or leaves its `commit` null. A `git show` that fails for one candidate commit adds `skipped commit <12-char hash>: <reason>` and the search continues with the next candidate.
 
 ## Limits
 
