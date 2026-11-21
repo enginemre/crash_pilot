@@ -47,8 +47,8 @@ The skill's prompt gives you:
 | --- | --- |
 | Repo root | Absolute project path. `<repo>` in every command. |
 | Issue summary | `id`, `title`, `subtitle`, `errorType`, `firstSeenVersion`, `lastSeenVersion`, `signals`. |
-| Events | Up to 5 events, redacted: `eventId`, `eventTime`, `version.displayVersion`, the blamed exception's frames, `blameFrame`, breadcrumbs, logs. |
-| `locate-frame` JSON | Result for the sampled event's blamed frame. Schema: `${CLAUDE_PLUGIN_ROOT}/docs/reference/locate-frame-output.md`. |
+| Events | Up to 5 events, redacted: `eventId`, `eventTime`, `version.displayVersion`, the blamed exception's frames, `blameFrame`, breadcrumbs, logs. For an ANR, also the main thread's frames from `threads`. |
+| `locate-frame` JSON | Result for the frame the skill chose with `platform-rules.md`, labelled "for the chosen frame" with its symbol, file and line. Do not run `locate-frame.js` again for that frame. Schema: `${CLAUDE_PLUGIN_ROOT}/docs/reference/locate-frame-output.md`. |
 | `release-boundary` JSON | Result for the sampled event's `displayVersion`. Schema: `${CLAUDE_PLUGIN_ROOT}/docs/reference/release-boundary-output.md`. |
 
 The sampled event is the first event. An input that is missing or malformed is a gap, not a reason to stop.
@@ -66,7 +66,7 @@ The reference files are not substituted when you read them. Where they write the
 ## Procedure
 
 1. **Choose the frame.** Apply "Choosing the frame to analyze" in `platform-rules.md` to the sampled event. Run the obfuscation guardrail on the chosen frame. A signature fires: go to the stop case.
-2. **Map it.** Use the given `locate-frame` JSON when the chosen frame is the blamed frame. Otherwise run `locate-frame.js` for the chosen frame. Branch on `status`:
+2. **Map it.** Use the given `locate-frame` JSON when your chosen frame is the frame it is labelled with. Otherwise run `locate-frame.js` for the chosen frame. Branch on `status`:
    - `found`: one path. Continue, also when `lineInRange` is `false`: that is the working tree, which may have drifted. Whether the line is stale is decided at `<to>` in step 3.
    - `ambiguous`: every candidate path, at most 3. Continue for each path, with that path's own line count at `<to>`. Never pick a path, from git evidence or otherwise.
    - `weak-match`, `not-found`, `not-in-app`: stop case.

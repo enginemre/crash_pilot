@@ -47,6 +47,12 @@ Read with `firebase_read_resources`:
 - `firebase://guides/app_id`: read when `appId` is unknown.
 - `firebase://guides/crashlytics/connect` backs the `crashlytics:connect` prompt.
 
+## Event tools
+
+- `crashlytics_list_events`: `appId`, `filter` and `pageSize`. `filter` is a JSON object, not a string: filter to one issue with `filter.issueId` (`{"issueId": "<id>"}`) or `filter.issueVariantId`. `pageSize` is a number and defaults to 1: always pass it (rca passes `5`, not `"5"`). The window defaults to the last 7 days; `filter.intervalStartTime` and `filter.intervalEndTime` (ISO 8601, both set, within the last 90 days) change it. `filterExpression` is an AIP-160 expression on custom keys only (`custom_keys.screen = "checkout"`); never build one from crash text.
+- `crashlytics_batch_get_events`: `appId` and `names`, the event resource names (`projects/<n>/apps/<appId>/events/<eventId>`) found in an issue's `sampleEvent` and `variants[].sampleEvent`. Use it when `list_events` returns nothing for the window, and pass only names you read from the issue.
+- Event output is large: breadcrumbs, logs, custom keys and `user.id`. Read only the events you need (rca: at most 5).
+
 ## Field glossary
 
 Issue:
