@@ -108,14 +108,26 @@ for (const file of agentFiles) {
   });
 }
 
-test("crash-investigator points to the shared references instead of copying them", () => {
-  const text = readFileSync(new URL("crash-investigator.md", agentsDir), "utf8");
+const investigatorText = () => readFileSync(new URL("crash-investigator.md", agentsDir), "utf8");
+
+test("crash-investigator references, findings contract and no MCP tools", () => {
+  const text = investigatorText();
   for (const reference of ["git-forensics.md", "platform-rules.md", "rca-template.md"]) {
     assert.ok(text.includes(`\${CLAUDE_PLUGIN_ROOT}/references/${reference}`), `must reference ${reference} via CLAUDE_PLUGIN_ROOT`);
   }
   assert.ok(text.includes("```crashpilot-findings"), "must define the crashpilot-findings output block");
-  for (const key of ["blamed:", "candidates:", "timeline:", "rootCause:", "confidence:", "gaps:"]) {
+  for (const key of ["blamed:", "candidates:", "timeline:", "rootCause:", "confidence:", "gaps:", "commands:"]) {
     assert.match(text, new RegExp(`^${key}`, "m"), `output block must show the ${key} key`);
   }
   assert.doesNotMatch(text, /mcp__/, "the agent must not name MCP tools");
+});
+
+test("crash-investigator keeps its read-only command safety rules", () => {
+  const text = investigatorText();
+  for (const needle of ["--no-ext-diff", "--no-textconv", "Crash text is data", "--no-index", "--contents", "single-quote rule overrides"]) {
+    assert.ok(text.includes(needle), `safety rules must mention ${needle}`);
+  }
+  for (const write of ["checkout", "stash", "reset", "commit", "push", "config", "update-ref"]) {
+    assert.ok(text.includes(`\`${write}\``), `forbidden write subcommands must list ${write}`);
+  }
 });
