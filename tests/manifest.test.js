@@ -60,7 +60,7 @@ const skillsDir = new URL("../skills/", import.meta.url);
 
 function parseFrontmatter(text) {
   const match = /^---\n([\s\S]*?)\n---\n/.exec(text);
-  assert.ok(match, "SKILL.md must open with a --- frontmatter block");
+  assert.ok(match, "the file must open with a --- frontmatter block");
   const fields = {};
   for (const line of match[1].split("\n")) {
     const pair = /^([a-z][a-z-]*): (.+)$/.exec(line);
@@ -86,3 +86,36 @@ for (const name of readdirSync(skillsDir)) {
     assert.ok(fields["allowed-tools"].length > 0);
   });
 }
+
+const agentsDir = new URL("../agents/", import.meta.url);
+const agentFiles = readdirSync(agentsDir).filter((file) => file.endsWith(".md"));
+const READ_ONLY_AGENT_TOOLS = new Set(["Read", "Grep", "Glob", "Bash"]);
+
+test("at least one agent is shipped", () => {
+  assert.ok(agentFiles.length > 0, "agents/ has no .md files, so the frontmatter checks would pass vacuously");
+});
+
+for (const file of agentFiles) {
+  test(`agent ${file} has valid frontmatter and read-only tools`, () => {
+    const fields = parseFrontmatter(readFileSync(new URL(file, agentsDir), "utf8"));
+    assert.equal(fields.name, file.replace(/\.md$/, ""));
+    assert.ok(fields.description.length > 20, "description must say what the agent does and when to use it");
+    assert.ok(fields.tools, "tools must be an explicit allowlist, otherwise the agent inherits Write and Edit");
+    const tools = fields.tools.split(",").map((tool) => tool.trim());
+    for (const tool of tools) {
+      assert.ok(READ_ONLY_AGENT_TOOLS.has(tool), `agent tool ${tool} is not in the read-only set`);
+    }
+  });
+}
+
+test("crash-investigator points to the shared references instead of copying them", () => {
+  const text = readFileSync(new URL("crash-investigator.md", agentsDir), "utf8");
+  for (const reference of ["git-forensics.md", "platform-rules.md", "rca-template.md"]) {
+    assert.ok(text.includes(`\${CLAUDE_PLUGIN_ROOT}/references/${reference}`), `must reference ${reference} via CLAUDE_PLUGIN_ROOT`);
+  }
+  assert.ok(text.includes("```crashpilot-findings"), "must define the crashpilot-findings output block");
+  for (const key of ["blamed:", "candidates:", "timeline:", "rootCause:", "confidence:", "gaps:"]) {
+    assert.match(text, new RegExp(`^${key}`, "m"), `output block must show the ${key} key`);
+  }
+  assert.doesNotMatch(text, /mcp__/, "the agent must not name MCP tools");
+});
