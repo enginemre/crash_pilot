@@ -46,6 +46,16 @@ test("doctor skill and Crashlytics reference list the same MCP prefixes", () => 
   assert.deepEqual([...skill].sort(), [...reference].sort());
 });
 
+test("platform rules reference has Android rules and an iOS placeholder", () => {
+  const text = readFileSync(new URL("../references/platform-rules.md", import.meta.url), "utf8");
+  assert.ok(text.split("\n").length < 400, "keep the reference terse (< 400 lines)");
+  assert.match(text, /^## Android$/m);
+  assert.match(text, /^## iOS — slice 4$/m);
+  for (const needle of ["$r8$lambda$", "SourceFile", "uploadCrashlyticsMappingFile<Variant>", "invokeSuspend", "ComposableSingletons$"]) {
+    assert.ok(text.includes(needle), `platform rules must mention ${needle}`);
+  }
+});
+
 const skillsDir = new URL("../skills/", import.meta.url);
 
 function parseFrontmatter(text) {
