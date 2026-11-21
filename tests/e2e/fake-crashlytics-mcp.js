@@ -1,23 +1,45 @@
 #!/usr/bin/env node
 // Zero-dependency MCP stdio server that serves a synthetic Crashlytics event. No real data.
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync, statSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const fixturePath = join(
-  dirname(fileURLToPath(import.meta.url)),
-  '..', 'fixtures', 'redaction', 'crashlytics-event.yaml.txt',
-);
-const FIXTURE_TEXT = readFileSync(fixturePath, 'utf8');
 const METHOD_NOT_FOUND = -32601;
 const INTERNAL_ERROR = -32603;
+const FIXTURES_ENV = 'CRASHPILOT_FAKE_FIXTURES';
 
-const TOOL = {
-  name: 'crashlytics_get_issue',
-  description: 'Fake Crashlytics issue lookup used for end-to-end tests.',
-  inputSchema: { type: 'object', properties: {} },
+// Tool name to the fixture file it is served from when CRASHPILOT_FAKE_FIXTURES names a directory.
+const DIR_FIXTURES = {
+  crashlytics_get_issue: 'get_issue.yaml.txt',
+  crashlytics_list_events: 'list_events.yaml.txt',
+  crashlytics_batch_get_events: 'batch_get_events.yaml.txt',
 };
+
+const describeTool = (name, description, text) => ({
+  definition: { name, description, inputSchema: { type: 'object', properties: {} } },
+  text,
+});
+
+function loadDefaultTools() {
+  const path = join(dirname(fileURLToPath(import.meta.url)), '..', 'fixtures', 'redaction', 'crashlytics-event.yaml.txt');
+  const description = 'Fake Crashlytics issue lookup used for end-to-end tests.';
+  return [describeTool('crashlytics_get_issue', description, readFileSync(path, 'utf8'))];
+}
+
+// A tool whose fixture file is absent is not offered, so a call to it is answered as an unknown tool.
+function loadDirectoryTools(dir) {
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) {
+    console.error(`${FIXTURES_ENV} is not a directory: ${dir}`);
+    process.exit(1);
+  }
+  return Object.entries(DIR_FIXTURES)
+    .filter(([, file]) => existsSync(join(dir, file)))
+    .map(([name, file]) => describeTool(name, `Fake ${name} used for end-to-end tests.`, readFileSync(join(dir, file), 'utf8')));
+}
+
+const loadTools = () => (process.env[FIXTURES_ENV] ? loadDirectoryTools(process.env[FIXTURES_ENV]) : loadDefaultTools());
+const TOOLS = new Map(loadTools().map((tool) => [tool.definition.name, tool]));
 
 const handlers = {
   initialize: (params) => ({
@@ -26,10 +48,11 @@ const handlers = {
     serverInfo: { name: 'fake-crashlytics-mcp', version: '0.0.0' },
   }),
   ping: () => ({}),
-  'tools/list': () => ({ tools: [TOOL] }),
+  'tools/list': () => ({ tools: [...TOOLS.values()].map((tool) => tool.definition) }),
   'tools/call': (params) => {
-    if (params?.name !== TOOL.name) throw new Error(`Unknown tool: ${params?.name}`);
-    return { content: [{ type: 'text', text: FIXTURE_TEXT }] };
+    const tool = TOOLS.get(params?.name);
+    if (!tool) throw new Error(`Unknown tool: ${params?.name}`);
+    return { content: [{ type: 'text', text: tool.text }] };
   },
 };
 

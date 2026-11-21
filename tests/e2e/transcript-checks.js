@@ -1,4 +1,6 @@
-// Shared by the automated e2e test and the manual transcript verifier.
+// Shared by the automated e2e test and the manual transcript verifiers.
+import { redactText } from '../../scripts/lib/redact-core.js';
+
 const TOOL_SUFFIX = 'crashlytics_get_issue';
 export const REQUIRED = [
   'CartViewModel.kt:142', '[REDACTED]', 'user_tier: gold', '67A3B2C1000000011B2C3D4E5F607182',
@@ -22,16 +24,51 @@ export function collectStrings(value) {
   return [];
 }
 
+// Every read tool whose output carries event-level data; the MCP prefix before the short name varies by server.
+const READ_TOOL = /(?:^|__)(crashlytics_(?:get_issue|list_events|batch_get_events|get_report|list_notes))$/;
+const shortToolName = (name) => READ_TOOL.exec(String(name))?.[1];
+
+function matchingToolUses(events, isWanted) {
+  return new Map(
+    events.filter((e) => e.type === 'assistant').flatMap(contentBlocks)
+      .filter((b) => b.type === 'tool_use' && isWanted(b.name))
+      .map((b) => [b.id, shortToolName(b.name) ?? String(b.name)]),
+  );
+}
+
+function toolResultsFor(events, tools) {
+  return events.filter((e) => e.type === 'user').flatMap(contentBlocks)
+    .filter((b) => b.type === 'tool_result' && tools.has(b.tool_use_id))
+    .map((b) => ({ toolUseId: b.tool_use_id, tool: tools.get(b.tool_use_id), content: b.content, isError: b.is_error === true }));
+}
+
 // Model-visible only: message.content tool_result blocks. The top-level toolUseResult is a local record.
 export function findCrashlyticsToolResults(events) {
-  const ids = new Set(
-    events.filter((e) => e.type === 'assistant').flatMap(contentBlocks)
-      .filter((b) => b.type === 'tool_use' && String(b.name).endsWith(TOOL_SUFFIX))
-      .map((b) => b.id),
-  );
-  return events.filter((e) => e.type === 'user').flatMap(contentBlocks)
-    .filter((b) => b.type === 'tool_result' && ids.has(b.tool_use_id))
-    .map((b) => ({ toolUseId: b.tool_use_id, content: b.content, isError: b.is_error === true }));
+  return toolResultsFor(events, matchingToolUses(events, (name) => String(name).endsWith(TOOL_SUFFIX)));
+}
+
+// Results of every Crashlytics read tool, for checks that need no must-survive values.
+export function findCrashlyticsReadResults(events) {
+  return toolResultsFor(events, matchingToolUses(events, (name) => shortToolName(name) !== undefined));
+}
+
+// A string the redactor would still change holds PII. Text equality, not the hit count, decides: a `[REDACTED]`
+// body line of a `|2-` block scalar is re-masked to the same text and is not a leak.
+function countRemainingHits(text) {
+  const again = redactText(text);
+  return again.text === text ? 0 : again.count;
+}
+
+/**
+ * Re-runs the redactor over every model-visible string of every Crashlytics read tool_result. A result with a
+ * non-zero count leaked. Matched values are never returned, so the report is safe to print.
+ */
+export function findUnredactedPii(events) {
+  return findCrashlyticsReadResults(events)
+    .map(({ toolUseId, tool, content }) => ({
+      toolUseId, tool, count: collectStrings(content).reduce((sum, text) => sum + countRemainingHits(text), 0),
+    }))
+    .filter((entry) => entry.count > 0);
 }
 
 export function localRecordLeaks(events) {
