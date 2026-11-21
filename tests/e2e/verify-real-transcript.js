@@ -4,7 +4,7 @@
 // Prints counts only, never the matched values, so the output is safe to paste.
 import { readFileSync } from 'node:fs';
 import {
-  findCrashlyticsResults, findForbiddenValues, findUnredactedPii, parseJsonlReport,
+  findCrashlyticsResults, findForbiddenValues, findUnredactedPii, parseForbidList, parseJsonlReport,
 } from './transcript-checks.js';
 
 const USAGE = 'usage: verify-real-transcript.js <transcript.jsonl> [--forbid <values.txt>]';
@@ -30,7 +30,7 @@ function parseArgs(argv) {
 
 function loadForbiddenValues(forbidPath) {
   if (!forbidPath) return [];
-  const values = readFileOrExit(forbidPath, 'forbid list').split('\n').filter(Boolean);
+  const values = parseForbidList(readFileOrExit(forbidPath, 'forbid list'));
   return values.length > 0 ? values : fail(`forbid list is empty: ${forbidPath}`);
 }
 

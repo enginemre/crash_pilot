@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { redactText } from '../scripts/lib/redact-core.js';
 import {
-  checkRedaction, findCrashlyticsToolResults, findForbiddenValues, findUnredactedPii, localRecordLeaks, parseJsonl,
-  parseJsonlReport, FORBIDDEN, REQUIRED,
+  checkRedaction, findCrashlyticsToolResults, findForbiddenValues, findUnredactedPii, localRecordLeaks, parseForbidList,
+  parseJsonl, parseJsonlReport, FORBIDDEN, REQUIRED,
 } from './e2e/transcript-checks.js';
 
 const GOOD = `frame CartViewModel.kt:142 user: [REDACTED] ${REQUIRED.slice(2).join(' ')}`;
@@ -382,4 +382,61 @@ test('verify-real-transcript --forbid passes on a redacted transcript', () => {
 test('verify-real-transcript --forbid with an unreadable or empty list exits 2', () => {
   assert.equal(runVerifier(eventsTranscript('x'), { extraArgs: ['--forbid', join(tmpdir(), 'crashpilot-no-such.txt')] }).status, 2);
   assert.equal(runVerifier(eventsTranscript('x'), { extraArgs: ['--forbid', 'empty.txt'], extraFiles: { 'empty.txt': '\n\n' } }).status, 2);
+});
+
+test('parseForbidList splits on CRLF or LF, trims each value and drops empty lines', () => {
+  assert.deepEqual(parseForbidList(`a@b.co\r\n  tok_x  \r\n\t\r\n\nlast`), ['a@b.co', 'tok_x', 'last']);
+  assert.deepEqual(parseForbidList(' \n\t\r\n'), []);
+});
+
+test('findForbiddenValues trims listed values and never lets a blank one match everything', () => {
+  const events = eventsTranscript(`kept ${RAW_EMAIL} text`);
+  assert.equal(findForbiddenValues(events, [`${RAW_EMAIL}\r`])[0].count, 1);
+  assert.equal(findForbiddenValues(events, [` ${RAW_EMAIL}  `])[0].count, 1);
+  assert.deepEqual(findForbiddenValues(events, ['   ', '\t', '\r']), []);
+});
+
+test('verify-real-transcript --forbid catches a hit through a CRLF or trailing-space list', () => {
+  const events = eventsTranscript(`kept ${RAW_EMAIL}`);
+  for (const [name, list] of Object.entries({ crlf: `other\r\n${RAW_EMAIL}\r\n`, trailing: `${RAW_EMAIL}   \n`, tab: `${RAW_EMAIL}\t\n` })) {
+    const run = runVerifier(events, { extraArgs: ['--forbid', 'forbid.txt'], extraFiles: { 'forbid.txt': list } });
+    assert.equal(run.status, 1, name);
+    assert.match(run.stdout, /^FAIL crashlytics_list_events e1 forbidden 1$/m, name);
+  }
+});
+
+test('verify-real-transcript --forbid ignores whitespace-only lines instead of matching everything', () => {
+  const events = eventsTranscript(redactText(fixture('list_events.yaml.txt')).text);
+  const list = `   \n\t\r\n${fixture('forbidden.txt')}\n \n`;
+  const run = runVerifier(events, { extraArgs: ['--forbid', 'forbid.txt'], extraFiles: { 'forbid.txt': list } });
+  assert.equal(run.status, 0, run.stdout);
+});
+
+test('verify-real-transcript --forbid rejects a file of whitespace only', () => {
+  const run = runVerifier(eventsTranscript('x'), { extraArgs: ['--forbid', 'ws.txt'], extraFiles: { 'ws.txt': '  \r\n\t\n \n' } });
+  assert.equal(run.status, 2);
+  assert.doesNotMatch(run.stdout, /PASS/);
+});
+
+test('the scope matches the hook: any tool name holding crashlytics_ is checked', () => {
+  const raw = `email: ${RAW_EMAIL}`;
+  const dashed = [use('d', 'mcp__firebase__crashlytics_get-issue'), result('d', raw)];
+  assert.equal(findUnredactedPii(dashed)[0].tool, 'crashlytics_get-issue');
+  const suffixed = [use('s', 'mcp__firebase__crashlytics_get_issue_v2'), result('s', raw)];
+  assert.equal(findUnredactedPii(suffixed)[0].tool, 'crashlytics_get_issue_v2');
+  assert.deepEqual(findUnredactedPii([use('n', 'mcp__firebase__firebase_get_environment'), result('n', raw)]), []);
+});
+
+test('each fixture dir points its issue sampleEvent at one of its own event ids', () => {
+  for (const dir of ['rca', 'rca-obfuscated']) {
+    const eventIds = [...fixture('list_events.yaml.txt', dir).matchAll(/^ {2}eventId: ([0-9a-f]{32})$/gm)].map((m) => m[1]);
+    const sampled = [...fixture('get_issue.yaml.txt', dir).matchAll(/sampleEvent: \S+\/events\/([0-9a-f]{32})$/gm)].map((m) => m[1]);
+    assert.equal(sampled.length, 2, dir);
+    for (const id of sampled) assert.ok(eventIds.includes(id), `${dir}: ${id}`);
+  }
+});
+
+test('.gitattributes keeps the fixtures on LF so a CRLF checkout cannot change them', () => {
+  const attributes = readFileSync(new URL('../.gitattributes', import.meta.url), 'utf8');
+  assert.match(attributes, /^tests\/fixtures\/\*\* text eol=lf$/m);
 });

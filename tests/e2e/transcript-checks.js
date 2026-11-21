@@ -24,10 +24,13 @@ export function collectStrings(value) {
   return [];
 }
 
-// Same scope as the PostToolUse hook (`mcp__.*crashlytics_.*`): every Crashlytics tool, write tools included.
-const CRASHLYTICS_TOOL = /crashlytics_\w+$/;
+// Same scope as the PostToolUse hook (`mcp__.*crashlytics_.*`): any tool name holding `crashlytics_`, write tools
+// included. The label starts at `crashlytics_` so it does not depend on the server prefix.
 const UNKNOWN_TOOL = 'unknown';
-const crashlyticsToolName = (name) => CRASHLYTICS_TOOL.exec(String(name))?.[0];
+function crashlyticsToolName(name) {
+  const at = String(name).indexOf('crashlytics_');
+  return at < 0 ? undefined : String(name).slice(at);
+}
 
 function toolUseNames(events) {
   return new Map(
@@ -92,12 +95,18 @@ export function findUnredactedPii(events) {
     .filter((entry) => entry.count > 0);
 }
 
+// One raw value per line; CRLF files and padding are tolerated and blank lines carry no value.
+export function parseForbidList(text) {
+  return text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+}
+
 /**
  * Independent of the redactor: reports results that still hold any of the listed raw values. `count` is how many
  * of the listed values were found, never which.
  */
 export function findForbiddenValues(events, values) {
-  const wanted = values.filter(Boolean);
+  // A blank value would match every string, and a stray `\r` or space would make a real hit pass silently.
+  const wanted = values.map((v) => v.trim()).filter(Boolean);
   return findCrashlyticsResults(events)
     .map(({ toolUseId, tool, content }) => {
       const strings = collectStrings(content);

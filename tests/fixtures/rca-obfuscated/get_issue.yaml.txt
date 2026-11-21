@@ -2,7 +2,7 @@ id: 5f2c9a7d3e1b4c6a8f0e2d4b6a8c0e1f
 title: java.lang.IllegalStateException
 subtitle: Coupon expired before checkout completed
 errorType: FATAL
-sampleEvent: projects/123456789012/apps/1:123456789012:android:0a1b2c3d4e5f6a7b/events/67a3b2c1000000011b2c3d4e5f607182
+sampleEvent: projects/123456789012/apps/1:123456789012:android:0a1b2c3d4e5f6a7b/events/4e5f6a7b8c9d0e1f2a3b4c5d6e7f8091
 uri: https://console.firebase.google.com/project/crashpilot-synthetic/crashlytics/app/android:com.example.crashpilot/issues/5f2c9a7d3e1b4c6a8f0e2d4b6a8c0e1f
 firstSeenVersion: 4.11.0 (4110)
 lastSeenVersion: 4.12.0 (4120)
@@ -15,4 +15,4 @@ state: OPEN
 notesCount: 0
 variants:
   - id: 8d41c6e0a2b94f7d9c3e5a1b7f2d4c60
-    sampleEvent: projects/123456789012/apps/1:123456789012:android:0a1b2c3d4e5f6a7b/events/67a3b2c1000000011b2c3d4e5f607182
+    sampleEvent: projects/123456789012/apps/1:123456789012:android:0a1b2c3d4e5f6a7b/events/4e5f6a7b8c9d0e1f2a3b4c5d6e7f8091
