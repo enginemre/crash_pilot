@@ -54,7 +54,7 @@ CRASHPILOT_REPORT_EOF
 
 Values (a value that fails its check is not passed: record a gap, or stop where the step says):
 - `<root>`: absolute project root, with no `'`.
-- `<symbol>`: the frame's class and method, with the class cut at its first `$`: `pkg.Outer$Inner$1.invoke` becomes `pkg.Outer.invoke`, `pkg.Foo$$ExternalSyntheticLambda0.run` becomes `pkg.Foo.run`. For an R8 class `-$$Lambda$Foo$bar$0`, use `Foo`. The locator maps every `$` form to the outer class's file anyway, and a `$` in a command needs approval. Only `A-Z a-z 0-9 . _ -`, and not starting with `-`.
+- `<symbol>`: the frame's class and method, with the class cut at its first `$`: `pkg.Outer$Inner$1.invoke` becomes `pkg.Outer.invoke`, `pkg.Foo$$ExternalSyntheticLambda0.run` becomes `pkg.Foo.run`. For an R8 class `-$$Lambda$Foo$bar$0`, use `Foo`. Drop `<` and `>` from the method (`<init>` becomes `init`). The locator maps every `$` form to the outer class's file and does not use the method name, so the result is the same, and a `$` in a command needs approval. Only `A-Z a-z 0-9 . _ -`, and not starting with `-`.
 - `<file>`: the frame's file basename, only `A-Z a-z 0-9 . _ -`. `<n>`: the frame's line, a positive integer; leave out `--line=<n>` when there is none.
 - `<version>`: the name part of a display version (`4.12.0` from `4.12.0 (4120)`), only `0-9 A-Z a-z . _ + -`, at most 64 characters, not starting with `-`.
 - `<issueId>`: the id from step 1.
@@ -78,11 +78,11 @@ Usage: /crashpilot:rca <issue-id or Console URL> [--app <appId>]
 First match wins:
 1. `--app`: it must match `1:<digits>:android:<hex>`. Otherwise stop with "`--app` needs an Android Firebase appId (`1:<projectNumber>:android:<hash>`)."
 2. Read `<root>/.crashpilot.json`. A valid JSON object whose `apps.android` is a string is the selection, in interactive and non-interactive runs. Do not ask.
-3. Otherwise run `discovery.js` and choose exactly like doctor Step 2. Read "Step 2: Choose the app" in `${CLAUDE_PLUGIN_ROOT}/skills/doctor/SKILL.md` and follow its "Build the choice list" and "Ask" rules for the Android platform only: one entry per unique app with its variant label, CI-injected flavors as their own `<flavor> — paste appId` entry, up to 3 entries as options, 4 or more as a numbered list in the question text, a pasted appId under Other. In place of `Skip android` and `None of these`, offer `Cancel`.
+3. Otherwise run `discovery.js` and choose exactly like doctor Step 2. Read "Step 2: Choose the app" in `${CLAUDE_PLUGIN_ROOT}/skills/doctor/SKILL.md` and follow its "Build the choice list" and "Ask" rules for the Android platform only: one entry per unique app with its variant label, CI-injected flavors as their own `<flavor> — paste appId` entry, up to 3 entries as options, 4 or more as a numbered list in the question text, a pasted appId under Other. In place of `Skip android`, offer `Cancel`: up to 3 entries get their options plus `Cancel`; 4 or more get `Cancel` and `None of these`.
 
 Endings of choice 3 (exact text, appIds verbatim):
 - No Android app in discovery, or discovery exited non-zero: "No Android Firebase app found in this project. Rerun with `--app <appId>`."
-- `Cancel`, an invalid Other answer, or a dialog dismissed twice (ask once more after the first dismissal): "No app chosen. Rerun with `--app <appId>`, or run `/crashpilot:doctor` to choose and save one."
+- `Cancel`, `None of these`, an invalid Other answer, or a dialog dismissed twice (ask once more after the first dismissal): "No app chosen. Rerun with `--app <appId>`, or run `/crashpilot:doctor` to choose and save one."
 - Non-interactive: "No app selected (no dialog in this run). Rerun with `--app <appId>`, or run `/crashpilot:doctor` interactively to save one. Apps:" followed by one line per entry, `<label> — <appId>`.
 
 Never write `.crashpilot.json`; doctor saves choices.
