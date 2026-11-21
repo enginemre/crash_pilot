@@ -13,7 +13,7 @@ Pre-release (slice 2: Android RCA).
 | `/crashpilot:doctor [project-root]` | Checks the project, the Firebase MCP, sign-in and symbol upload, and lets you choose and save the Firebase app per platform. |
 | `/crashpilot:rca <issue-id or Console URL> [--app <appId>]` | Android root-cause analysis of one Crashlytics issue: reads up to 5 events, maps the crashing frame to local code, ranks candidate commits with read-only git, and prints a compact, evidence-cited RCA. Stops with the mapping-upload fix on obfuscated traces. Saves the full report to `.crashpilot/reports/<issue>.md` only when you choose Save. |
 
-`rca` uses the app from `--app`, else `apps.android` in `.crashpilot.json`, else asks you. Its investigator agent runs read-only git commands, which Claude Code asks you to approve unless you allow them.
+`rca` uses the app from `--app`, else `apps.android` in `.crashpilot.json`, else asks you. Its investigator agent runs read-only git commands; Claude Code asks you to approve each call.
 
 ## Install
 

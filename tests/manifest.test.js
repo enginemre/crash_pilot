@@ -124,6 +124,12 @@ test("rca skill body runs each script in the pre-approved form and pins its key 
     "Work silently",
     "skills/doctor/SKILL.md",
     "not starting with `-`",
+    "Never in the background",
+    "`{\"issueId\": \"<id>\"}`",
+    "`blamed.inRange` is `true`",
+    "`pkg.Foo.applyCoupon$lambda$0` becomes `pkg.Foo.applyCoupon`",
+    "no commits ranked: git not approved in this run",
+    "for the chosen frame",
   ]) {
     assert.ok(body.includes(needle), `rca skill must mention ${needle}`);
   }
@@ -132,7 +138,7 @@ test("rca skill body runs each script in the pre-approved form and pins its key 
 test("Crashlytics reference documents the event tools the rca skill uses", () => {
   const text = readFileSync(new URL("../references/crashlytics-mcp.md", import.meta.url), "utf8");
   assert.match(text, /^## Event tools$/m);
-  for (const needle of ["filter.issueId", "`pageSize` defaults to 1", "filterExpression", "`names`", "sampleEvent"]) {
+  for (const needle of ["filter.issueId", "`filter` is a JSON object", "defaults to 1", "`5`, not `\"5\"`", "filterExpression", "`names`", "sampleEvent"]) {
     assert.ok(text.includes(needle), `event tool guidance must mention ${needle}`);
   }
 });
