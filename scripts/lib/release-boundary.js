@@ -13,6 +13,8 @@ export function runGit(repo, args) {
     encoding: 'utf8',
     timeout: GIT_TIMEOUT_MS,
     maxBuffer: GIT_MAX_BUFFER,
+    // C locale keeps git's messages untranslated; the not-a-repository check reads stderr.
+    env: { ...process.env, LC_ALL: 'C', LANG: 'C' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 }
@@ -84,13 +86,18 @@ function locatePreviousCommit({ git, repo, tags, notes }, previousVersion, bound
   return { commit, source: 'version-literal' };
 }
 
+function previousNotFoundNote({ chainEnded }, versionName) {
+  if (chainEnded) return `${versionName} replaced a same-base pre-release literal; the chain ended without an earlier version`;
+  return `previous version not found in the commit that introduced ${versionName}`;
+}
+
 function locateByLiteral(context, versionName) {
   const { git, repo, notes } = context;
   const introduction = findLiteralIntroduction(git, repo, versionName, notes);
   if (introduction === null) return null;
   const boundary = { commit: introduction.commit, date: introduction.date, source: 'version-literal', ref: null };
   if (introduction.previousVersion === null) {
-    notes.push(`previous version not found in the commit that introduced ${versionName}`);
+    notes.push(previousNotFoundNote(introduction, versionName));
     return { boundary, previous: null };
   }
   const located =

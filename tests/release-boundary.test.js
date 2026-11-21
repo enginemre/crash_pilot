@@ -1,7 +1,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -385,7 +385,8 @@ test('SNAPSHOT flow with no earlier release: previous is null with a note, never
   const result = findReleaseBoundary(repo, '9.8.13');
   assert.equal(result.boundary.commit, release);
   assert.equal(result.previous, null);
-  assert.ok(result.notes.some((note) => note.includes('previous version not found')));
+  assert.ok(result.notes.some((note) => note.includes('chain ended without an earlier version')), result.notes.join('|'));
+  assert.equal(result.notes.some((note) => note.includes('not found in the commit')), false);
 });
 
 for (const lookalike of ['4.12.0.1', '4.12.0-rc1', '4.12.01']) {
@@ -407,4 +408,37 @@ test('pickaxe loop skips a rejected first candidate, then finds the real bump', 
   const result = findReleaseBoundary(repo, '4.12.0');
   assert.equal(result.boundary.commit, bump);
   assert.deepEqual(result.previous, { version: '4.11.3', commit: first, source: 'version-literal' });
+});
+
+test('a failing same-base follow-up search keeps the boundary and notes the failure', () => {
+  const repo = makeRepo();
+  commitFile(repo, GRADLE_PATH, kotlinVersion('9.8.12'));
+  commitFile(repo, GRADLE_PATH, kotlinVersion('9.8.13-SNAPSHOT'));
+  const release = commitFile(repo, GRADLE_PATH, kotlinVersion('9.8.13'));
+  let logCalls = 0;
+  const failOnSecondLog = (repoArg, args) => {
+    if (args[0] === 'log' && (logCalls += 1) === 2) throw execError({ code: 'ETIMEDOUT' }, repoArg);
+    return runGit(repoArg, args);
+  };
+  const result = findReleaseBoundary(repo, '9.8.13', { git: failOnSecondLog });
+  assert.equal(result.boundary.commit, release);
+  assert.equal(result.boundary.source, 'version-literal');
+  assert.equal(result.previous, null);
+  assert.ok(result.notes.includes('same-base lookup failed: timed out after 10 s'), result.notes.join('|'));
+  assert.equal(JSON.stringify(result).includes(repo), false);
+});
+
+test('runGit forces the C locale so git messages are not translated', () => {
+  const binDir = mkdtempSync(join(tmpdir(), 'crashpilot-boundary-bin-'));
+  tempDirs.push(binDir);
+  const fakeGit = join(binDir, 'git');
+  writeFileSync(fakeGit, '#!/bin/sh\necho "locale=$LC_ALL/$LANG" >&2\nexit 1\n');
+  chmodSync(fakeGit, 0o755);
+  const originalPath = process.env.PATH;
+  process.env.PATH = `${binDir}:${originalPath}`;
+  try {
+    assert.throws(() => runGit(binDir, ['rev-parse']), (error) => String(error.stderr).includes('locale=C/C'));
+  } finally {
+    process.env.PATH = originalPath;
+  }
 });

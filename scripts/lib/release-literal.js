@@ -1,7 +1,7 @@
 import { describeGitError } from './release-git-error.js';
 
 const MAX_SAME_BASE_DEPTH = 3;
-const PATHSPECS =['*.gradle', '*.gradle.kts', '*.properties', '*.toml', 'buildSrc/**', 'build-logic/**'];
+const PATHSPECS = ['*.gradle', '*.gradle.kts', '*.properties', '*.toml', 'buildSrc/**', 'build-logic/**'];
 const COMMIT_HASH = /^[0-9a-f]{40,64}$/;
 // versionName / VERSION_NAME / const val versionName, then an optional type or operator, then the value.
 // The gap excludes digits so the value cannot start mid-number (VERSION_NAME=4.11.3 must not read as 3).
@@ -92,21 +92,32 @@ function readIntroduction(git, repo, commit, versionName, notes) {
   }
 }
 
-/** The earlier release is found through the same-base literal's own introduction (SNAPSHOT or rc before the release). */
+/**
+ * The earlier release is found through the same-base literal's own introduction (SNAPSHOT or rc before the release).
+ * Its history search is a full `git log -G`, so a failure there is a note, not the loss of the boundary.
+ */
 function followSameBase(git, repo, introduction, notes, depth) {
-  if (introduction.previousVersion !== null || introduction.sameBaseVersion === null || depth >= MAX_SAME_BASE_DEPTH) {
-    return introduction.previousVersion;
+  const { previousVersion, sameBaseVersion } = introduction;
+  if (previousVersion !== null) return { previousVersion, chainEnded: false };
+  if (sameBaseVersion === null) return { previousVersion: null, chainEnded: false };
+  if (depth < MAX_SAME_BASE_DEPTH) {
+    try {
+      const earlier = findLiteralIntroduction(git, repo, sameBaseVersion, notes, depth + 1)?.previousVersion ?? null;
+      if (earlier !== null) return { previousVersion: earlier, chainEnded: false };
+    } catch (error) {
+      notes.push(`same-base lookup failed: ${describeGitError(error)}`);
+    }
   }
-  return findLiteralIntroduction(git, repo, introduction.sameBaseVersion, notes, depth + 1)?.previousVersion ?? null;
+  return { previousVersion: null, chainEnded: true };
 }
 
-/** Oldest commit whose diff adds the literal as a version value: { commit, date, file, previousVersion } or null. */
+/** Oldest commit whose diff adds the literal as a version value: { commit, date, file, previousVersion, chainEnded } or null. */
 export function findLiteralIntroduction(git, repo, versionName, notes = [], depth = 0) {
   for (const { commit, date } of listCandidateCommits(git, repo, versionName)) {
     const introduction = readIntroduction(git, repo, commit, versionName, notes);
     if (!introduction) continue;
-    const previousVersion = followSameBase(git, repo, introduction, notes, depth);
-    return { commit, date, file: introduction.file, previousVersion };
+    const { previousVersion, chainEnded } = followSameBase(git, repo, introduction, notes, depth);
+    return { commit, date, file: introduction.file, previousVersion, chainEnded };
   }
   return null;
 }
