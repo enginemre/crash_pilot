@@ -49,12 +49,10 @@ test('tools/call returns the synthetic fixture text', () => {
   assert.match(reply.result.content[0].text, /CartViewModel\.kt:142/);
 });
 
-const rcaFixtures = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'rca');
-const SOURCE_OF = {
-  crashlytics_get_issue: 'issue.yaml.txt',
-  crashlytics_list_events: 'events.yaml.txt',
-  crashlytics_batch_get_events: 'events.yaml.txt',
-};
+const fixturesRoot = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
+const rcaFixtures = join(fixturesRoot, 'rca');
+const obfuscatedFixtures = join(fixturesRoot, 'rca-obfuscated');
+// The committed fixture dirs are served as they are, so these are the names the fake server reads.
 const FILE_OF = {
   crashlytics_get_issue: 'get_issue.yaml.txt',
   crashlytics_list_events: 'list_events.yaml.txt',
@@ -64,7 +62,7 @@ const FILE_OF = {
 function makeFixturesDir(t) {
   const dir = mkdtempSync(join(tmpdir(), 'crashpilot-fakefix-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  for (const [tool, source] of Object.entries(SOURCE_OF)) copyFileSync(join(rcaFixtures, source), join(dir, FILE_OF[tool]));
+  for (const file of Object.values(FILE_OF)) copyFileSync(join(rcaFixtures, file), join(dir, file));
   return dir;
 }
 
@@ -75,17 +73,29 @@ test('without CRASHPILOT_FAKE_FIXTURES only the redaction fixture tool is listed
 
 test('a fixtures dir lists the three Crashlytics read tools', (t) => {
   const [reply] = exchange([{ id: 1, method: 'tools/list' }], { CRASHPILOT_FAKE_FIXTURES: makeFixturesDir(t) });
-  assert.deepEqual(reply.result.tools.map((x) => x.name).sort(), Object.keys(SOURCE_OF).sort());
+  assert.deepEqual(reply.result.tools.map((x) => x.name).sort(), Object.keys(FILE_OF).sort());
 });
 
-test('a fixtures dir serves each tool from its file', (t) => {
-  const env = { CRASHPILOT_FAKE_FIXTURES: makeFixturesDir(t) };
-  const requests = Object.keys(SOURCE_OF).map((name, i) => ({ id: i + 1, method: 'tools/call', params: { name } }));
-  const replies = exchange(requests, env);
-  Object.entries(SOURCE_OF).forEach(([tool, source], i) => {
-    assert.equal(replies[i].result.content[0].type, 'text');
-    assert.equal(replies[i].result.content[0].text, readFileSync(join(rcaFixtures, source), 'utf8'), tool);
+test('the committed normal and obfuscated fixture dirs are served as they are', () => {
+  for (const dir of [rcaFixtures, obfuscatedFixtures]) {
+    const requests = Object.keys(FILE_OF).map((name, i) => ({ id: i + 1, method: 'tools/call', params: { name } }));
+    const replies = exchange(requests, { CRASHPILOT_FAKE_FIXTURES: dir });
+    Object.entries(FILE_OF).forEach(([tool, file], i) => {
+      assert.equal(replies[i].result.content[0].type, 'text');
+      assert.equal(replies[i].result.content[0].text, readFileSync(join(dir, file), 'utf8'), `${dir} ${tool}`);
+    });
+  }
+});
+
+test('a fixtures dir with none of the served files fails startup loudly', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'crashpilot-fakefix-empty-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  copyFileSync(join(rcaFixtures, 'forbidden.txt'), join(dir, 'forbidden.txt'));
+  const { status, stderr } = spawnSync(process.execPath, [server], {
+    input: '', encoding: 'utf8', env: { ...process.env, CRASHPILOT_FAKE_FIXTURES: dir },
   });
+  assert.notEqual(status, 0);
+  assert.match(stderr, /CRASHPILOT_FAKE_FIXTURES/);
 });
 
 test('with a fixtures dir an unknown tool is a JSON-RPC error and the redaction fixture is not served', (t) => {
@@ -126,6 +136,7 @@ test('make-manual-config --fixtures wires the fixtures dir into the fake server 
   assert.equal(mcp.mcpServers.fakefirebase.env.CRASHPILOT_FAKE_FIXTURES, fixtures);
   assert.match(run.stdout, /crashlytics_list_events/);
   assert.match(run.stdout, /verify-real-transcript\.js/);
+  assert.match(run.stdout, /~\/\.claude\/projects\/<project-slug>\/<session-id>\.jsonl/);
 });
 
 test('make-manual-config without --fixtures keeps the old config and prompt', (t) => {

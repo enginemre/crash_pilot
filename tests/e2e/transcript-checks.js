@@ -1,5 +1,5 @@
 // Shared by the automated e2e test and the manual transcript verifiers.
-import { redactText } from '../../scripts/lib/redact-core.js';
+import { redactText, redactValue } from '../../scripts/lib/redact-core.js';
 
 const TOOL_SUFFIX = 'crashlytics_get_issue';
 export const REQUIRED = [
@@ -24,50 +24,85 @@ export function collectStrings(value) {
   return [];
 }
 
-// Every read tool whose output carries event-level data; the MCP prefix before the short name varies by server.
-const READ_TOOL = /(?:^|__)(crashlytics_(?:get_issue|list_events|batch_get_events|get_report|list_notes))$/;
-const shortToolName = (name) => READ_TOOL.exec(String(name))?.[1];
+// Same scope as the PostToolUse hook (`mcp__.*crashlytics_.*`): every Crashlytics tool, write tools included.
+const CRASHLYTICS_TOOL = /crashlytics_\w+$/;
+const UNKNOWN_TOOL = 'unknown';
+const crashlyticsToolName = (name) => CRASHLYTICS_TOOL.exec(String(name))?.[0];
 
-function matchingToolUses(events, isWanted) {
+function toolUseNames(events) {
   return new Map(
     events.filter((e) => e.type === 'assistant').flatMap(contentBlocks)
-      .filter((b) => b.type === 'tool_use' && isWanted(b.name))
-      .map((b) => [b.id, shortToolName(b.name) ?? String(b.name)]),
+      .filter((b) => b.type === 'tool_use')
+      .map((b) => [b.id, b.name]),
   );
 }
 
-function toolResultsFor(events, tools) {
-  return events.filter((e) => e.type === 'user').flatMap(contentBlocks)
-    .filter((b) => b.type === 'tool_result' && tools.has(b.tool_use_id))
-    .map((b) => ({ toolUseId: b.tool_use_id, tool: tools.get(b.tool_use_id), content: b.content, isError: b.is_error === true }));
+function toolResultBlocks(events) {
+  return events.filter((e) => e.type === 'user').flatMap(contentBlocks).filter((b) => b.type === 'tool_result');
 }
+
+const toResult = (block, tool) => ({
+  toolUseId: block.tool_use_id, tool, content: block.content, isError: block.is_error === true,
+});
 
 // Model-visible only: message.content tool_result blocks. The top-level toolUseResult is a local record.
 export function findCrashlyticsToolResults(events) {
-  return toolResultsFor(events, matchingToolUses(events, (name) => String(name).endsWith(TOOL_SUFFIX)));
+  const names = toolUseNames(events);
+  return toolResultBlocks(events)
+    .filter((b) => String(names.get(b.tool_use_id)).endsWith(TOOL_SUFFIX))
+    .map((b) => toResult(b, crashlyticsToolName(names.get(b.tool_use_id))));
 }
 
-// Results of every Crashlytics read tool, for checks that need no must-survive values.
-export function findCrashlyticsReadResults(events) {
-  return toolResultsFor(events, matchingToolUses(events, (name) => shortToolName(name) !== undefined));
+// Every tool_result a Crashlytics tool could have produced. One whose tool_use is missing from the transcript
+// cannot be ruled out, so it is in scope as tool `unknown` instead of being skipped.
+export function findCrashlyticsResults(events) {
+  const names = toolUseNames(events);
+  return toolResultBlocks(events).flatMap((block) => {
+    if (!names.has(block.tool_use_id)) return [toResult(block, UNKNOWN_TOOL)];
+    const tool = crashlyticsToolName(names.get(block.tool_use_id));
+    return tool ? [toResult(block, tool)] : [];
+  });
 }
 
 // A string the redactor would still change holds PII. Text equality, not the hit count, decides: a `[REDACTED]`
 // body line of a `|2-` block scalar is re-masked to the same text and is not a leak.
-function countRemainingHits(text) {
-  const again = redactText(text);
-  return again.text === text ? 0 : again.count;
+function countStringHits(content) {
+  return collectStrings(content).reduce((sum, text) => {
+    const again = redactText(text);
+    return sum + (again.text === text ? 0 : again.count);
+  }, 0);
+}
+
+// Key-driven rules (`user.id`, `auth_token`) fire only on the structure, which the per-string scan cannot see.
+function countStructuredHits(content) {
+  const again = redactValue(content);
+  return JSON.stringify(again.value) === JSON.stringify(content) ? 0 : again.count;
 }
 
 /**
- * Re-runs the redactor over every model-visible string of every Crashlytics read tool_result. A result with a
- * non-zero count leaked. Matched values are never returned, so the report is safe to print.
+ * Re-runs the redactor over every model-visible string and structure of every Crashlytics tool_result. `count`
+ * is the number of redactor hits and is only meaningful as `>= 1` meaning leaked. Matched values are never
+ * returned, so the report is safe to print.
  */
 export function findUnredactedPii(events) {
-  return findCrashlyticsReadResults(events)
+  return findCrashlyticsResults(events)
     .map(({ toolUseId, tool, content }) => ({
-      toolUseId, tool, count: collectStrings(content).reduce((sum, text) => sum + countRemainingHits(text), 0),
+      toolUseId, tool, count: countStringHits(content) + countStructuredHits(content),
     }))
+    .filter((entry) => entry.count > 0);
+}
+
+/**
+ * Independent of the redactor: reports results that still hold any of the listed raw values. `count` is how many
+ * of the listed values were found, never which.
+ */
+export function findForbiddenValues(events, values) {
+  const wanted = values.filter(Boolean);
+  return findCrashlyticsResults(events)
+    .map(({ toolUseId, tool, content }) => {
+      const strings = collectStrings(content);
+      return { toolUseId, tool, count: wanted.filter((v) => strings.some((s) => s.includes(v))).length };
+    })
     .filter((entry) => entry.count > 0);
 }
 
@@ -126,8 +161,21 @@ export function checkRedaction(events) {
   return { ok: problems.length === 0, problems };
 }
 
-export function parseJsonl(text) {
-  return text.split('\n').filter(Boolean).flatMap((line) => {
-    try { return [JSON.parse(line)]; } catch { return []; }
-  });
+// `badLines` lets a verifier fail closed: an unparseable line may hold the very result that leaked.
+export function parseJsonlReport(text) {
+  const events = [];
+  let badLines = 0;
+  for (const line of text.split('\n').filter(Boolean)) {
+    try {
+      const event = JSON.parse(line);
+      // A bare `null` or number is valid JSON but not a transcript event, and would crash the checks.
+      if (event !== null && typeof event === 'object') events.push(event);
+      else badLines++;
+    } catch {
+      badLines++;
+    }
+  }
+  return { events, badLines };
 }
+
+export const parseJsonl = (text) => parseJsonlReport(text).events;

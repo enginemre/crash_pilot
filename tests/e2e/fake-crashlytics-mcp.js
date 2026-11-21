@@ -27,15 +27,20 @@ function loadDefaultTools() {
   return [describeTool('crashlytics_get_issue', description, readFileSync(path, 'utf8'))];
 }
 
-// A tool whose fixture file is absent is not offered, so a call to it is answered as an unknown tool.
+function exitWithStartupError(message) {
+  console.error(message);
+  process.exit(1);
+}
+
+// A tool whose fixture file is absent is not offered, so a call to it is answered as an unknown tool. A dir with
+// none of the files would serve nothing and make a gate run look clean, so it stops the server instead.
 function loadDirectoryTools(dir) {
-  if (!existsSync(dir) || !statSync(dir).isDirectory()) {
-    console.error(`${FIXTURES_ENV} is not a directory: ${dir}`);
-    process.exit(1);
-  }
-  return Object.entries(DIR_FIXTURES)
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) exitWithStartupError(`${FIXTURES_ENV} is not a directory: ${dir}`);
+  const tools = Object.entries(DIR_FIXTURES)
     .filter(([, file]) => existsSync(join(dir, file)))
     .map(([name, file]) => describeTool(name, `Fake ${name} used for end-to-end tests.`, readFileSync(join(dir, file), 'utf8')));
+  if (tools.length === 0) exitWithStartupError(`${FIXTURES_ENV} holds none of: ${Object.values(DIR_FIXTURES).join(', ')}`);
+  return tools;
 }
 
 const loadTools = () => (process.env[FIXTURES_ENV] ? loadDirectoryTools(process.env[FIXTURES_ENV]) : loadDefaultTools());

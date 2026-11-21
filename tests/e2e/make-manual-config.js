@@ -35,6 +35,7 @@ console.log(`CRASHPILOT_HOOK_SHAPE_LOG=${join(outDir, 'shape.jsonl')} claude --p
 console.log('Prompt:');
 console.log(fixtures ? PROMPT_FIXTURES : PROMPT_BASIC);
 if (fixtures) {
-  console.log('Then verify the session transcript:');
-  console.log(`node ${join(here, 'verify-real-transcript.js')} <transcript.jsonl>`);
+  console.log('Claude Code stores the session transcript at ~/.claude/projects/<project-slug>/<session-id>.jsonl');
+  console.log('Then verify it (--forbid adds a check of raw values that does not rely on the redactor):');
+  console.log(`node ${join(here, 'verify-real-transcript.js')} <transcript.jsonl> --forbid ${join(repo, 'tests', 'fixtures', 'rca', 'forbidden.txt')}`);
 }

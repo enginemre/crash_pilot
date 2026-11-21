@@ -1,5 +1,4 @@
-- name: |
-    projects/123456789012/apps/1:123456789012:android:0a1b2c3d4e5f6a7b/events/67a3b2c1000000011b2c3d4e5f607182
+- name: projects/123456789012/apps/1:123456789012:android:0a1b2c3d4e5f6a7b/events/67a3b2c1000000011b2c3d4e5f607182
   eventId: 67a3b2c1000000011b2c3d4e5f607182
   platform: ANDROID
   eventTime: '2025-10-30T06:56:43.147Z'
@@ -43,8 +42,7 @@
     at com.example.crashpilot.checkout.CartViewModel.applyCoupon (CartViewModel.kt:142)
     at com.example.crashpilot.checkout.CartScreenKt$CartScreen$1.invoke (CartScreen.kt:88)
     at android.os.Handler.handleCallback (Handler.java:958)
-- name: |
-    projects/123456789012/apps/1:123456789012:android:0a1b2c3d4e5f6a7b/events/9c10d2e3f4a5b6c7d8e9f0a1b2c3d4e5
+- name: projects/123456789012/apps/1:123456789012:android:0a1b2c3d4e5f6a7b/events/9c10d2e3f4a5b6c7d8e9f0a1b2c3d4e5
   eventId: 9c10d2e3f4a5b6c7d8e9f0a1b2c3d4e5
   platform: ANDROID
   eventTime: '2025-10-30T05:12:09.420Z'
@@ -89,8 +87,7 @@
     at com.example.crashpilot.checkout.CartViewModel.applyCoupon (CartViewModel.kt:142)
     at com.example.crashpilot.checkout.CartScreenKt$CartScreen$1.invoke (CartScreen.kt:88)
     at android.os.Handler.handleCallback (Handler.java:958)
-- name: |
-    projects/123456789012/apps/1:123456789012:android:0a1b2c3d4e5f6a7b/events/b7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2
+- name: projects/123456789012/apps/1:123456789012:android:0a1b2c3d4e5f6a7b/events/b7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2
   eventId: b7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2
   platform: ANDROID
   eventTime: '2025-10-29T18:40:55.903Z'
