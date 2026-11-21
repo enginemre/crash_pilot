@@ -16,7 +16,7 @@ The `rca` skill prints its result with this template. The screen version is comp
 | Format | Points to |
 | --- | --- |
 | `[event:<id>]` | Crashlytics `eventId`: stack, logs, device, version, event time |
-| `[file:<path>:<line>]` | Project-relative path and line at the crashing build. Only for a mapped or ambiguous frame, and only when `lineInRange` is not `false` |
+| `[file:<path>:<line>]` | Project-relative path and the chosen frame's line at the crashing build (`<to>`). A `found` path only when the agent's `blamed.inRange` is `true` (or, when the line count at `<to>` was not read, not `false`). An `ambiguous` path only when its own line count at `<to>` covers the line. Never for a file absent at `<to>`, and never from the working tree's `lineInRange` alone |
 | `[commit:<hash7>]` | First 7 hex characters of a commit hash |
 | `[crumb:<ISO time>]` | Breadcrumb with that exact timestamp, from the cited event |
 

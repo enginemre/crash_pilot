@@ -13,7 +13,7 @@ Project root: the current working directory. Issue and app: from `$ARGUMENTS` (s
 
 **Work silently. Output contract.** From your first tool call until the screen, every message holds tool calls only, with no text, including the message that carries a tool call. A status belongs in the Bash `description` or in the agent prompt's gaps. The first visible text of a run is one of:
 - a stop ending: the exact text a step gives, and the run's only text; or
-- the screen (step 8). After the screen come only step 9 (the Save dialog, then its one result line) and, later, answers to the user's follow-up questions.
+- the screen (step 8). After the screen come only step 9 (the Save dialog, then its result lines) and, later, answers to the user's follow-up questions.
 
 This holds whatever output style is active.
 
@@ -54,7 +54,7 @@ CRASHPILOT_REPORT_EOF
 
 Values (a value that fails its check is not passed: record a gap, or stop where the step says):
 - `<root>`: absolute project root, with no `'`.
-- `<symbol>`: the frame's class and method, each cut at its first `$`: `pkg.Outer$Inner$1.invoke` becomes `pkg.Outer.invoke`, `pkg.Foo$$ExternalSyntheticLambda0.run` becomes `pkg.Foo.run`, `pkg.Foo.applyCoupon$lambda$0` becomes `pkg.Foo.applyCoupon`, `pkg.Foo.bar$default` becomes `pkg.Foo.bar`. For an R8 class `-$$Lambda$Foo$bar$0`, use `Foo`. Drop `<` and `>` from the method (`<init>` becomes `init`). The locator maps every `$` form to the outer class's file and does not use the method name, so the result is the same, and a `$` in a command needs approval. Only `A-Z a-z 0-9 . _ -`, and not starting with `-`.
+- `<symbol>`: the frame's class and method, each cut at its first `$`: `pkg.Outer$Inner$1.invoke` becomes `pkg.Outer.invoke`, `pkg.Foo$$ExternalSyntheticLambda0.run` becomes `pkg.Foo.run`, `pkg.Foo.applyCoupon$lambda$0` becomes `pkg.Foo.applyCoupon`, `pkg.Foo.bar$default` becomes `pkg.Foo.bar`. A method left empty by the cut (`pkg.Foo.$r8$lambda$Ab12`) becomes `invoke`. For an R8 class `-$$Lambda$Foo$bar$0`, use `Foo`. Drop `<` and `>` from the method (`<init>` becomes `init`). The locator maps every `$` form to the outer class's file and does not use the method name, so the result is the same, and a `$` in a command needs approval. Only `A-Z a-z 0-9 . _ -`, and not starting with `-`.
 - `<file>`: the frame's file basename, only `A-Z a-z 0-9 . _ -`. `<n>`: the frame's line, a positive integer; leave out `--line=<n>` when there is none.
 - `<version>`: the name part of a display version (`4.12.0` from `4.12.0 (4120)`), only `0-9 A-Z a-z . _ + -`, at most 64 characters, not starting with `-`.
 - `<issueId>`: the id from step 1.
@@ -103,7 +103,7 @@ Keep at most 5 events, deduplicated by `eventId`, in the order returned. The **s
 **App package**, for in-app frames: the `android:<package>` segment of the issue `uri` (or of the pasted URL), else the chosen app's `packageName` in discovery output, else the `library` of a `blameFrame` with `owner: DEVELOPER`. Strip a flavor or build-type suffix (`.debug`, a discovered `applicationIdSuffix`). A Gradle `namespace` also counts as in-app (Grep `namespace` in the app module's build file when the frames do not match the package).
 
 On the sampled event, apply `platform-rules.md` Android, in its order:
-1. **Choose the frame** ("Choosing the frame to analyze"). `blameFrame` is a hint. When its `owner` or package is a library or platform (`android.`, `androidx.`, `java.`, `kotlin.`, `kotlinx.`, `dalvik.`, `com.android.`, `com.google.android.`, … the reference's list), walk the blamed exception's frames from the top and take the first in-app frame. Wrapped exceptions: the innermost `Caused by` with an in-app frame. ANR: the first in-app frame of the main thread. Note which frame you picked and why.
+1. **Choose the frame** ("Choosing the frame to analyze"). `blameFrame` is a hint. When its `owner` or package is a library or platform (`android.`, `androidx.`, `java.`, `kotlin.`, `kotlinx.`, `dalvik.`, `com.android.`, `com.google.android.`, … the reference's list), walk the blamed exception's frames from the top and take the first in-app frame. Wrapped exceptions: the innermost `Caused by` with an in-app frame. ANR: the first in-app frame of the main thread. Keep which frame you picked and why for the Evidence row.
 2. **Guardrail** on the chosen frame and its in-app neighbours (or, when no frame matches the app package, on the blamed frame and the top non-library frames). Stop signatures: three or more consecutive one- or two-letter segments, or a one-letter class with a one-letter method (`a.b.c.d`); `SourceFile` or `Unknown Source` with no line; `<redacted>` in a symbol or file; the checked frame has no `file` or no `line`. Never on library or platform frames. `$r8$lambda$` and `$$ExternalSyntheticLambda` alone are not a stop.
 
 **A signature fires:** print the obfuscated screen (step 8) and end the run. No locate, no boundary, no agent, no save dialog. Never reconstruct a `file:line` from the renamed names.
@@ -139,8 +139,8 @@ Then parse **only the first** fenced block whose info string is `crashpilot-find
 
 **Check the findings before use:**
 - Drop a citation that is not backed: a `[commit:…]` not among `candidates[].commit`; an `[event:…]` not among the events read; a `[crumb:<time>]` that is not a breadcrumb timestamp of the events read; a `[file:<path>:…]` other than the allowed ones below. A claim left with no citation is dropped.
-- **Allowed `[file:…]` citations.** `found`: the mapped path, only when `blamed.inRange` is `true`, or `null` with no gap saying the file is absent at the shipped build (`no history at …`). `ambiguous`: only the paths the agent itself cited in `rootCause`. Anything else gets no file citation, on the screen or in the report.
-- `confidence.level` not `High`, `Medium` or `Low`: Low. Then cap it: `ambiguous`, boundary unknown or a range gap: Medium at best; `weak-match`, `not-found`, `not-in-app`, a locate or boundary failure, a stale line (`blamed.inRange` false, or the gap `line beyond end of file`), or a file absent at the shipped build: Low. The lowest wins.
+- **Allowed `[file:…]` citations.** `found`: the mapped path, only when `blamed.inRange` is not `false` and no gap says the file is absent at the shipped build (`no history at …`) or the line is past its end (`line beyond end of file`). `ambiguous`: only the `ambiguous` locate paths that the agent cited in `rootCause`. In both, `<line>` must equal the chosen frame's line (`blamed.line`). Anything else gets no file citation, on the screen or in the report.
+- `confidence.level` not `High`, `Medium` or `Low`: Low. Then cap it, as the agent does: `ambiguous` (also with one stale or absent path), boundary unknown or a range gap: Medium at best; `weak-match`, `not-found`, `not-in-app`, a locate or boundary failure: Low; for `found` only, the gap `line beyond end of file` (stale at `<to>`) or `no history at …` (file absent at `<to>`): Low. The lowest wins.
 
 **No block, unparseable YAML, or the agent is unavailable, denied or fails:** invent nothing. Show the screen (step 8) with Root cause "Not determined: the investigator returned no findings.", no candidate commits, the sampled event's breadcrumbs, Confidence Low and the gap "investigator returned no findings block".
 
