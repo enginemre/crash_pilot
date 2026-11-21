@@ -137,8 +137,31 @@ test('does not write through a symlinked .crashpilot that leaves the root', (t) 
   const root = makeRoot(t);
   const outside = makeRoot(t);
   symlinkSync(outside, join(root, '.crashpilot'));
-  assert.throws(() => saveReport(root, 'abc123', 'x'), /outside/);
+  assert.throws(() => saveReport(root, 'abc123', 'x'), /plain directory/);
   assert.deepEqual(readdirSync(outside), []);
+});
+
+test('rejects .crashpilot as a symlink to the root and writes no project .gitignore', (t) => {
+  const root = makeRoot(t);
+  symlinkSync(root, join(root, '.crashpilot'));
+  assert.throws(() => saveReport(root, 'abc123', 'x'), /plain directory/);
+  assert.equal(existsSync(join(root, '.gitignore')), false);
+  assert.equal(existsSync(join(root, 'reports')), false);
+});
+
+test('rejects reports as a symlink outside the root', (t) => {
+  const root = makeRoot(t);
+  const outside = makeRoot(t);
+  mkdirSync(join(root, '.crashpilot'));
+  symlinkSync(outside, join(root, '.crashpilot', 'reports'));
+  assert.throws(() => saveReport(root, 'abc123', 'x'), /plain directory/);
+  assert.deepEqual(readdirSync(outside), []);
+});
+
+test('rejects a dangling .crashpilot symlink', (t) => {
+  const root = makeRoot(t);
+  symlinkSync(join(root, 'nowhere'), join(root, '.crashpilot'));
+  assert.throws(() => saveReport(root, 'abc123', 'x'), /plain directory/);
 });
 
 test('replaces a symlinked report file instead of writing through it', (t) => {
@@ -180,6 +203,13 @@ test('CLI exits 1 on empty stdin and creates nothing', (t) => {
 test('CLI exits 1 on whitespace-only stdin', (t) => {
   const root = makeRoot(t);
   assert.equal(runCli([root, 'abc123'], ' \n\n').status, 1);
+  assert.deepEqual(readdirSync(root), []);
+});
+
+test('CLI exits 1 on stdin over the read cap and creates nothing', (t) => {
+  const root = makeRoot(t);
+  const result = runCli([root, 'abc123'], 'a'.repeat(17 * 1024 * 1024));
+  assert.equal(result.status, 1);
   assert.deepEqual(readdirSync(root), []);
 });
 

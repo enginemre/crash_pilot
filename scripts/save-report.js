@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The only file the rca skill writes: the redacted report under <root>/.crashpilot/reports/.
-import { existsSync, mkdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join, sep } from 'node:path';
+import { lstatSync, mkdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { redactText } from './lib/redact-core.js';
 import { readStdin } from './lib/hook-stdin.js';
@@ -42,14 +42,22 @@ function assertContent(markdown) {
   if (typeof markdown !== 'string' || markdown.trim() === '') throw new SaveReportError('report is empty');
 }
 
-function isInside(parentReal, childReal) {
-  return childReal === parentReal || childReal.startsWith(parentReal.endsWith(sep) ? parentReal : parentReal + sep);
-}
-
-/** Creates `dir` under a verified parent, or verifies an existing one (a symlink may point outside the root). */
-function ensureDirInside(rootReal, dir) {
-  if (!existsSync(dir)) mkdirSync(dir);
-  if (!isInside(rootReal, realpathSync(dir))) throw new SaveReportError('.crashpilot resolves outside the root');
+/**
+ * Creates `name` under a verified parent, or verifies an existing one, and returns its real path.
+ * It must be a real directory directly below the parent: a symlink to the root itself or outside it would
+ * redirect the report and the `.gitignore` write.
+ */
+function ensureChildDir(parentReal, name) {
+  const dir = join(parentReal, name);
+  if (lstatSync(dir, { throwIfNoEntry: false }) === undefined) mkdirSync(dir);
+  let real;
+  try {
+    real = realpathSync(dir);
+  } catch {
+    real = null;
+  }
+  if (real !== dir) throw new SaveReportError(`${name} is not a plain directory inside the root`);
+  return dir;
 }
 
 function writeGitignoreIfMissing(crashpilotDir) {
@@ -80,14 +88,12 @@ export function saveReport(root, issueId, markdown) {
   assertContent(markdown);
   const { text, count } = redactText(markdown);
   const rootReal = realpathSync(root);
-  const crashpilotDir = join(root, '.crashpilot');
-  const reportsDir = join(crashpilotDir, 'reports');
-  ensureDirInside(rootReal, crashpilotDir);
-  ensureDirInside(rootReal, reportsDir);
+  const crashpilotDir = ensureChildDir(rootReal, '.crashpilot');
+  const reportsDir = ensureChildDir(crashpilotDir, 'reports');
   writeGitignoreIfMissing(crashpilotDir);
-  const path = join(reportsDir, `${name}.md`);
-  writeReplacing(path, text);
-  return { path, redactions: count };
+  writeReplacing(join(reportsDir, `${name}.md`), text);
+  // Reported under the root as the caller spelled it, not under its resolved real path.
+  return { path: join(root, '.crashpilot', 'reports', `${name}.md`), redactions: count };
 }
 
 async function main(args) {
@@ -97,6 +103,7 @@ async function main(args) {
     return 1;
   }
   try {
+    // Fails before stdin is read, so a bad root never waits on or buffers the report.
     assertExistingRoot(root);
     const result = saveReport(root, issueId, await readStdin());
     process.stdout.write(`${JSON.stringify(result)}\n`);
