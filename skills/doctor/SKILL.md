@@ -12,7 +12,7 @@ Doctor only checks and reports. It writes only `.crashpilot.json` (after the use
 
 Project root: `$ARGUMENTS` when given, otherwise the current working directory.
 
-**Work silently.** During steps 1–8 make tool calls only. Print no discovery results, apps table, test stack, symbol details or progress notes. The user sees only the AskUserQuestion dialogs and then the table, plus one line under it when a row needs action (see Output). Everything else goes into the report file when step 8 runs, and is dropped when no row needs action (follow-ups then answer from this run's findings). This holds whatever output style is active.
+**Work silently.** During steps 1–8 make tool calls only: no text before or between tool calls, including before the report Write in step 8 (never "Checks done; writing report file."). The first visible text is the table heading. Print no discovery results, apps table, test stack, symbol details or progress notes. The user sees only the AskUserQuestion dialogs and then the table, plus one line under it when a row needs action (see Output). Everything else goes into the report file when step 8 runs, and is dropped when no row needs action (follow-ups then answer from this run's findings). This holds whatever output style is active.
 
 References (read when you can; the essentials are repeated below):
 - `${CLAUDE_PLUGIN_ROOT}/references/crashlytics-mcp.md`: tool prefixes, read-only rule, guides, gotchas.
@@ -68,13 +68,13 @@ The output schema is `${CLAUDE_PLUGIN_ROOT}/docs/reference/discovery-output.md`.
 
 Flutter (`pubspec.yaml`), React Native (`package.json` with `react-native`) or KMP (`kotlin("multiplatform")`): Apps row ⚠️, "v0.1.0 targets native Android and iOS", Action `—` (nothing to fix).
 
-**Complete the hints.** `testStack` and `symbolUpload` are hints. When a field is empty or `null`, or the project uses conventions a text scan cannot see (`buildSrc/` or `build-logic/` convention plugins, BOMs, `includeBuild`, custom test base classes, SwiftPM test targets in `Package.swift`), read the module's build files and 2–3 sibling test files and infer the value (`inferred`). Android: frameworks (junit4, junit5, kotest), mocking (mockk, mockito), libraries (coroutines-test, turbine, robolectric). iOS: `import XCTest` is xctest, `import Testing` is swift-testing. Still nothing found for a platform: Test stack ⚠️ "none found", Action "Set `testing` in .crashpilot.json (see report)".
+**Complete the hints.** `testStack` and `symbolUpload` are hints. When a field is empty or `null`, or the project uses conventions a text scan cannot see (`buildSrc/` or `build-logic/` convention plugins, BOMs, `includeBuild`, custom test base classes, SwiftPM test targets in `Package.swift`), read the module's build files and 2–3 sibling test files and infer the value (`inferred`). Android: frameworks (junit4, junit5, kotest), mocking (mockk, mockito), libraries (coroutines-test, turbine, robolectric). iOS: `import XCTest` is xctest, `import Testing` is swift-testing. **Test stack row.** List every detected framework, mocking library and library from `testStack` (script) plus any inferred ones, joined with " · " (for example `junit4 · mockk · coroutines-test · robolectric`). Never drop or shorten items. When the list exceeds the cell length and a report is written, put the full list in the report and show "N items (see report)"; otherwise list them all. Still nothing found for a platform: Test stack ⚠️ "none found", Action "Set `testing` in .crashpilot.json (see report)".
 
 ## Step 2: Choose the app
 
 **Build the choice list per platform.**
 - One entry per unique app. Apps with the same appId **and** the same package/bundle are one entry, with their variants joined (`development, stage`). Different appIds always stay separate entries. Nothing is dropped.
-- Label an entry by its variant (`(default)` when `null`); add the module or package only when labels would collide. No entries for a platform: Apps ❌ "none found", no question.
+- Label an entry by its variant. When the variant is `null`, use the `declaredFlavors[]` entry of the same module whose `applicationId` equals the app's package; otherwise the package name. Never show `(default)` when one of these is available; use the same label in the app dialog and in the Apps and Selected app rows. Add the module or package only when labels would collide. No entries for a platform: Apps ❌ "none found", no question.
 - A build-time-copy plist warning (`same app as <path>`) is not an entry.
 - For every `declaredFlavors[]` entry with `hasConfig: false` (fallback: a Gradle flavor with no config file), read the module's `plugins {}` and the flavor block:
   - Test, library or dynamic-feature module, or a flavor whose variants get their config from another dimension's or a build type's `src/` dir: not an entry; one report Apps line "no own config needed".
@@ -210,7 +210,7 @@ Config row (per platform): saved, or an existing valid file with `apps.<platform
 
 ## Step 8: Write the report file
 
-Run it after steps 1–7, the final re-ask of step 2 and any step 5 or 7 that follows it, so the report shows the final state.
+Run it after steps 1–7, the final re-ask of step 2 and any step 5 or 7 that follows it, so the report shows the final state. Silent here too: no text before the `.gitignore` or report Write, and none between them; the first visible text is the table heading.
 
 **Only when a row needs action.** Run step 8 only when at least one table row has an Action other than `—`. Rows the user skipped show `—` and do not count. When every Action is `—`, write neither `.crashpilot/.gitignore` nor `doctor-report.md`, and print nothing under the table. Leave an older report from an earlier run untouched: no delete, no overwrite.
 
@@ -286,6 +286,8 @@ Do not rerun the checks unless asked.
 | --- | --- |
 | Printing discovery output, an apps table or symbol details before the table | Work silently; the table, plus one line only when step 8 ran, is the only output |
 | Narrating a step ("Writing the doctor report now…") | No text before the table; tool calls only |
+| Printing "Checks done; writing report file." before the report Write or the table | No text before or between tool calls, including before the report Write; the first visible text is the table heading |
+| "(default)" label for an app with a null variant, or a Test stack row that drops items such as `robolectric` | Label by variant, else the matching declared flavor, else the package; list every `testStack` item |
 | Printing To do / Details / snippets under the table | Table + one report-path line; everything else goes to `.crashpilot/doctor-report.md` |
 | Asking consent for the report, or skipping it in headless runs | It is CrashPilot's own self-ignoring output: write it whenever a row has an Action, except when the root was not found (exit 1: no report, no `.crashpilot/`) |
 | Writing a report when every row is ✅ (every Action `—`) | No report and no line under the table; leave an older report untouched |
