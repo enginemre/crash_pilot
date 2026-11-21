@@ -51,7 +51,7 @@ test("platform rules reference has Android rules and an iOS placeholder", () => 
   assert.ok(text.split("\n").length < 400, "keep the reference terse (< 400 lines)");
   assert.match(text, /^## Android$/m);
   assert.match(text, /^## iOS — slice 4$/m);
-  for (const needle of ["$r8$lambda$", "SourceFile", "uploadCrashlyticsMappingFile<Variant>", "invokeSuspend", "ComposableSingletons$"]) {
+  for (const needle of ["$r8$lambda$", "SourceFile", "uploadCrashlyticsMappingFile<Variant>", "invokeSuspend", "ComposableSingletons$", "Never guess", "Real short segments are fine"]) {
     assert.ok(text.includes(needle), `platform rules must mention ${needle}`);
   }
 });

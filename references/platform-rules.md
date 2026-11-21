@@ -4,19 +4,40 @@ Per-platform rules for reading Crashlytics stack traces. The rca skill loads thi
 
 ## Android
 
+### Choosing the frame to analyze
+
+Do this first. The guardrail below runs on the frame you choose here.
+
+- `blameFrame` is a hint, not the answer. Crashlytics blames by its own heuristic.
+- In-app frame: a package under the app's `applicationId` or `namespace`, with any flavor or build-type suffix (for example `.debug`) stripped.
+- When `blameFrame` has `owner` or `library` of a library, framework or the SDK (`androidx.`, `android.`, `java.`, `kotlinx.`, `okhttp3.`, `retrofit2.`, `com.google.`): walk the blamed exception's frames from the top and take the first in-app frame. Say which frame you picked and why. A library frame without a line (`Native Method`, `SourceFile`) is skipped like any other library frame.
+- No in-app frame in the trace: the fault is in library code driven by app state. Report the first app-owned call site if any exists in `threads`, otherwise "no in-app frame; root cause not locatable from this trace". Do not pick a library line as the fix site.
+- Wrapped exceptions: use the innermost `Caused by` that has an in-app frame; the outermost is often only a wrapper.
+- ANR (`errorType: ANR`): there is no exception. Choose the first in-app frame of the main thread in `threads`. The blamed frame is often `MessageQueue.nativePollOnce` or `Object.wait(Native Method)`; skip it.
+- Frames past the `... frames omitted ...` marker are unavailable. Do not infer them.
+
 ### Obfuscation guardrail
 
-Run this check on the blamed exception's frames before naming any `file:line`. Any one signature means the trace is obfuscated or line-less:
+Run this check on the chosen in-app frame (and its in-app neighbours), never on library or framework frames. Library frames (`android.`, `androidx.`, `java.`, `javax.`, `kotlin.`, `kotlinx.`, `io.`, `okhttp3.`, `com.google.`) are never evidence, even with `SourceFile`, `Native Method` or no line.
+
+Stop signatures, on the chosen in-app frame:
 
 | Signature | Example |
 | --- | --- |
-| Package or class segments of one or two letters | `a.b.c.d`, `com.example.crashpilot.x.a` |
+| Obfuscated name pattern: three or more consecutive one-or-two-letter segments, or a one-letter class with a one-letter method | `a.b.c.d`, `com.example.crashpilot.x.a.b`, `a.b.c.a(…)` |
 | `SourceFile` or `Unknown Source` with no line | `at a.b.c.a(SourceFile)` |
 | `<redacted>` (angle brackets) in a frame symbol or file | `at <redacted>` |
-| The blamed frame has no `file` or no `line` | `blamed: true`, `line` missing |
-| R8 synthetic lambda `$r8$lambda$` | `Foo$$ExternalSyntheticLambda0`, `$r8$lambda$x1y2z3` |
+| The chosen in-app frame has no `file` or no `line` | `blamed: true`, `line` missing |
 
-`<redacted>` is Crashlytics' own marker, not CrashPilot's `[REDACTED]` PII mask (`privacy.md`). A single `SourceFile` frame in a library (`library: true`) is not a signature; the blamed in-app frame decides.
+Supporting evidence only, never a stop on its own: `$r8$lambda$`, `$$ExternalSyntheticLambda`. D8/R8 desugaring emits them in deobfuscated traces too. Treat them as a stop only when the selected in-app frame also has no line or no readable name.
+
+Real short segments are fine. Do not match:
+
+- Real package segments: `android.os.Handler`, `java.io.File`, `io.ktor.client`, `com.example.crashpilot.ui.HomeFragment`, `….db.`, `….di.`, `….vm.`.
+- Kotlin lambdas and inner classes with readable names: `HomeViewModel$load$1`, `Foo$1`, `Outer$Inner`.
+- Two short segments inside a readable path, or a one-letter class with a readable method on a readable package.
+
+`<redacted>` is Crashlytics' own marker, not CrashPilot's `[REDACTED]` PII mask (`privacy.md`).
 
 When a signature fires:
 
@@ -25,7 +46,7 @@ When a signature fires:
 3. Give the symbol-upload fix. The exact snippets are in the doctor skill (Symbol upload row, Fixes): `mappingFileUploadEnabled = true` in the minified build type (Kotlin DSL: `configure<CrashlyticsExtension> { mappingFileUploadEnabled = true }`; Groovy: `firebaseCrashlytics { mappingFileUploadEnabled true }`), or manually `./gradlew uploadCrashlyticsMappingFile<Variant>` (for example `…ProdRelease`) in the build that produced the shipped artifact. Suggest `/crashpilot:doctor` to check the project.
 4. A mapping uploaded later does not fix events already ingested for that build. Say so when the crashing version predates the fix; newer events deobfuscate.
 
-Mixed traces: when only library or framework frames are obfuscated and the blamed in-app frame has `file` and `line`, continue.
+Mixed traces: when only library or framework frames are obfuscated and the chosen in-app frame has `file` and `line`, continue.
 
 ### Frame naming
 
@@ -43,14 +64,6 @@ Map a frame to a source symbol, then to a file. Never invent the file when the n
 | `Foo$WhenMappings` | Compiler-generated `when` table on an enum | The `when` on that enum; the real fault is the enum |
 
 Lambda indexes and `lambda-N` are compiler-assigned: do not map the number to a position in the file.
-
-### Choosing the frame to analyze
-
-- `blameFrame` is a hint, not the answer. Crashlytics blames by its own heuristic.
-- When `blameFrame` has `owner` or `library` of a library, framework or the SDK (`androidx.`, `android.`, `java.`, `kotlinx.`, `okhttp3.`, `retrofit2.`, `com.google.`): walk the blamed exception's frames from the top and take the first in-app frame (a package prefix under the app's `applicationId`). Say which frame you picked and why.
-- No in-app frame in the trace: the fault is in library code driven by app state. Report the first app-owned call site if any exists in `threads`, otherwise "no in-app frame; root cause not locatable from this trace". Do not pick a library line as the fix site.
-- Wrapped exceptions: use the innermost `Caused by` that has an in-app frame; the outermost is often only a wrapper.
-- Frames past the `... frames omitted ...` marker are unavailable. Do not infer them.
 
 ### Crash classes and evidence
 
