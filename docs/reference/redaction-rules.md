@@ -108,6 +108,17 @@ A key is also sensitive when its last token is `token` (`fcmToken`, `pushToken`,
 - A non-empty value whose key is sensitive or an identifier key is replaced, whatever its type. An `address` key follows the memory-address exemption above.
 - `id` is replaced only when the parent key is `user`.
 
+## Report saving
+
+Persist-time layer, implemented in `scripts/save-report.js`. The hook redacts what the model reads. This layer redacts what the rca skill writes, so a model-composed report cannot carry a value the hook missed or one the model recalled from elsewhere.
+
+- Interface: `saveReport(root, issueId, markdown)` returns `{ path, redactions }`. The CLI is `node scripts/save-report.js <root> <issueId> < report.md` and prints that JSON. It exits 1, writing nothing, on a missing argument, a `root` that is not an existing directory, an empty or whitespace-only stdin, an empty issue id after sanitizing, or stdin above the hook's read cap.
+- Redaction: the whole markdown goes through `redactText` once, before any directory is created. The same rules, exemptions and limits apply. The RCA citation forms `[commit:abc1234]`, `[file:<path>:<line>]`, `[event:<32 hex>]` and `[crumb:<ISO timestamp>]` and a version such as `4.12.0 (4120)` are not matched by any rule; a test pins them.
+- Target: `<root>/.crashpilot/reports/<id>.md`. The id is untrusted, so every character outside `[A-Za-z0-9._-]` becomes `_`, leading dots are removed, and the result is cut to 100 characters. An id that is empty afterwards (`''`, `..`) is rejected.
+- Directories: created with `mkdirSync` one level at a time, and only under an existing root. An existing `.crashpilot` or `reports` that resolves outside the root (a symlink) stops the write.
+- Self-ignoring directory: `.crashpilot/.gitignore` with the single line `*` is created only when missing, matching the doctor skill. An existing file is kept as it is. The project's own `.gitignore` is never read or written.
+- Overwrite: an existing report with the same id is replaced. The text goes to a temporary file that is renamed over the target, so a symlink at the target is replaced, never written through.
+
 ## Hook input/output shape
 
 Implemented in `scripts/redact-hook.js`. `hooks/hooks.json` registers `scripts/redact-hook-cli.js` as a `PostToolUse` hook limited to Crashlytics MCP tools. The CLI entry has no main-module check, so it cannot turn into a silent no-op; it imports the hook module and runs it. The hook redacts in a worker thread (`scripts/lib/redact-worker.js`) under a time budget (`scripts/lib/redact-budget.js`).
