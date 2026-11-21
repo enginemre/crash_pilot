@@ -6,7 +6,9 @@ import { walkFiles } from './lib/walk.js';
 import { locateFrame } from './lib/locate-frame.js';
 
 const PREFIX = 'crashpilot-locate-frame:';
-const USAGE = 'usage: locate-frame.js <root> --symbol <symbol> [--file <file>] [--line <n>]';
+// Source files in real multi-module repos sit well below walkFiles' default depth of 10.
+const MAX_WALK_DEPTH = 32;
+const USAGE = "usage: locate-frame.js <root> --symbol <symbol> [--file <file>] [--line <n>]; write --symbol=<symbol> when the symbol starts with '-' (R8 lambdas such as -$$Lambda$Foo$bar$0)";
 const OPTIONS = {
   symbol: { type: 'string' },
   file: { type: 'string' },
@@ -57,7 +59,7 @@ export function main(args, { stdout = process.stdout, stderr = process.stderr } 
   const { root, frame } = request;
   if (!isDirectory(root)) return fail(stderr, `root not found or not a directory: ${root}`, 1);
   if (!isListable(root)) return fail(stderr, `root not readable: ${root}`, 1);
-  stdout.write(`${JSON.stringify(locateFrame(root, walkFiles(root), frame), null, 2)}\n`);
+  stdout.write(`${JSON.stringify(locateFrame(root, walkFiles(root, { maxDepth: MAX_WALK_DEPTH }), frame), null, 2)}\n`);
   return 0;
 }
 

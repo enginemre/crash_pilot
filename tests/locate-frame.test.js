@@ -42,8 +42,20 @@ test('maps FQCN + file to the package path', () => {
 });
 
 test('inner class and lambda resolve to the outer file', () => {
-  for (const symbol of ['com.example.crashpilot.LegacyActivity$Handler.run', 'com.example.crashpilot.checkout.CartViewModel$applyCoupon$1.invokeSuspend', 'com.example.crashpilot.checkout.CartViewModel$special$$inlined$map$1.emit'])
-    assert.notEqual(locate({ symbol }).status, 'not-found', symbol);
+  const legacy = 'app/src/main/java/com/example/crashpilot/LegacyActivity.java';
+  const cases = [
+    ['com.example.crashpilot.LegacyActivity$Handler.run', 'class', 'found', [legacy]],
+    ['com.example.crashpilot.checkout.CartViewModel$applyCoupon$1.invokeSuspend', 'lambda', 'ambiguous', [CART_APP, CART_FEATURE]],
+    ['com.example.crashpilot.checkout.CartViewModel$special$$inlined$map$1.emit', 'lambda', 'ambiguous', [CART_APP, CART_FEATURE]],
+    ['com.example.crashpilot.checkout.-$$Lambda$CartViewModel$applyCoupon$0.run', 'lambda', 'ambiguous', [CART_APP, CART_FEATURE]],
+    ['com.example.crashpilot.checkout.CartViewModel$$ExternalSyntheticLambda0.run', 'lambda', 'ambiguous', [CART_APP, CART_FEATURE]],
+  ];
+  for (const [symbol, kind, status, paths] of cases) {
+    const r = locate({ symbol });
+    assert.equal(parseFrameSymbol(symbol).kind, kind, symbol);
+    assert.equal(r.status, status, symbol);
+    assert.deepEqual(r.candidates.map((c) => c.path).sort(), paths, symbol);
+  }
 });
 
 test('Java inner class resolves to exactly the outer .java file', () => {
@@ -101,11 +113,50 @@ test('unknown in-app class is not-found, generated build dirs are ignored', () =
   assert.ok(paths.every((path) => !path.includes('/build/')), paths.join());
 });
 
-test('falls back to the file basename when the package path does not match', () => {
+test('a file-name-only match in the wrong package is a weak-match, never a mapping', () => {
   const r = locate({ symbol: 'com.example.crashpilot.moved.StringsKt.mask', file: 'Strings.kt' });
+  assert.equal(r.status, 'weak-match');
+  assert.deepEqual(r.candidates.map((c) => [c.path, c.reasons]), [[STRINGS, ['file-name']]]);
+});
+
+test('an unrelated third-party class never maps to a same-named file', () => {
+  const r = locate({ symbol: 'com.thirdparty.lib.Strings.run', file: 'Strings.kt' });
+  assert.equal(r.status, 'weak-match');
+  assert.ok(r.candidates.every((c) => !c.reasons.includes('package-path')));
+});
+
+test('no file-name fallback without a package or for an unparseable symbol', () => {
+  assert.equal(locate({ symbol: 'Strings.run', file: 'Strings.kt' }).status, 'not-found');
+  assert.equal(locate({ symbol: 'garbage symbol', file: 'Strings.kt' }).status, 'not-found');
+  assert.equal(locate({ symbol: '', file: 'Strings.kt' }).status, 'not-found');
+});
+
+test('a class declared in a differently named file of its package dir is found by file name', () => {
+  const root = makeTempDir();
+  const file = 'app/src/main/java/com/example/crashpilot/Bar.kt';
+  writeTree(root, file, 'class Foo\n');
+  const r = locateFrame(root, [file, 'other/Bar.kt'], { symbol: 'com.example.crashpilot.Foo.run', file: 'Bar.kt' });
   assert.equal(r.status, 'found');
-  assert.deepEqual(r.candidates[0].reasons, ['file-name']);
-  assert.equal(r.candidates[0].path, STRINGS);
+  assert.deepEqual(r.candidates.map((c) => [c.path, c.reasons]), [[file, ['package-path', 'file-name']]]);
+});
+
+test('candidates are capped at 20 and the result says so', () => {
+  const root = makeTempDir();
+  const files = Array.from({ length: 25 }, (_, i) => `m${String(i).padStart(2, '0')}/src/com/example/crashpilot/Foo.kt`);
+  files.forEach((file) => writeTree(root, file, 'class Foo\n'));
+  const r = locateFrame(root, files, { symbol: 'com.example.crashpilot.Foo.run' });
+  assert.equal(r.status, 'ambiguous');
+  assert.equal(r.candidates.length, 20);
+  assert.equal(r.truncated, true);
+  const small = locateFrame(root, files.slice(0, 20), { symbol: 'com.example.crashpilot.Foo.run' });
+  assert.equal(small.candidates.length, 20);
+  assert.equal('truncated' in small, false);
+});
+
+test('R8 synthetic lambda symbols parse to the outer class', () => {
+  const parsed = parseFrameSymbol('com.example.crashpilot.checkout.-$$Lambda$CartViewModel$applyCoupon$0.run');
+  assert.equal(parsed.outerClass, 'CartViewModel');
+  assert.equal(parsed.pkg, 'com.example.crashpilot.checkout');
 });
 
 test('a package-path match wins over a same-named file elsewhere', () => {
@@ -191,6 +242,25 @@ test('CLI prints the locate result as JSON and exits 0', () => {
   assert.equal(out.status, 'found');
   assert.equal(out.candidates[0].path, STRINGS);
   assert.equal(out.candidates[0].lineInRange, true);
+});
+
+test('CLI finds sources deeper than the default walk depth', () => {
+  const root = makeTempDir();
+  const file = `${Array.from({ length: 14 }, (_, i) => `d${i}`).join('/')}/com/example/crashpilot/Deep.kt`;
+  writeTree(root, file, 'class Deep\n');
+  const run = runCli([root, '--symbol', 'com.example.crashpilot.Deep.run']);
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(JSON.parse(run.stdout).candidates.map((c) => c.path), [file]);
+});
+
+test('CLI accepts a symbol starting with a dash in the --symbol=<value> form', () => {
+  const symbol = '-$$Lambda$CartViewModel$applyCoupon$0.run';
+  const run = runCli([FIXTURE, `--symbol=com.example.crashpilot.checkout.${symbol}`]);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(JSON.parse(run.stdout).status, 'ambiguous');
+  const spaced = runCli([FIXTURE, '--symbol', symbol]);
+  assert.equal(spaced.status, 2);
+  assert.match(spaced.stderr, /--symbol=<symbol>/);
 });
 
 test('CLI exits 0 with not-found and not-in-app results', () => {

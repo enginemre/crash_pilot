@@ -12,15 +12,25 @@ const UNKNOWN_SYMBOL = Object.freeze({ pkg: null, className: null, outerClass: n
 // `-` covers synthetic accessors such as `-$$Nest$mfoo`; `<>` covers `<init>`. Delimiters are disjoint, so matching is linear.
 const SYMBOL_SHAPE = /^[\p{L}\p{N}_$<>-]+(?:\.[\p{L}\p{N}_$<>-]+)+$/u;
 const NEWLINE = 0x0a;
+const MAX_CANDIDATES = 20;
 
 function stripSourceSuffix(symbol) {
   const paren = symbol.indexOf('(');
   return (paren < 0 ? symbol : symbol.slice(0, paren)).trim();
 }
 
+// R8/D8 desugared lambdas: `-$$Lambda$Outer$method$0` (R8) and `Outer$$ExternalSyntheticLambda0` (D8).
+const R8_LAMBDA_PREFIX = '-$$Lambda$';
+
 function isLambdaLike(className, method) {
+  if (className.startsWith(R8_LAMBDA_PREFIX) || className.includes('$$ExternalSyntheticLambda')) return true;
   const nestedParts = className.split('$').slice(1);
   return nestedParts.some((part) => part === 'inlined' || /^\d+$/.test(part)) || method.includes('$lambda');
+}
+
+function outerClassOf(className) {
+  const named = className.startsWith(R8_LAMBDA_PREFIX) ? className.slice(R8_LAMBDA_PREFIX.length) : className;
+  return named.split('$')[0];
 }
 
 function isFileFacade(outerClass) {
@@ -41,7 +51,7 @@ export function parseFrameSymbol(symbol) {
   const method = text.slice(methodDot + 1);
   const classDot = qualifiedClass.lastIndexOf('.');
   const className = qualifiedClass.slice(classDot + 1);
-  const outerClass = className.split('$')[0];
+  const outerClass = outerClassOf(className);
   if (!outerClass) return UNKNOWN_SYMBOL;
   const pkg = classDot < 0 ? null : qualifiedClass.slice(0, classDot);
   return { pkg, className, outerClass, method, kind: classifyKind(outerClass, className, method) };
@@ -87,17 +97,28 @@ function filesNamed(index, names) {
   return [...new Set(names.flatMap((name) => index.get(name) ?? []))];
 }
 
-function findPackagePathMatches(index, { pkg, outerClass }) {
-  if (!pkg || !outerClass) return [];
-  const packageDir = pkg.replaceAll('.', '/');
-  return filesNamed(index, classFileNames(outerClass)).filter((path) => {
-    const dir = directoryOf(path);
-    return dir === packageDir || dir.endsWith(`/${packageDir}`);
-  });
+function isInPackageDir(path, packageDir) {
+  const dir = directoryOf(path);
+  return dir === packageDir || dir.endsWith(`/${packageDir}`);
 }
 
-function findFileNameMatches(index, fileName) {
-  return typeof fileName === 'string' && fileName ? filesNamed(index, [baseName(fileName)]) : [];
+function frameFileNames(fileName) {
+  return typeof fileName === 'string' && fileName ? [baseName(fileName)] : [];
+}
+
+/**
+ * Splits the files that could hold the frame into confirmed mappings and weak matches.
+ * A mapping lies in the package's directory and is named after the class, or else after the frame's file (a class
+ * declared in another file, `@file:JvmName`). A file matched by name alone, outside that directory, is only weak.
+ * Without a parsed package there is nothing to confirm, so nothing matches.
+ */
+function findMatches(index, parsed, fileName) {
+  if (!parsed.pkg) return { mapped: [], weak: [] };
+  const packageDir = parsed.pkg.replaceAll('.', '/');
+  const byClass = filesNamed(index, classFileNames(parsed.outerClass)).filter((path) => isInPackageDir(path, packageDir));
+  const byFile = filesNamed(index, frameFileNames(fileName));
+  const mapped = byClass.length > 0 ? byClass : byFile.filter((path) => isInPackageDir(path, packageDir));
+  return { mapped, weak: mapped.length > 0 ? [] : byFile };
 }
 
 function normalizeLine(line) {
@@ -132,9 +153,9 @@ function describeCandidate(root, path, { line, reasons }) {
   return { path, score, reasons: allReasons, lineCount: measured.lineCount, lineInRange };
 }
 
-function reasonsFor(path, { isPackageMatch, fileName }) {
-  const reasons = isPackageMatch ? [REASONS.packagePath] : [];
-  if (typeof fileName === 'string' && fileName && baseName(fileName) === baseName(path)) reasons.push(REASONS.fileName);
+function reasonsFor(path, { isMapping, fileName }) {
+  const reasons = isMapping ? [REASONS.packagePath] : [];
+  if (frameFileNames(fileName).includes(baseName(path))) reasons.push(REASONS.fileName);
   return reasons;
 }
 
@@ -142,24 +163,26 @@ function compareCandidates(a, b) {
   return b.score - a.score || (a.path < b.path ? -1 : 1);
 }
 
-function statusOf(candidates) {
-  if (candidates.length === 0) return 'not-found';
-  return candidates.length === 1 ? 'found' : 'ambiguous';
+function statusOf({ mapped, weak }) {
+  if (mapped.length > 0) return mapped.length === 1 ? 'found' : 'ambiguous';
+  return weak.length > 0 ? 'weak-match' : 'not-found';
 }
 
 /**
  * Maps one Crashlytics frame to local source files among the walked `files` (POSIX paths relative to `root`).
- * A package-path match wins; the frame's file basename is only a fallback. A line beyond EOF is flagged, never clamped.
+ * Only `found` and `ambiguous` are mappings; `weak-match` lists same-named files in other packages. At most
+ * MAX_CANDIDATES files are read and returned (`truncated: true` when more matched). A line beyond EOF is flagged, never clamped.
  */
 export function locateFrame(root, files, frame) {
   if (isNotInApp(frame?.symbol)) return { candidates: [], status: 'not-in-app' };
-  const index = indexSourceFiles(files);
-  const packageMatches = findPackagePathMatches(index, parseFrameSymbol(frame?.symbol));
-  const isPackageMatch = packageMatches.length > 0;
-  const paths = isPackageMatch ? packageMatches : findFileNameMatches(index, frame?.file);
+  const matches = findMatches(indexSourceFiles(files), parseFrameSymbol(frame?.symbol), frame?.file);
+  const isMapping = matches.mapped.length > 0;
+  const allPaths = (isMapping ? matches.mapped : matches.weak).sort();
   const line = normalizeLine(frame?.line);
-  const candidates = paths
-    .map((path) => describeCandidate(root, path, { line, reasons: reasonsFor(path, { isPackageMatch, fileName: frame?.file }) }))
+  const candidates = allPaths
+    .slice(0, MAX_CANDIDATES)
+    .map((path) => describeCandidate(root, path, { line, reasons: reasonsFor(path, { isMapping, fileName: frame?.file }) }))
     .sort(compareCandidates);
-  return { candidates, status: statusOf(candidates) };
+  const result = { candidates, status: statusOf(matches) };
+  return allPaths.length > MAX_CANDIDATES ? { ...result, truncated: true } : result;
 }
