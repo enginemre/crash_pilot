@@ -1,0 +1,269 @@
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { findReleaseBoundary, parseDisplayVersion, runGit } from '../scripts/lib/release-boundary.js';
+import { main } from '../scripts/release-boundary.js';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const cliPath = join(here, '..', 'scripts', 'release-boundary.js');
+const IDENTITY = ['-c', 'user.email=t@example.com', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false'];
+const GRADLE_PATH = 'buildSrc/src/main/java/BuildVersions.kt';
+
+const tempDirs = [];
+after(() => tempDirs.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+
+function git(repo, ...args) {
+  return execFileSync('git', ['-C', repo, ...IDENTITY, ...args], { encoding: 'utf8' }).trim();
+}
+
+function makeRepo() {
+  const dir = mkdtempSync(join(tmpdir(), 'crashpilot-boundary-'));
+  tempDirs.push(dir);
+  execFileSync('git', ['-C', dir, 'init', '-q']);
+  return dir;
+}
+
+function commitFile(repo, relPath, content, message = `edit ${relPath}`) {
+  const full = join(repo, relPath);
+  mkdirSync(dirname(full), { recursive: true });
+  writeFileSync(full, content);
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-q', '-m', message);
+  return git(repo, 'rev-parse', 'HEAD');
+}
+
+function kotlinVersion(version) {
+  return `object BuildVersions {\n    const val versionName = "${version}"\n}\n`;
+}
+
+test('parseDisplayVersion splits name and code', () => {
+  assert.deepEqual(parseDisplayVersion('4.12.0 (4120)'), { name: '4.12.0', code: '4120' });
+  assert.deepEqual(parseDisplayVersion('  4.12.0  '), { name: '4.12.0', code: null });
+  assert.deepEqual(parseDisplayVersion('4.12.0-beta.1 ( 77 )'), { name: '4.12.0-beta.1', code: '77' });
+  assert.deepEqual(parseDisplayVersion('4.12.0 ()'), { name: '4.12.0', code: null });
+});
+
+for (const tag of ['v4.12.0', '4.12.0', 'release/4.12.0', 'android-4.12.0']) {
+  test(`tag form ${tag} is the boundary`, () => {
+    const repo = makeRepo();
+    const previous = commitFile(repo, 'a.txt', '1');
+    git(repo, 'tag', tag.replace('4.12.0', '4.11.3'));
+    commitFile(repo, 'a.txt', '2');
+    const boundary = commitFile(repo, 'a.txt', '3');
+    git(repo, 'tag', tag);
+    commitFile(repo, 'a.txt', '4');
+    const result = findReleaseBoundary(repo, '4.12.0');
+    assert.equal(result.version, '4.12.0');
+    assert.equal(result.boundary.source, 'tag');
+    assert.equal(result.boundary.ref, tag);
+    assert.equal(result.boundary.commit, boundary);
+    assert.match(result.boundary.date, /^\d{4}-\d\d-\d\dT/);
+    assert.deepEqual(result.previous, { version: '4.11.3', commit: previous, source: 'tag' });
+  });
+}
+
+test('tag boundary resolves annotated tags to the commit and picks the highest lower version', () => {
+  const repo = makeRepo();
+  commitFile(repo, 'a.txt', '1');
+  git(repo, 'tag', 'v4.2.0');
+  const highestLower = commitFile(repo, 'a.txt', '2');
+  git(repo, 'tag', 'v4.11.3');
+  commitFile(repo, 'a.txt', '3');
+  git(repo, 'tag', 'v4.13.0');
+  const boundary = commitFile(repo, 'a.txt', '4');
+  git(repo, 'tag', '-a', 'v4.12.0', '-m', 'release');
+  const result = findReleaseBoundary(repo, '4.12.0');
+  assert.equal(result.boundary.commit, boundary);
+  assert.equal(result.previous.version, '4.11.3');
+  assert.equal(result.previous.commit, highestLower);
+});
+
+test('a tag of another version that merely contains the digits is not matched', () => {
+  const repo = makeRepo();
+  commitFile(repo, 'a.txt', '1');
+  git(repo, 'tag', 'v14.12.0');
+  git(repo, 'tag', 'v4.12.01');
+  git(repo, 'tag', 'v4.12.0-rc1');
+  const result = findReleaseBoundary(repo, '4.12.0');
+  assert.equal(result.boundary, null);
+});
+
+test('lagging tags do not match; the buildSrc constant is found by literal', () => {
+  const repo = makeRepo();
+  commitFile(repo, GRADLE_PATH, kotlinVersion('9.8.12'));
+  git(repo, 'tag', '7.8.1');
+  git(repo, 'tag', '7.8.0');
+  const filler = commitFile(repo, 'src/Main.kt', 'class Main\n');
+  const bump = commitFile(repo, GRADLE_PATH, kotlinVersion('9.8.13'));
+  commitFile(repo, 'src/Main.kt', 'class Main2\n');
+  const result = findReleaseBoundary(repo, '9.8.13');
+  assert.equal(result.boundary.source, 'version-literal');
+  assert.equal(result.boundary.commit, bump);
+  assert.equal(result.boundary.ref, null);
+  assert.equal(result.previous.version, '9.8.12');
+  assert.equal(result.previous.source, 'version-literal');
+  assert.notEqual(result.previous.commit, filler);
+  assert.equal(result.previous.commit, git(repo, 'rev-list', '--max-parents=0', 'HEAD'));
+});
+
+test('buildSrc constant without tags: commit adds the literal and previous is the removed literal', () => {
+  const repo = makeRepo();
+  const first = commitFile(repo, GRADLE_PATH, kotlinVersion('4.11.3'));
+  commitFile(repo, 'src/Main.kt', 'class Main\n');
+  const bump = commitFile(repo, GRADLE_PATH, kotlinVersion('4.12.0'));
+  commitFile(repo, GRADLE_PATH, kotlinVersion('4.12.1'));
+  const result = findReleaseBoundary(repo, '4.12.0');
+  assert.equal(result.boundary.source, 'version-literal');
+  assert.equal(result.boundary.commit, bump);
+  assert.deepEqual(result.previous, { version: '4.11.3', commit: first, source: 'version-literal' });
+});
+
+test('previous uses a tag when the previous literal is tagged', () => {
+  const repo = makeRepo();
+  commitFile(repo, GRADLE_PATH, kotlinVersion('4.11.3'));
+  const tagged = commitFile(repo, 'src/Main.kt', 'class Main\n');
+  git(repo, 'tag', 'v4.11.3');
+  commitFile(repo, GRADLE_PATH, kotlinVersion('4.12.0'));
+  const result = findReleaseBoundary(repo, '4.12.0');
+  assert.equal(result.boundary.source, 'version-literal');
+  assert.deepEqual(result.previous, { version: '4.11.3', commit: tagged, source: 'tag' });
+});
+
+const VERSION_FILES = [
+  ['app/build.gradle', (v) => `android {\n    defaultConfig {\n        versionName "${v}"\n    }\n}\n`],
+  ['app/build.gradle.kts', (v) => `android {\n    defaultConfig {\n        versionName = "${v}"\n    }\n}\n`],
+  ['gradle.properties', (v) => `org.gradle.jvmargs=-Xmx2g\nVERSION_NAME=${v}\n`],
+  ['gradle/libs.versions.toml', (v) => `[versions]\nversionName = "${v}"\n`],
+];
+
+for (const [path, render] of VERSION_FILES) {
+  test(`literal found in ${path}`, () => {
+    const repo = makeRepo();
+    const first = commitFile(repo, path, render('4.11.3'));
+    const bump = commitFile(repo, path, render('4.12.0'));
+    const result = findReleaseBoundary(repo, '4.12.0');
+    assert.equal(result.boundary.source, 'version-literal');
+    assert.equal(result.boundary.commit, bump);
+    assert.deepEqual(result.previous, { version: '4.11.3', commit: first, source: 'version-literal' });
+  });
+}
+
+test('version never present: boundary null with note', () => {
+  const repo = makeRepo();
+  commitFile(repo, GRADLE_PATH, kotlinVersion('4.11.3'));
+  git(repo, 'tag', 'v4.11.3');
+  const result = findReleaseBoundary(repo, '4.12.0');
+  assert.equal(result.boundary, null);
+  assert.equal(result.previous, null);
+  assert.ok(result.notes.includes('no tag or version literal for 4.12.0'));
+});
+
+test('version only in README or a dependency line is not the boundary', () => {
+  const repo = makeRepo();
+  commitFile(repo, 'README.md', 'Released 4.12.0 today\n');
+  commitFile(repo, 'app/build.gradle', 'dependencies {\n    implementation "com.example:lib:4.12.0"\n}\n');
+  commitFile(repo, GRADLE_PATH, kotlinVersion('14.12.0'));
+  const result = findReleaseBoundary(repo, '4.12.0');
+  assert.equal(result.boundary, null);
+  assert.ok(result.notes.includes('no tag or version literal for 4.12.0'));
+});
+
+test('literal with no removed version has no previous', () => {
+  const repo = makeRepo();
+  const bump = commitFile(repo, GRADLE_PATH, kotlinVersion('4.12.0'));
+  const result = findReleaseBoundary(repo, '4.12.0');
+  assert.equal(result.boundary.commit, bump);
+  assert.equal(result.previous, null);
+  assert.ok(result.notes.some((note) => note.includes('previous')));
+});
+
+test('shell-metacharacter version is rejected before any git call', () => {
+  const calls = [];
+  const spy = (...args) => {
+    calls.push(args);
+    return '';
+  };
+  for (const bad of ['4.12.0; rm -rf /', '4.12.0 && id', '$(id)', '', 'a'.repeat(65), '4.12.0\n']) {
+    assert.throws(() => findReleaseBoundary('/nonexistent', bad, { git: spy }), /invalid version/i);
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('runGit runs read-only git against the repo', () => {
+  const repo = makeRepo();
+  const head = commitFile(repo, 'a.txt', '1');
+  assert.equal(runGit(repo, ['rev-parse', 'HEAD']).trim(), head);
+});
+
+test('non-repository is an error, not an unknown boundary', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'crashpilot-boundary-'));
+  tempDirs.push(dir);
+  assert.throws(() => findReleaseBoundary(dir, '4.12.0'), /not a git repository/);
+});
+
+test('a failing history search is reported in notes, not thrown', () => {
+  const repo = makeRepo();
+  commitFile(repo, 'a.txt', '1');
+  const failing = (repoArg, args) => {
+    if (args[0] === 'log') throw new Error('timed out');
+    return runGit(repoArg, args);
+  };
+  const result = findReleaseBoundary(repo, '4.12.0', { git: failing });
+  assert.equal(result.boundary, null);
+  assert.ok(result.notes.some((note) => note.includes('timed out')));
+  assert.ok(result.notes.includes('no tag or version literal for 4.12.0'));
+});
+
+function runCli(args) {
+  return spawnSync(process.execPath, [cliPath, ...args], { encoding: 'utf8' });
+}
+
+test('CLI prints JSON for a display version', () => {
+  const repo = makeRepo();
+  commitFile(repo, GRADLE_PATH, kotlinVersion('4.11.3'));
+  const bump = commitFile(repo, GRADLE_PATH, kotlinVersion('4.12.0'));
+  const result = runCli([repo, '4.12.0 (4120)']);
+  assert.equal(result.status, 0);
+  assert.equal(result.stderr, '');
+  const json = JSON.parse(result.stdout);
+  assert.equal(json.version, '4.12.0');
+  assert.equal(json.boundary.commit, bump);
+});
+
+test('CLI exit codes', () => {
+  const repo = makeRepo();
+  commitFile(repo, 'a.txt', '1');
+  const usage = runCli([repo]);
+  assert.equal(usage.status, 1);
+  assert.match(usage.stderr, /^crashpilot-release-boundary: usage:/);
+  const badVersion = runCli([repo, '4.12.0; rm -rf /']);
+  assert.equal(badVersion.status, 1);
+  assert.match(badVersion.stderr, /invalid version/);
+  assert.equal(badVersion.stdout, '');
+  const missing = runCli([join(repo, 'nope'), '4.12.0']);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /repo not found or not a directory/);
+  const notRepo = mkdtempSync(join(tmpdir(), 'crashpilot-boundary-'));
+  tempDirs.push(notRepo);
+  const plain = runCli([notRepo, '4.12.0']);
+  assert.equal(plain.status, 1);
+  assert.match(plain.stderr, /not a git repository/);
+});
+
+test('main exits 2 when the boundary search throws unexpectedly', () => {
+  const repo = makeRepo();
+  const errors = [];
+  const code = main([repo, '4.12.0'], {
+    find: () => {
+      throw new Error('boom');
+    },
+    stdout: { write() {} },
+    stderr: { write: (text) => errors.push(text) },
+  });
+  assert.equal(code, 2);
+  assert.equal(errors.join(''), 'crashpilot-release-boundary: boom\n');
+});
