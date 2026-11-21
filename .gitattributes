@@ -1,0 +1,2 @@
+# Fixtures are compared byte for byte; a CRLF checkout must not change them.
+tests/fixtures/** text eol=lf

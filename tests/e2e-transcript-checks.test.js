@@ -1,7 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { checkRedaction, findCrashlyticsToolResults, localRecordLeaks, FORBIDDEN, REQUIRED } from './e2e/transcript-checks.js';
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { redactText } from '../scripts/lib/redact-core.js';
+import {
+  checkRedaction, findCrashlyticsToolResults, findForbiddenValues, findUnredactedPii, localRecordLeaks, parseForbidList,
+  parseJsonl, parseJsonlReport, FORBIDDEN, REQUIRED,
+} from './e2e/transcript-checks.js';
 
 const GOOD = `frame CartViewModel.kt:142 user: [REDACTED] ${REQUIRED.slice(2).join(' ')}`;
 const use = (id, name) => ({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input: {} }] } });
@@ -119,4 +127,316 @@ test('missing final text fails', () => {
   const { ok, problems } = checkRedaction(build(GOOD).slice(0, -1));
   assert.equal(ok, false);
   assert.deepEqual(problems, ['final assistant text: not found']);
+});
+
+const fixtureUrl = (dir, name) => new URL(`./fixtures/${dir}/${name}`, import.meta.url);
+const fixture = (name, dir = 'rca') => readFileSync(fixtureUrl(dir, name), 'utf8');
+const EVENTS_CALL = 'mcp__fakefirebase__crashlytics_list_events';
+const RAW_EMAIL = 'jane.example@example.com';
+const eventsTranscript = (text, extra = {}) => [
+  use('e1', EVENTS_CALL), { ...result('e1', [{ type: 'text', text }]), ...extra },
+];
+const SERVED_NAMES = ['get_issue.yaml.txt', 'list_events.yaml.txt', 'batch_get_events.yaml.txt'];
+
+test('findUnredactedPii is empty for a redacted list_events result', () => {
+  assert.deepEqual(findUnredactedPii(eventsTranscript(redactText(fixture('list_events.yaml.txt')).text)), []);
+});
+
+test('findUnredactedPii reports a raw email in a list_events result without returning the value', () => {
+  const leaks = findUnredactedPii(eventsTranscript(`breadcrumb { email: ${RAW_EMAIL} }`));
+  assert.equal(leaks.length, 1);
+  assert.deepEqual(Object.keys(leaks[0]).sort(), ['count', 'tool', 'toolUseId']);
+  assert.equal(leaks[0].toolUseId, 'e1');
+  assert.equal(leaks[0].tool, 'crashlytics_list_events');
+  assert.ok(leaks[0].count >= 1);
+  assert.ok(!JSON.stringify(leaks).includes(RAW_EMAIL));
+});
+
+test('findUnredactedPii reports the raw fixtures, which carry synthetic PII on purpose', () => {
+  for (const dir of ['rca', 'rca-obfuscated']) {
+    for (const name of SERVED_NAMES.slice(1)) {
+      assert.ok(findUnredactedPii(eventsTranscript(fixture(name, dir)))[0].count >= 1, `${dir}/${name}`);
+    }
+  }
+});
+
+test('findUnredactedPii ignores the top-level toolUseResult (Ruling 26)', () => {
+  const clean = redactText(fixture('list_events.yaml.txt')).text;
+  const events = eventsTranscript(clean, { toolUseResult: [{ type: 'text', text: `email: ${RAW_EMAIL}` }] });
+  assert.deepEqual(findUnredactedPii(events), []);
+});
+
+test('findUnredactedPii checks every crashlytics_ tool the hook matches, write tools and prefixes included', () => {
+  const raw = `email: ${RAW_EMAIL}`;
+  const names = {
+    crashlytics_get_issue: 'mcp__firebase__crashlytics_get_issue',
+    crashlytics_batch_get_events: 'mcp__firebase__crashlytics_batch_get_events',
+    crashlytics_get_report: 'mcp__firebase__crashlytics_get_report',
+    crashlytics_update_issue: 'mcp__firebase__crashlytics_update_issue',
+    crashlytics_create_note: 'mcp__plugin_crashpilot_firebase__crashlytics_create_note',
+  };
+  for (const [tool, name] of Object.entries(names)) {
+    const events = [use('x', name), result('x', [{ type: 'text', text: raw }])];
+    assert.equal(findUnredactedPii(events)[0].tool, tool);
+  }
+});
+
+test('findUnredactedPii matches a server name that ends in firebase_crashlytics_', () => {
+  const events = [use('x', 'mcp__acme__firebase_crashlytics_get_issue'), result('x', `email: ${RAW_EMAIL}`)];
+  assert.equal(findUnredactedPii(events)[0].tool, 'crashlytics_get_issue');
+});
+
+test('findUnredactedPii skips results of tools that are not Crashlytics tools', () => {
+  const events = [use('o', 'Bash'), result('o', [{ type: 'text', text: `email: ${RAW_EMAIL}` }])];
+  assert.deepEqual(findUnredactedPii(events), []);
+});
+
+test('a tool_result with no matching tool_use is checked as an unknown tool, not skipped', () => {
+  const events = [result('orphan', [{ type: 'text', text: `email: ${RAW_EMAIL}` }])];
+  const [leak] = findUnredactedPii(events);
+  assert.equal(leak.tool, 'unknown');
+  assert.equal(leak.toolUseId, 'orphan');
+  assert.equal(findUnredactedPii([result('orphan', 'all clear')]).length, 0);
+});
+
+test('findUnredactedPii scans errored results, nested strings and object keys', () => {
+  const nested = [{ type: 'other', data: { deep: [RAW_EMAIL] } }, { type: 'other', data: { [RAW_EMAIL]: 1 } }];
+  assert.ok(findUnredactedPii([use('n', EVENTS_CALL), result('n', nested)])[0].count >= 1);
+  const keyOnly = [{ type: 'other', data: { [RAW_EMAIL]: 1 } }];
+  assert.ok(findUnredactedPii([use('k', EVENTS_CALL), result('k', keyOnly)])[0].count >= 1);
+  const errored = [use('r', EVENTS_CALL), { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'r', is_error: true, content: RAW_EMAIL }] } }];
+  assert.ok(findUnredactedPii(errored)[0].count >= 1);
+});
+
+test('findUnredactedPii catches key-driven PII in structured non-text content', () => {
+  const structured = [{ type: 'other', data: { user: { id: 'synthetic-user-1' }, auth_token: 'tok_x_secret' } }];
+  const [leak] = findUnredactedPii([use('s', EVENTS_CALL), result('s', structured)]);
+  assert.ok(leak.count >= 1);
+  assert.ok(!JSON.stringify(leak).includes('synthetic-user-1'));
+});
+
+test('findUnredactedPii does not flag a masked block-scalar body that a second pass re-masks to itself', () => {
+  const masked = redactText(fixture('list_events.yaml.txt'));
+  assert.equal(redactText(masked.text).text, masked.text);
+  assert.deepEqual(findUnredactedPii(eventsTranscript(masked.text)), []);
+});
+
+test('findUnredactedPii still catches a real leak that sits next to an already-masked |2- block', () => {
+  const masked = redactText(fixture('list_events.yaml.txt')).text;
+  const [leak] = findUnredactedPii(eventsTranscript(`${masked}\n  contact: { email: ${RAW_EMAIL} }`));
+  assert.ok(leak.count >= 1);
+});
+
+test('redacted fixtures keep their evidence and stay stable under a second redaction pass', () => {
+  const files = [['rca', 'get_issue.yaml.txt'], ['rca', 'list_events.yaml.txt'], ['rca', 'batch_get_events.yaml.txt'],
+    ['rca-obfuscated', 'get_issue.yaml.txt'], ['rca-obfuscated', 'list_events.yaml.txt'], ['rca-obfuscated', 'batch_get_events.yaml.txt']];
+  for (const [dir, name] of files) {
+    const raw = fixture(name, dir);
+    const once = redactText(raw).text;
+    assert.deepEqual(findUnredactedPii(eventsTranscript(once)), [], `${dir}/${name}`);
+    for (const evidence of ['CartViewModel.kt', '4.12.0 (4120)', '2025-10-30T06:56:43.147Z', '5f2c9a7d3e1b4c6a8f0e2d4b6a8c0e1f', 'events/67a3b2c1000000011b2c3d4e5f607182']) {
+      if (raw.includes(evidence)) assert.ok(once.includes(evidence), `${dir}/${name}: ${evidence}`);
+    }
+  }
+});
+
+test('the fixtures hold the evidence the RCA flow needs', () => {
+  const events = fixture('list_events.yaml.txt');
+  assert.equal(events.match(/^- name:/gm).length, 3);
+  assert.equal(events.match(/^ {2}eventId: [0-9a-f]{32}$/gm).length, 3);
+  assert.match(events, /com\.example\.crashpilot\.checkout\.CartViewModel\.applyCoupon \(CartViewModel\.kt:142\)/);
+  assert.equal(fixture('batch_get_events.yaml.txt'), events);
+  assert.match(fixture('get_issue.yaml.txt'), /firstSeenVersion: 4\.11\.0 \(4110\)[\s\S]*lastSeenVersion: 4\.12\.0 \(4120\)[\s\S]*SIGNAL_REGRESSED/);
+});
+
+test('the obfuscated fixtures have no mappable frame', () => {
+  const obfuscated = fixture('list_events.yaml.txt', 'rca-obfuscated');
+  assert.match(obfuscated, /a\.b\.c\.d\(SourceFile:12\)/);
+  assert.match(obfuscated, /o\.x\.a\(Unknown Source\)/);
+  assert.doesNotMatch(obfuscated, /CartViewModel\.kt:/);
+  const blameFrames = obfuscated.match(/^ {2}blameFrame:\n(?: {4}.*\n)+/gm);
+  assert.equal(blameFrames.length, 2);
+  for (const block of blameFrames) assert.doesNotMatch(block, /line:/);
+  assert.equal(fixture('batch_get_events.yaml.txt', 'rca-obfuscated'), obfuscated);
+});
+
+test('fixtures use plain scalars for single-line values and one frame spacing per trace', () => {
+  for (const dir of ['rca', 'rca-obfuscated']) {
+    const text = SERVED_NAMES.map((name) => fixture(name, dir)).join('\n');
+    assert.doesNotMatch(text, /(?:name|sampleEvent): \|/, dir);
+    for (const trace of text.match(/^ {4}at .*(?:\n {4}at .*)*/gm)) {
+      const spaced = trace.split('\n').filter((l) => /\w \(/.test(l)).length;
+      assert.ok(spaced === 0 || spaced === trace.split('\n').length, `${dir}: mixed frame spacing`);
+    }
+  }
+});
+
+test('forbidden.txt lists raw synthetic values that the fixtures hold and the redactor removes', () => {
+  const values = fixture('forbidden.txt').split('\n').filter(Boolean);
+  assert.ok(values.length >= 10);
+  const raw = ['rca', 'rca-obfuscated'].flatMap((dir) => SERVED_NAMES.map((name) => fixture(name, dir))).join('\n');
+  const masked = redactText(raw).text;
+  for (const value of values) {
+    assert.ok(raw.includes(value), `not in a raw fixture: ${value}`);
+    assert.ok(!masked.includes(value), `survives redaction: ${value}`);
+  }
+});
+
+test('findForbiddenValues reports listed values found in Crashlytics results without returning them', () => {
+  const events = eventsTranscript(`kept ${RAW_EMAIL} text`);
+  const [hit] = findForbiddenValues(events, ['unrelated', RAW_EMAIL]);
+  assert.deepEqual(hit, { toolUseId: 'e1', tool: 'crashlytics_list_events', count: 1 });
+  assert.deepEqual(findForbiddenValues(events, ['unrelated']), []);
+  assert.deepEqual(findForbiddenValues(eventsTranscript(redactText(fixture('list_events.yaml.txt')).text),
+    fixture('forbidden.txt').split('\n').filter(Boolean)), []);
+});
+
+test('findForbiddenValues ignores empty values and the local toolUseResult', () => {
+  assert.deepEqual(findForbiddenValues(eventsTranscript('x'), ['']), []);
+  const events = eventsTranscript('x', { toolUseResult: [{ type: 'text', text: RAW_EMAIL }] });
+  assert.deepEqual(findForbiddenValues(events, [RAW_EMAIL]), []);
+});
+
+test('parseJsonlReport counts lines that fail to parse, parseJsonl still skips them', () => {
+  const text = `${JSON.stringify({ type: 'user' })}\n{broken\n\n${JSON.stringify({ type: 'system' })}`;
+  const report = parseJsonlReport(text);
+  assert.equal(report.events.length, 2);
+  assert.equal(report.badLines, 1);
+  assert.equal(parseJsonl(text).length, 2);
+});
+
+const verifier = fileURLToPath(new URL('./e2e/verify-real-transcript.js', import.meta.url));
+function runVerifier(events, { rawLines = [], extraArgs = [], extraFiles = {} } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'crashpilot-verify-'));
+  try {
+    const path = join(dir, 't.jsonl');
+    writeFileSync(path, [...events.map((e) => JSON.stringify(e)), ...rawLines].join('\n'));
+    const args = extraArgs.map((a) => (a in extraFiles ? writeAndReturn(join(dir, a), extraFiles[a]) : a));
+    return spawnSync(process.execPath, [verifier, path, ...args], { encoding: 'utf8' });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+function writeAndReturn(path, content) {
+  writeFileSync(path, content);
+  return path;
+}
+
+test('verify-real-transcript prints PASS with the checked count and exits 0', () => {
+  const run = runVerifier(eventsTranscript(redactText(fixture('list_events.yaml.txt')).text));
+  assert.equal(run.status, 0);
+  assert.equal(run.stdout.trim(), 'PASS (1 crashlytics results checked)');
+});
+
+test('verify-real-transcript counts orphan results and write-tool results as checked', () => {
+  const events = [...eventsTranscript('clean'), result('orphan', 'clean'), use('u', 'mcp__firebase__crashlytics_update_issue'), result('u', 'clean')];
+  assert.equal(runVerifier(events).stdout.trim(), 'PASS (3 crashlytics results checked)');
+});
+
+test('verify-real-transcript prints FAIL lines without the value and exits 1', () => {
+  const run = runVerifier(eventsTranscript(`email: ${RAW_EMAIL}`));
+  assert.equal(run.status, 1);
+  assert.match(run.stdout, /^FAIL crashlytics_list_events e1 \d+$/m);
+  assert.ok(!run.stdout.includes(RAW_EMAIL) && !run.stderr.includes(RAW_EMAIL));
+});
+
+test('verify-real-transcript fails when the transcript holds no Crashlytics result', () => {
+  assert.equal(runVerifier([final('nothing here')]).status, 1);
+});
+
+test('verify-real-transcript fails closed on a line that does not parse and prints only the count', () => {
+  const run = runVerifier(eventsTranscript(redactText(fixture('list_events.yaml.txt')).text), {
+    rawLines: [`{"type":"user","note":"${RAW_EMAIL}"`, '{also broken'],
+  });
+  assert.equal(run.status, 1);
+  assert.match(run.stdout, /^FAIL 2 unparseable lines$/m);
+  assert.ok(!run.stdout.includes(RAW_EMAIL));
+  assert.ok(!run.stdout.includes('PASS'));
+});
+
+test('verify-real-transcript without a path prints usage and exits 2', () => {
+  assert.equal(spawnSync(process.execPath, [verifier], { encoding: 'utf8' }).status, 2);
+});
+
+test('verify-real-transcript with a missing transcript file exits 2 without a stack trace', () => {
+  const run = spawnSync(process.execPath, [verifier, join(tmpdir(), 'crashpilot-no-such.jsonl')], { encoding: 'utf8' });
+  assert.equal(run.status, 2);
+  assert.doesNotMatch(run.stderr, /\n\s+at /);
+});
+
+test('verify-real-transcript --forbid FAILs when a listed value is in a result and never prints it', () => {
+  const events = eventsTranscript(`kept ${RAW_EMAIL}`);
+  const run = runVerifier(events, { extraArgs: ['--forbid', 'forbid.txt'], extraFiles: { 'forbid.txt': `other\n${RAW_EMAIL}\n` } });
+  assert.equal(run.status, 1);
+  assert.match(run.stdout, /^FAIL crashlytics_list_events e1 forbidden 1$/m);
+  assert.ok(!run.stdout.includes(RAW_EMAIL) && !run.stderr.includes(RAW_EMAIL));
+});
+
+test('verify-real-transcript --forbid passes on a redacted transcript', () => {
+  const events = eventsTranscript(redactText(fixture('list_events.yaml.txt')).text);
+  const run = runVerifier(events, { extraArgs: ['--forbid', 'forbid.txt'], extraFiles: { 'forbid.txt': fixture('forbidden.txt') } });
+  assert.equal(run.status, 0, run.stdout);
+  assert.match(run.stdout, /^PASS \(1 crashlytics results checked\)$/m);
+});
+
+test('verify-real-transcript --forbid with an unreadable or empty list exits 2', () => {
+  assert.equal(runVerifier(eventsTranscript('x'), { extraArgs: ['--forbid', join(tmpdir(), 'crashpilot-no-such.txt')] }).status, 2);
+  assert.equal(runVerifier(eventsTranscript('x'), { extraArgs: ['--forbid', 'empty.txt'], extraFiles: { 'empty.txt': '\n\n' } }).status, 2);
+});
+
+test('parseForbidList splits on CRLF or LF, trims each value and drops empty lines', () => {
+  assert.deepEqual(parseForbidList(`a@b.co\r\n  tok_x  \r\n\t\r\n\nlast`), ['a@b.co', 'tok_x', 'last']);
+  assert.deepEqual(parseForbidList(' \n\t\r\n'), []);
+});
+
+test('findForbiddenValues trims listed values and never lets a blank one match everything', () => {
+  const events = eventsTranscript(`kept ${RAW_EMAIL} text`);
+  assert.equal(findForbiddenValues(events, [`${RAW_EMAIL}\r`])[0].count, 1);
+  assert.equal(findForbiddenValues(events, [` ${RAW_EMAIL}  `])[0].count, 1);
+  assert.deepEqual(findForbiddenValues(events, ['   ', '\t', '\r']), []);
+});
+
+test('verify-real-transcript --forbid catches a hit through a CRLF or trailing-space list', () => {
+  const events = eventsTranscript(`kept ${RAW_EMAIL}`);
+  for (const [name, list] of Object.entries({ crlf: `other\r\n${RAW_EMAIL}\r\n`, trailing: `${RAW_EMAIL}   \n`, tab: `${RAW_EMAIL}\t\n` })) {
+    const run = runVerifier(events, { extraArgs: ['--forbid', 'forbid.txt'], extraFiles: { 'forbid.txt': list } });
+    assert.equal(run.status, 1, name);
+    assert.match(run.stdout, /^FAIL crashlytics_list_events e1 forbidden 1$/m, name);
+  }
+});
+
+test('verify-real-transcript --forbid ignores whitespace-only lines instead of matching everything', () => {
+  const events = eventsTranscript(redactText(fixture('list_events.yaml.txt')).text);
+  const list = `   \n\t\r\n${fixture('forbidden.txt')}\n \n`;
+  const run = runVerifier(events, { extraArgs: ['--forbid', 'forbid.txt'], extraFiles: { 'forbid.txt': list } });
+  assert.equal(run.status, 0, run.stdout);
+});
+
+test('verify-real-transcript --forbid rejects a file of whitespace only', () => {
+  const run = runVerifier(eventsTranscript('x'), { extraArgs: ['--forbid', 'ws.txt'], extraFiles: { 'ws.txt': '  \r\n\t\n \n' } });
+  assert.equal(run.status, 2);
+  assert.doesNotMatch(run.stdout, /PASS/);
+});
+
+test('the scope matches the hook: any tool name holding crashlytics_ is checked', () => {
+  const raw = `email: ${RAW_EMAIL}`;
+  const dashed = [use('d', 'mcp__firebase__crashlytics_get-issue'), result('d', raw)];
+  assert.equal(findUnredactedPii(dashed)[0].tool, 'crashlytics_get-issue');
+  const suffixed = [use('s', 'mcp__firebase__crashlytics_get_issue_v2'), result('s', raw)];
+  assert.equal(findUnredactedPii(suffixed)[0].tool, 'crashlytics_get_issue_v2');
+  assert.deepEqual(findUnredactedPii([use('n', 'mcp__firebase__firebase_get_environment'), result('n', raw)]), []);
+});
+
+test('each fixture dir points its issue sampleEvent at one of its own event ids', () => {
+  for (const dir of ['rca', 'rca-obfuscated']) {
+    const eventIds = [...fixture('list_events.yaml.txt', dir).matchAll(/^ {2}eventId: ([0-9a-f]{32})$/gm)].map((m) => m[1]);
+    const sampled = [...fixture('get_issue.yaml.txt', dir).matchAll(/sampleEvent: \S+\/events\/([0-9a-f]{32})$/gm)].map((m) => m[1]);
+    assert.equal(sampled.length, 2, dir);
+    for (const id of sampled) assert.ok(eventIds.includes(id), `${dir}: ${id}`);
+  }
+});
+
+test('.gitattributes keeps the fixtures on LF so a CRLF checkout cannot change them', () => {
+  const attributes = readFileSync(new URL('../.gitattributes', import.meta.url), 'utf8');
+  assert.match(attributes, /^tests\/fixtures\/\*\* text eol=lf$/m);
 });
