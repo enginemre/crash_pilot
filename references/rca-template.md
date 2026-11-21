@@ -6,7 +6,7 @@ The `rca` skill prints its result with this template. The screen version is comp
 
 - Every claim carries a citation (formats below). A claim with no evidence is not written.
 - Labels are in the user's conversation language. Citation tags, code, symbols and paths stay literal. This template is English.
-- Header values are quoted issue fields, not claims, so they need no citation. Counts the issue result does not return are written `n/a`; never compute them from sampled events.
+- Header values are quoted issue fields, not claims, so they need no citation.
 - Write redacted values as the model sees them (`[REDACTED]`). Never repeat a raw email, phone, token or user id; if one appears, say redaction may not be active (`privacy.md`).
 - Never write a `file:line` for a frame that is unmapped, obfuscated or `weak-match`. For `ambiguous`, cite every candidate path and claim nothing about the code in them.
 - No narration before the result. The screen version is at most about 40 lines.
@@ -26,7 +26,7 @@ Several citations may follow one sentence. A sentence about a sample of events c
 
 High, Medium or Low, always with reasons.
 
-- High needs all of: mapped frame (`found`), a known boundary, and a cited diff or line that shows the fault.
+- High needs all of: mapped frame (`found`), a known boundary, and a read diff (`git show`) whose cited lines show the fault. `found` plus a known boundary with no diff read is Medium. With a `version-literal` boundary the range is approximate: only the diff can support High, never range membership.
 - Medium: `ambiguous` mapping, boundary unknown or range unbounded, or no commit in range touches the file.
 - Low: obfuscation stop, `not-found`, `weak-match`, or a stale line.
 - The caps in `git-forensics.md` and `platform-rules.md` always win.
@@ -35,7 +35,7 @@ High, Medium or Low, always with reasons.
 
 ```
 <issue title> - <subtitle>
-<errorType> | <signals> | first <firstSeenVersion> | last <lastSeenVersion> | <events> events | <users> users
+<errorType> | <signals> | first <firstSeenVersion> | last <lastSeenVersion>
 
 Root cause
 <Sentence 1> [citation]. <Sentence 2> [citation]. <Sentence 3> [citation].
@@ -58,8 +58,8 @@ Next: <one line>
 ```
 
 - Root cause: 2 to 3 sentences, each ending in a citation.
-- Evidence: one row per distinct claim. Include the frame choice (and why, when `blameFrame` was a library frame) and the source mapping status.
-- Candidate commits: top 3 from the rubric, hash and why. Fewer when fewer exist. Say "boundary unknown" or "range unbounded" here when it applies.
+- Evidence: one row per distinct claim, at most 6 rows. Include the frame choice (and why, when `blameFrame` was a library frame) and the source mapping status.
+- Candidate commits: top 3 from the rubric, hash and why. Fewer when fewer exist. With several candidate paths, rank per path and group the lines by path. Say "boundary unknown", "range unbounded" or "approximate range (version-literal boundary)" here when it applies.
 - Breadcrumbs: the last 8 or fewer steps, oldest first, with timestamps, from the sampled event.
 - Next: one line. A blocker comes first (for example, which module ships an ambiguous class, or the symbol-upload fix). `/crashpilot:fix <issue>` only when that command exists in this plugin version.
 
@@ -71,7 +71,7 @@ Written only after consent, through `scripts/save-report.js`. It adds the detail
 # RCA <issue id>: <issue title>
 
 ## Issue
-<title, subtitle, errorType, signals, state, first/last seen versions and times, events, users, Console uri>
+<title, subtitle, errorType, signals, state, first/last seen versions and times, Console uri>
 
 ## Sampled events
 | Event ID | Time | Version | Device | OS |
@@ -107,7 +107,7 @@ Written only after consent, through `scripts/save-report.js`. It adds the detail
 <High|Medium|Low> - <reasons>
 
 ## Limits
-<what Crashlytics cut (omitted frames, 10 breadcrumbs), what is unknown, what was not checked>
+<what Crashlytics cut (omitted frames, 10 breadcrumbs), what is unknown, what was not checked, "approximate range (version-literal boundary)" when it applies>
 
 ## Next step
 <one line>
@@ -119,7 +119,7 @@ Synthetic data (Task 4 fixtures, after redaction; hashes are synthetic). The fra
 
 ```
 java.lang.IllegalStateException - Coupon expired before checkout completed
-FATAL | SIGNAL_FRESH, SIGNAL_REGRESSED | first 4.11.0 (4110) | last 4.12.0 (4120) | n/a events | n/a users
+FATAL | SIGNAL_FRESH, SIGNAL_REGRESSED | first 4.11.0 (4110) | last 4.12.0 (4120)
 
 Root cause
 `CartViewModel.applyCoupon` throws `IllegalStateException: Coupon expired` and the exception is uncaught, so it ends the process via `Handler.handleCallback` [event:67a3b2c1000000011b2c3d4e5f607182].
@@ -134,10 +134,10 @@ Evidence
 | `CartViewModel` exists in two modules; line 142 is in range in both; none chosen | [file:app/src/main/java/com/example/crashpilot/checkout/CartViewModel.kt:142] [file:feature/cart/src/main/java/com/example/crashpilot/checkout/CartViewModel.kt:142] |
 | 3 of 3 sampled events share frame and message | [event:9c10d2e3f4a5b6c7d8e9f0a1b2c3d4e5] [event:b7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2] |
 
-Candidate commits (range 4.10.2..4.12.0 per path; ranked, not proven)
-1. [commit:3e9f0a1] app path: touches lines 132-152, file, module, names applyCoupon (7), 2025-10-27, "Throw when coupon is expired in applyCoupon"
-2. [commit:b84d2c6] app path: touches file and module (3), 2025-10-24, "Move coupon validation to CouponService"
-3. [commit:5c71e08] feature/cart path: touches file and module (3), 2025-10-21, "Align cart screens with new theme"
+Candidate commits (tag range 4.10.2..4.12.0, ranked per path; ranking does not choose a path)
+app/: 1. [commit:3e9f0a1] touches lines 132-152, file, module, names applyCoupon (7), 2025-10-27, "Throw when coupon is expired in applyCoupon"
+app/: 2. [commit:b84d2c6] touches file and module (3), 2025-10-24, "Move coupon validation to CouponService"
+feature/cart/: 1. [commit:5c71e08] touches file and module (3), 2025-10-21, "Align cart screens with new theme"
 
 Breadcrumbs
 [crumb:2025-10-30T06:56:38.000Z] cart_opened { items: 3 }
