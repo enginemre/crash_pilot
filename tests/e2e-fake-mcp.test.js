@@ -5,6 +5,8 @@ import { mkdtempSync, copyFileSync, readFileSync, rmSync, mkdirSync } from 'node
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { WITHHELD } from '../scripts/redact-hook.js';
+import { FORBIDDEN, parseForbidList } from './e2e/transcript-checks.js';
 
 const server = join(dirname(fileURLToPath(import.meta.url)), 'e2e', 'fake-crashlytics-mcp.js');
 
@@ -157,4 +159,102 @@ test('make-manual-config rejects a --fixtures dir that does not exist', () => {
     { encoding: 'utf8' },
   );
   assert.equal(run.status, 2);
+});
+
+const hookCli = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'redact-hook-cli.js');
+const MALFORMED = { CRASHPILOT_FAKE_MALFORMED: '1' };
+const forbiddenRca = parseForbidList(readFileSync(join(rcaFixtures, 'forbidden.txt'), 'utf8'));
+
+// The reply is kept as JSON text: re-serialising a reply nested thousands of levels deep is itself fragile.
+function callToolRaw(tool, env) {
+  const request = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool } });
+  const { stdout, status } = spawnSync(process.execPath, [server], {
+    input: request, encoding: 'utf8', env: { ...process.env, CRASHPILOT_FAKE_FIXTURES: '', ...env },
+  });
+  assert.equal(status, 0);
+  const line = stdout.trim();
+  return line.slice(line.indexOf('"result":') + '"result":'.length, -1);
+}
+
+function runHookOn(tool, resultJson) {
+  const input = `{"tool_name":"mcp__fakefirebase__${tool}","tool_input":{},"tool_response":${resultJson}}`;
+  return spawnSync(process.execPath, [hookCli], { input, encoding: 'utf8' });
+}
+
+test('CRASHPILOT_FAKE_MALFORMED keeps the fixture text in the reply and adds a part the redactor cannot walk', () => {
+  const raw = callToolRaw('crashlytics_get_issue', MALFORMED);
+  assert.match(raw, /^\{"content":\[\{"type":"text","text":"[^"]*user-8812/);
+  assert.ok(raw.includes('"structuredContent":{"nested":[[[[['), 'the unwalkable part must be in the reply');
+  assert.ok(raw.length > 10_000);
+});
+
+test('without CRASHPILOT_FAKE_MALFORMED the reply is exactly one text block', () => {
+  const [reply] = exchange([{ id: 1, method: 'tools/call', params: { name: 'crashlytics_get_issue' } }]);
+  assert.deepEqual(Object.keys(reply.result), ['content']);
+  assert.equal(reply.result.content.length, 1);
+});
+
+const WITHHELD_RESULT = { content: [{ type: 'text', text: WITHHELD }] };
+
+test('the real hook CLI withholds a malformed reply and no forbidden value reaches stdout', () => {
+  const env = { ...MALFORMED, CRASHPILOT_FAKE_FIXTURES: rcaFixtures };
+  const raw = callToolRaw('crashlytics_list_events', env);
+  assert.ok(forbiddenRca.some((value) => raw.includes(value)), 'the malformed reply must carry the synthetic PII');
+  const run = runHookOn('crashlytics_list_events', raw);
+  assert.equal(run.status, 0);
+  assert.deepEqual(JSON.parse(run.stdout).hookSpecificOutput.updatedToolOutput, WITHHELD_RESULT);
+  assert.match(run.stderr, /redaction failed \(RangeError\)/);
+  for (const value of forbiddenRca) assert.ok(!run.stdout.includes(value), `leaked ${value}`);
+});
+
+test('the real hook CLI withholds the default malformed reply', () => {
+  const raw = callToolRaw('crashlytics_get_issue', MALFORMED);
+  assert.ok(FORBIDDEN.every((value) => raw.includes(value)), 'the malformed reply must carry the synthetic PII');
+  const run = runHookOn('crashlytics_get_issue', raw);
+  assert.deepEqual(JSON.parse(run.stdout).hookSpecificOutput.updatedToolOutput, WITHHELD_RESULT);
+  for (const value of FORBIDDEN) assert.ok(!run.stdout.includes(value), `leaked ${value}`);
+});
+
+test('the same hook redacts, and does not withhold, the well-formed reply', () => {
+  const run = runHookOn('crashlytics_get_issue', callToolRaw('crashlytics_get_issue', {}));
+  assert.ok(!run.stdout.includes('withheld'));
+  assert.match(run.stdout, /\[REDACTED\]/);
+});
+
+function makeConfig(t, args) {
+  const out = mkdtempSync(join(tmpdir(), 'crashpilot-cfg-'));
+  t.after(() => rmSync(out, { recursive: true, force: true }));
+  const run = spawnSync(process.execPath, [configMaker, join(out, 'o'), ...args], { encoding: 'utf8' });
+  const mcpPath = join(out, 'o', 'mcp.json');
+  return { run, mcp: run.status === 0 ? JSON.parse(readFileSync(mcpPath, 'utf8')) : undefined };
+}
+
+test('make-manual-config --malformed sets the malformed env and prints the WITHHELD verify hint', (t) => {
+  const { run, mcp } = makeConfig(t, ['--malformed']);
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(mcp.mcpServers.fakefirebase.env, { CRASHPILOT_FAKE_MALFORMED: '1' });
+  assert.match(run.stdout, /withheld/i);
+  assert.match(run.stdout, /verify-real-transcript\.js <transcript\.jsonl> --forbid .*forbidden\.txt/);
+  assert.match(run.stdout, /--plugin-dir/);
+});
+
+test('make-manual-config --malformed combines with --fixtures in either order', (t) => {
+  const fixtures = makeFixturesDir(t);
+  for (const args of [['--malformed', '--fixtures', fixtures], ['--fixtures', fixtures, '--malformed']]) {
+    const { run, mcp } = makeConfig(t, args);
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(mcp.mcpServers.fakefirebase.env, { CRASHPILOT_FAKE_FIXTURES: fixtures, CRASHPILOT_FAKE_MALFORMED: '1' });
+    assert.match(run.stdout, /crashlytics_list_events/);
+  }
+});
+
+test('make-manual-config rejects unknown flags and a repeated flag', (t) => {
+  for (const args of [['--bogus'], ['--malformed', '--malformed'], ['--fixtures']]) {
+    assert.equal(makeConfig(t, args).run.status, 2, args.join(' '));
+  }
+});
+
+test('make-manual-config without --malformed never sets the malformed env', (t) => {
+  const { mcp } = makeConfig(t, ['--fixtures', rcaFixtures]);
+  assert.equal(mcp.mcpServers.fakefirebase.env.CRASHPILOT_FAKE_MALFORMED, undefined);
 });

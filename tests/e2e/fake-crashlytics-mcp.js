@@ -8,6 +8,11 @@ import { fileURLToPath } from 'node:url';
 const METHOD_NOT_FOUND = -32601;
 const INTERNAL_ERROR = -32603;
 const FIXTURES_ENV = 'CRASHPILOT_FAKE_FIXTURES';
+const MALFORMED_ENV = 'CRASHPILOT_FAKE_MALFORMED';
+// The hook copies the value into a worker and walks it recursively, so about 4000 levels of nesting overflow the
+// stack (Node 26: 3000 levels pass, 4000 fail). The RangeError is the failure the hook must answer with WITHHELD.
+// 8000 levels doubles that margin and stays far below what a client's own JSON.stringify can handle (20000 pass).
+const MALFORMED_DEPTH = 8000;
 
 // Tool name to the fixture file it is served from when CRASHPILOT_FAKE_FIXTURES names a directory.
 const DIR_FIXTURES = {
@@ -46,6 +51,23 @@ function loadDirectoryTools(dir) {
 const loadTools = () => (process.env[FIXTURES_ENV] ? loadDirectoryTools(process.env[FIXTURES_ENV]) : loadDefaultTools());
 const TOOLS = new Map(loadTools().map((tool) => [tool.definition.name, tool]));
 
+function nestDeeply(depth) {
+  let value = 'synthetic leaf';
+  for (let level = 0; level < depth; level++) value = [value];
+  return value;
+}
+
+// The fixture text stays in a normal text block, so a hook that fails open would show it to the model. The deep
+// parts sit where a client may forward them: `structuredContent` of the result and `_meta` of the block.
+function malformedResult(text) {
+  return {
+    content: [{ type: 'text', text, _meta: { nested: nestDeeply(MALFORMED_DEPTH) } }],
+    structuredContent: { nested: nestDeeply(MALFORMED_DEPTH) },
+  };
+}
+
+const callResult = (text) => (process.env[MALFORMED_ENV] === '1' ? malformedResult(text) : { content: [{ type: 'text', text }] });
+
 const handlers = {
   initialize: (params) => ({
     protocolVersion: params?.protocolVersion,
@@ -57,7 +79,7 @@ const handlers = {
   'tools/call': (params) => {
     const tool = TOOLS.get(params?.name);
     if (!tool) throw new Error(`Unknown tool: ${params?.name}`);
-    return { content: [{ type: 'text', text: tool.text }] };
+    return callResult(tool.text);
   },
 };
 
