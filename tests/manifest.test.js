@@ -86,3 +86,53 @@ for (const name of readdirSync(skillsDir)) {
     assert.ok(fields["allowed-tools"].length > 0);
   });
 }
+
+const RCA_SCRIPTS = ["discovery", "locate-frame", "release-boundary", "save-report"];
+const readRcaSkill = () => readFileSync(new URL("rca/SKILL.md", skillsDir), "utf8");
+
+test("rca skill frontmatter pre-approves exactly its scripts and no write tools", () => {
+  const fields = parseFrontmatter(readRcaSkill());
+  assert.equal(fields["argument-hint"], "<issue-id or Console URL> [--app <appId>]");
+  const expected = [
+    ...RCA_SCRIPTS.map((name) => `Bash(node "\${CLAUDE_PLUGIN_ROOT}/scripts/${name}.js" *)`),
+    "Read", "Glob", "Grep", "Agent",
+  ];
+  assert.deepEqual(fields["allowed-tools"].split(/, (?=[A-Z])/), expected);
+});
+
+test("rca skill body runs each script in the pre-approved form and pins its key rules", () => {
+  const text = readRcaSkill();
+  const body = text.slice(text.indexOf("\n---\n", 4) + 5);
+  assert.ok(text.split("\n").length < 300, "keep the rca skill under 300 lines");
+  for (const name of RCA_SCRIPTS) {
+    // Permission rules match the raw command text, so the body must use the frontmatter's exact quoted prefix.
+    assert.ok(body.includes(`node "\${CLAUDE_PLUGIN_ROOT}/scripts/${name}.js" '<root>'`), `body must run ${name}.js in the quoted form`);
+  }
+  for (const needle of [
+    "pageSize: 5",
+    "At most 5 events",
+    "<<'CRASHPILOT_REPORT_EOF'",
+    "crashpilot:crash-investigator",
+    "**only the first**",
+    "crashpilot-findings",
+    "Obfuscated trace — cannot map to code",
+    "uploadCrashlyticsMappingFile<Variant>",
+    "Never pick an app",
+    "Usage: /crashpilot:rca <issue-id or Console URL> [--app <appId>]",
+    "Never `/crashpilot:fix`",
+    "crashlytics_update_issue",
+    "Work silently",
+    "skills/doctor/SKILL.md",
+    "not starting with `-`",
+  ]) {
+    assert.ok(body.includes(needle), `rca skill must mention ${needle}`);
+  }
+});
+
+test("Crashlytics reference documents the event tools the rca skill uses", () => {
+  const text = readFileSync(new URL("../references/crashlytics-mcp.md", import.meta.url), "utf8");
+  assert.match(text, /^## Event tools$/m);
+  for (const needle of ["filter.issueId", "`pageSize` defaults to 1", "filterExpression", "`names`", "sampleEvent"]) {
+    assert.ok(text.includes(needle), `event tool guidance must mention ${needle}`);
+  }
+});
