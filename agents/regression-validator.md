@@ -88,7 +88,7 @@ Did `<file>` change after the shipped build?
 
 - `<to>` missing, or not 7 to 40 hex characters: run nothing. `drift` is `{changed: null, commit: null, headLine: null}`, gap `drift not checked: boundary commit unknown`.
 - `<file>` fails rule 4: run nothing. `drift` is `{changed: null, commit: null, headLine: null}`, gap `drift not checked: path not passed to git: <file>`.
-- Otherwise run these in order. The first one that ends the check sets `drift` to `{changed: null, commit: null, headLine: null}` with its gap.
+- Otherwise run these in order. The first of steps 1 to 4 that ends the check sets `drift` to `{changed: null, commit: null, headLine: null}` with its gap.
   1. `git -C '<repo>' rev-parse --verify -q '<to>^{commit}'`. Non-zero exit: gap `drift not checked: <to> is not a commit in this repo`.
   2. `git -C '<repo>' ls-files -- '<file>'`. No output: gap `drift not checked: <file> is not tracked by git` (an untracked file has no history, so an empty log would wrongly read as unchanged).
   3. `git -C '<repo>' cat-file -e '<to>:<file>'`. Non-zero exit: gap `drift not checked: <file> absent at <to>`.
