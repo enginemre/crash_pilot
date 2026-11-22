@@ -231,3 +231,38 @@ test("crash-investigator keeps its read-only command safety rules", () => {
     assert.ok(text.includes(`\`${write}\``), `forbidden write subcommands must list ${write}`);
   }
 });
+
+const readFixReference = (name) => readFileSync(new URL(`../references/${name}`, import.meta.url), "utf8");
+
+test("testing guide has the Android procedure headings", () => {
+  const text = readFixReference("testing-guide.md");
+  for (const heading of ["Test stack", "Style mimicry", "Reproducibility", "Test command", "Red and green"]) {
+    assert.match(text, new RegExp(`^## ${heading}$`, "m"), `testing-guide.md must have the heading ## ${heading}`);
+  }
+});
+
+test("fix template holds the fixed gate texts verbatim", () => {
+  const text = readFixReference("fix-template.md");
+  // The fix skill, the regression-validator agent and the transcript checks quote these strings.
+  // The em dash and the ellipsis are single Unicode characters, not "--" or "...".
+  for (const needle of [
+    "Write `<testFile>` and run `<command>`?",
+    "`Write and run` / `Cancel`",
+    "Apply this patch to `<files>`?",
+    "`Apply patch` / `Cancel`",
+    "`<file>` has uncommitted changes; the patch goes on top of them.",
+    "<reason>. What next?",
+    "`Retry` / `Revert` / `Keep changes`",
+    "Run the whole `<module>` unit test task?",
+    "`Run suite` / `Skip`",
+    "PROVISIONAL — red not yet observed",
+    "Designing the regression test…",
+    "Dry run: nothing written, no tests run.",
+    "Red: `<case>` failed with `<type>: <message>`.",
+    "Not committed. Review with `git diff`.",
+    "No files changed.",
+    "Test file removed; no other files changed.",
+  ]) {
+    assert.ok(text.includes(needle), `fix-template.md must contain ${needle}`);
+  }
+});

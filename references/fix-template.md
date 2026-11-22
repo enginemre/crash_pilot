@@ -1,0 +1,266 @@
+# Fix template
+
+The `fix` skill prints its screens and asks its questions with this template. The test plan comes from the `regression-validator` agent (`testing-guide.md`); verdicts come from `scripts/test-verdict.js`; file states come from `scripts/fix-snapshot.js`. Citation formats are those of `rca-template.md`.
+
+## Rules
+
+- No narration. Print a screen, ask its question, or end. A screen is at most about 40 lines plus code blocks.
+- When the agent runs in the background, print one line only: `Designing the regression test…`.
+- Gate questions, option labels and the fixed lines below are literal: never translate or reword them. The transcript checks match them. Other labels follow the user's conversation language; this template is English.
+- Values in backticks are literal: paths, classes, commands, exception types. Show the test command exactly as it will run.
+- Patch text (a `diff` block) appears only on the dry-run screen, the Gate 2 screen and the result screen. The Gate 1 screen, the RCA-only screen and the failure screen carry none.
+- Write redacted values as the model sees them (`[REDACTED]`).
+
+## Fixed texts
+
+| Use | Question or line | Options |
+| --- | --- | --- |
+| Background line | Designing the regression test… | — |
+| Gate 1 | Write `<testFile>` and run `<command>`? | `Write and run` / `Cancel` |
+| Red evidence | Red: `<case>` failed with `<type>: <message>`. | — |
+| Gate 2 | Apply this patch to `<files>`? | `Apply patch` / `Cancel` |
+| Gate 2, dirty target | `<file>` has uncommitted changes; the patch goes on top of them. Apply this patch to `<files>`? | `Apply patch` / `Cancel` |
+| Failure | <reason>. What next? | `Retry` / `Revert` / `Keep changes` |
+| Failure, after one `Retry` | <reason>. What next? | `Revert` / `Keep changes` |
+| Gate 2 cancelled | Patch not applied. What next? | `Revert` / `Keep changes` |
+| Suite, after green | Run the whole `<module>` unit test task? | `Run suite` / `Skip` |
+| Dry-run patch label | PROVISIONAL — red not yet observed | — |
+| Dry-run end | Dry run: nothing written, no tests run. | — |
+| Non-interactive end | Pending: Gate 1 (no dialog in this run). Nothing written. | — |
+| Gate 1 cancelled | Cancelled at Gate 1. No files changed. | — |
+| Result end | Not committed. Review with `git diff`. | — |
+| RCA-only end | No files changed. | — |
+| RCA-only end, after a not-red | Test file removed; no other files changed. | — |
+
+- `<files>`: the patched paths, comma-separated, each in backticks.
+- Dirty target: one sentence per dirty file (`dirty: true` in the `fix-snapshot.js save` output), in path order, before the Gate 2 question.
+- `<reason>`: one sentence with no final period, from the table below.
+- `Retry` is offered once per run. After one `Retry`, the failure question has `Revert` / `Keep changes` only.
+- Red evidence: `<case>`, `<type>` and `<message>` come from the failing case in the verdict's `cases`. When `<message>` already starts with `<type>`, print it once: `<message>` alone after "failed with".
+
+Failure reasons:
+
+| Cause | `<reason>` |
+| --- | --- |
+| `not-run` | The test did not run (no result for `<testClass>`) |
+| `stale` | The test result is older than `<after>`, so the test did not run |
+| `no-tests` | No test case ran in `<testClass>` |
+| Bash timeout | The test command timed out after 10 minutes |
+| `test-verdict.js` exit 1 | The test result could not be read |
+| `red` after the patch | The test still fails after the patch |
+| Suite failed | The `<module>` unit test task failed |
+
+## Dry-run screen
+
+Shown by `--dry-run`. Nothing is written and nothing runs. Non-interactive runs show the same screen without the patch label and the `diff` block, and end with the non-interactive line instead of the dry-run line.
+
+````
+<issue title> - <subtitle>
+Fix plan (dry run) | <errorType> | Confidence <High|Medium> | [file:<path>:<line>]
+
+| Item | Value |
+| --- | --- |
+| Module | `<module>` (`<moduleDir>`) |
+| Test file | `<testFile>` (new) |
+| Class | `<testClass>` |
+| Framework | <framework> (<script|inferred>) |
+| Mocking | <mocking> (<script|inferred>) |
+| Command | `<command>` |
+| Expected failure | `<expectedFailure>` |
+
+<drift line, only when the file changed since the shipped build>
+
+Regression test
+```kotlin
+<whole test file>
+```
+
+PROVISIONAL — red not yet observed
+```diff
+<unified diff of the patch>
+```
+
+Dry run: nothing written, no tests run.
+````
+
+- Drift line: "`<path>` changed after the shipped build [commit:<hash7>]; the line is now <headLine>."
+- The patch touches only `<moduleDir>/src/main/`, at most 3 files.
+
+## Gate 1 screen
+
+````
+<issue title> - <subtitle>
+Fix plan | <errorType> | Confidence <High|Medium> | [file:<path>:<line>]
+
+<plan table, as on the dry-run screen>
+
+Regression test
+```kotlin
+<whole test file>
+```
+````
+
+Then the Gate 1 question. `<command>` is the exact command, `testCommand` verbatim when the config sets it.
+
+## Red evidence line
+
+After the red run, when the verdict is `red` with `expectMatched: true`:
+
+```
+Red: `<case>` failed with `<type>: <message>`.
+```
+
+## Gate 2 screen
+
+````
+Red: `<case>` failed with `<type>: <message>`.
+
+Patch
+```diff
+<unified diff of the patch>
+```
+````
+
+Then the Gate 2 question, with one dirty-target sentence per dirty file before it.
+
+## Result screen
+
+````
+<issue title> - fixed, not committed
+Red: `<case>` failed with `<type>: <message>`.
+Green: `<case>` passed after the patch.
+Suite: `<module>:<testTask>` <passed (<n> tests)|skipped>
+
+Changed files
+| File | Change |
+| --- | --- |
+| `<testFile>` | new regression test |
+| `<path>` | patch (+<added> -<removed> lines) |
+
+Not committed. Review with `git diff`.
+````
+
+## Failure screen
+
+````
+<issue title> - fix stopped
+Verdict: `<status>` | tests <n>, failures <n>, errors <n>, skipped <n>
+Gradle: <the one decisive output line, or "no output line">
+
+Files touched so far
+| File | State |
+| --- | --- |
+| `<path>` | <new|changed|unchanged> |
+````
+
+Then the failure question.
+
+- `Revert`: run `fix-snapshot.js restore`, then print "Reverted: restored <paths>; removed <paths>." When `failed` is not empty, print "Revert failed for <paths>; the snapshot is kept in `.crashpilot/snapshots/<safe-id>/`." instead.
+- `Keep changes`: print the "Files touched so far" table from `fix-snapshot.js status`, then "Not committed. Review with `git diff`.".
+
+## RCA-only screen
+
+Shown when the crash is not reproducible, or when the red run was not a red (`green`, or `red` with `expectMatched: false`).
+
+```
+<issue title> - <subtitle>
+No regression test | <errorType> | Confidence <High|Medium>
+
+Why there is no fix
+<1 or 2 sentences with citations: why it is not unit-reproducible, or what the red run showed>
+
+Repro steps
+1. <step> [crumb:<ISO time>]
+
+Devices and OS
+| Device | OS | Version | Event |
+| --- | --- | --- | --- |
+| <device> | Android <os> | <version> | [event:<id>] |
+
+What to watch
+- <check>
+
+No files changed.
+```
+
+- After a not-red, "Why there is no fix" states the verdict (`green` before the patch, or the other exception), and the last line is "Test file removed; no other files changed.".
+- What to watch: the issue's events on the next version, the breadcrumb or custom key before the crash, and the nearest check (instrumented test, StrictMode, manual repro).
+
+## Example
+
+Synthetic data (the rca example's crash, with a `found` mapping to `app/`; hashes are synthetic). Dry-run screen:
+
+````
+java.lang.IllegalStateException - Coupon expired before checkout completed
+Fix plan (dry run) | FATAL | Confidence High | [file:app/src/main/java/com/example/crashpilot/checkout/CartViewModel.kt:142]
+
+| Item | Value |
+| --- | --- |
+| Module | `:app` (`app`) |
+| Test file | `app/src/test/java/com/example/crashpilot/checkout/CartViewModelExpiredCouponTest.kt` (new) |
+| Class | `com.example.crashpilot.checkout.CartViewModelExpiredCouponTest` |
+| Framework | junit4 (script) |
+| Mocking | mockk (inferred) |
+| Command | `./gradlew ':app:testDebugUnitTest' --tests 'com.example.crashpilot.checkout.CartViewModelExpiredCouponTest'` |
+| Expected failure | `java.lang.IllegalStateException` |
+
+Regression test
+```kotlin
+package com.example.crashpilot.checkout
+
+import com.example.crashpilot.testing.MainDispatcherRule
+import io.mockk.every
+import io.mockk.mockk
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+
+class CartViewModelExpiredCouponTest {
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+
+    private val couponService = mockk<CouponService>()
+
+    @Test
+    fun `applyCoupon with an expired coupon shows the expired state`() {
+        every { couponService.find("SPRING25") } returns Coupon(code = "SPRING25", expired = true)
+        val viewModel = CartViewModel(couponService)
+
+        viewModel.applyCoupon("SPRING25")
+
+        assertEquals(CouponState.Expired, viewModel.couponState.value)
+    }
+}
+```
+
+PROVISIONAL — red not yet observed
+```diff
+--- a/app/src/main/java/com/example/crashpilot/checkout/CartViewModel.kt
++++ b/app/src/main/java/com/example/crashpilot/checkout/CartViewModel.kt
+@@ -140,5 +140,8 @@ class CartViewModel(
+     fun applyCoupon(code: String) {
+         val coupon = couponService.find(code)
+-        check(!coupon.expired) { "Coupon expired" }
++        if (coupon.expired) {
++            _couponState.value = CouponState.Expired
++            return
++        }
+         _couponState.value = CouponState.Applied(coupon)
+     }
+```
+
+Dry run: nothing written, no tests run.
+````
+
+In apply mode, the same plan leads to these lines:
+
+```
+Red: `applyCoupon with an expired coupon shows the expired state` failed with `java.lang.IllegalStateException: Coupon expired`.
+Green: `applyCoupon with an expired coupon shows the expired state` passed after the patch.
+```
+
+When `CartViewModel.kt` held a local edit before the run, Gate 2 asks:
+
+```
+`app/src/main/java/com/example/crashpilot/checkout/CartViewModel.kt` has uncommitted changes; the patch goes on top of them. Apply this patch to `app/src/main/java/com/example/crashpilot/checkout/CartViewModel.kt`?
+```
