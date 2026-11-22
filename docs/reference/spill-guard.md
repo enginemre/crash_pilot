@@ -33,6 +33,22 @@ node "<plugin-root>/scripts/read-spill.js" '<spill-file>' [--offset=N] [--limit=
 
 The two options may come in either order and each at most once. The double-quoted script path may not contain `$`, a backtick, a backslash or a newline, and it must resolve (real path) to this plugin's own `scripts/read-spill.js`. The literal prefix `node "${CLAUDE_PLUGIN_ROOT}/scripts/read-spill.js"` (which the shell expands) is allowed as well. Anything around the call (`;`, `&&`, `|`, `>`, a second command) makes it a normal command that the rules above judge.
 
+Exception: a `Bash` `command` that is exactly one sanctioned save call is allowed. The report body is data, and a real report routinely holds the issue's console URL (`crashlytics/…?time=…`, which rule 4 would deny), `**Crashlytics**` and `{ k: v }` breadcrumbs.
+
+```text
+node "<plugin-root>/scripts/save-report.js" '<root>' '<issueId>' <<'CRASHPILOT_REPORT_EOF'
+<report body>
+CRASHPILOT_REPORT_EOF
+```
+
+All of these must hold:
+
+- Line 1 (the header) matches the form above exactly. The double-quoted script path may not contain `$`, a backtick, a backslash or a newline, and it must resolve (real path) to this plugin's own `scripts/save-report.js`; the literal prefix `node "${CLAUDE_PLUGIN_ROOT}/scripts/save-report.js"` is allowed as well. Each argument is a non-empty single-quoted string. The delimiter is single-quoted, so the shell never expands the body; an unquoted or double-quoted delimiter is not sanctioned.
+- The first line after the header that equals `CRASHPILOT_REPORT_EOF` is the last line of the command, with at most one trailing newline. Nothing may follow it. A command with no such line is not sanctioned.
+- The header alone passes rules 1 to 4. A spill path as `<root>` or `<issueId>`, or an extra command before `<<`, is denied.
+
+For a sanctioned call only the header is inspected; the body is skipped, because `save-report.js` redacts it again. Any other command goes through the rules above in full, so the same body behind an unquoted delimiter, a copied script or a trailing `cat` is denied.
+
 Deny reason, shown to Claude: `CrashPilot: this file holds unredacted Crashlytics output. Do not open it. Read it only with: node "<plugin-root>/scripts/read-spill.js" '<spill-file>' [--offset=N] [--limit=N]`, with `<plugin-root>` resolved from the guard's own location.
 
 ### Guard output and exit codes
