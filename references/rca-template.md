@@ -8,7 +8,7 @@ The `rca` skill prints its result with this template. The screen version is comp
 - Labels are in the user's conversation language. Citation tags, code, symbols and paths stay literal. This template is English.
 - Header values are quoted issue fields, not claims, so they need no citation.
 - Write redacted values as the model sees them (`[REDACTED]`). Never repeat a raw email, phone, token or user id; if one appears, say redaction may not be active (`privacy.md`).
-- Never write a `file:line` for a frame that is unmapped, obfuscated or `weak-match`. For `ambiguous`, cite every candidate path and claim nothing about the code in them.
+- Never write a `file:line` for a frame that is unmapped, obfuscated or `weak-match`, or whose line count at the crashing build (`<to>`) was not read. For `ambiguous`, cite every candidate path that passes that check and claim nothing about the code in them.
 - No narration before the result. The screen version is at most about 40 lines.
 
 ## Citation formats
@@ -16,7 +16,7 @@ The `rca` skill prints its result with this template. The screen version is comp
 | Format | Points to |
 | --- | --- |
 | `[event:<id>]` | Crashlytics `eventId`: stack, logs, device, version, event time |
-| `[file:<path>:<line>]` | Project-relative path and the chosen frame's line at the crashing build (`<to>`). A `found` path only when the agent's `blamed.inRange` is `true` (or, when the line count at `<to>` was not read, not `false`). An `ambiguous` path only when its own line count at `<to>` covers the line. Never for a file absent at `<to>`, and never from the working tree's `lineInRange` alone |
+| `[file:<path>:<line>]` | Project-relative path and the chosen frame's line at the crashing build (`<to>`). No line count read at `<to>`: no citation. A `found` path only when the agent's `blamed.inRange` is `true`. An `ambiguous` path only when its own line count at `<to>` covers the line. Never for a file absent at `<to>`, never with the gap `line may differ in the shipped build (version-literal boundary)`, and never from the working tree's `lineInRange` alone |
 | `[commit:<hash7>]` | First 7 hex characters of a commit hash |
 | `[crumb:<ISO time>]` | Breadcrumb with that exact timestamp, from the cited event |
 
@@ -27,8 +27,8 @@ Several citations may follow one sentence. A sentence about a sample of events c
 High, Medium or Low, always with reasons.
 
 - High needs all of: mapped frame (`found`), a known boundary, and a read diff (`git show`) whose cited lines show the fault. `found` plus a known boundary with no diff read is Medium. With a `version-literal` boundary the range is approximate: only the diff can support High, never range membership.
-- Medium: `ambiguous` mapping, boundary unknown or range unbounded, or no commit in range touches the file.
-- Low: obfuscation stop, `not-found`, `weak-match`, or a stale line.
+- Medium at best: `ambiguous` mapping, boundary unknown or range unbounded, no commit in range touches the file, or the gap `line may differ in the shipped build (version-literal boundary)`.
+- Low: obfuscation stop, `weak-match`, `not-found`, `not-in-app`, a locate or boundary failure; for `found`, a stale line (`line beyond end of file` at `<to>`) or a file absent at `<to>` (`no history at …`).
 - The caps in `git-forensics.md` and `platform-rules.md` always win.
 
 ## Screen template
@@ -59,7 +59,7 @@ Next: <one line>
 
 - Root cause: 2 to 3 sentences, each ending in a citation.
 - Evidence: one row per distinct claim, at most 6 rows. Include the frame choice (and why, when `blameFrame` was a library frame) and the source mapping status.
-- Candidate commits: top 3 from the rubric, hash and why. Fewer when fewer exist. With several candidate paths, rank per path and group the lines by path. Say "boundary unknown", "range unbounded" or "approximate range (version-literal boundary)" here when it applies.
+- Candidate commits: top 3 from the rubric, hash and why. Fewer when fewer exist. With several candidate paths, rank per path and group the lines by path. Label the range: "tag range `<previous>`..`<firstSeenVersion>`", "boundary unknown", "range unbounded" or "approximate range (version-literal boundary)" (`git-forensics.md` step 1).
 - Breadcrumbs: the last 8 or fewer steps, oldest first, with timestamps, from the sampled event.
 - Next: one line. A blocker comes first (for example, which module ships an ambiguous class, or the symbol-upload fix). `/crashpilot:fix <issue>` only when that command exists in this plugin version.
 
@@ -134,7 +134,7 @@ Evidence
 | `CartViewModel` exists in two modules; line 142 is in range in both; none chosen | [file:app/src/main/java/com/example/crashpilot/checkout/CartViewModel.kt:142] [file:feature/cart/src/main/java/com/example/crashpilot/checkout/CartViewModel.kt:142] |
 | 3 of 3 sampled events share frame and message | [event:9c10d2e3f4a5b6c7d8e9f0a1b2c3d4e5] [event:b7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2] |
 
-Candidate commits (tag range 4.10.2..4.12.0, ranked per path; ranking does not choose a path)
+Candidate commits (tag range 4.10.2..4.11.0, ranked per path; ranking does not choose a path)
 app/: 1. [commit:3e9f0a1] touches lines 132-152, file, module, names applyCoupon (7), 2025-10-27, "Throw when coupon is expired in applyCoupon"
 app/: 2. [commit:b84d2c6] touches file and module (3), 2025-10-24, "Move coupon validation to CouponService"
 feature/cart/: 1. [commit:5c71e08] touches file and module (3), 2025-10-21, "Align cart screens with new theme"
@@ -145,5 +145,5 @@ Breadcrumbs
 [crumb:2025-10-30T06:56:43.100Z] coupon_apply_tapped { screen: checkout }
 
 Confidence: Medium - trace is clear and repeats in 3 events, but the source mapping is ambiguous (two files) and commits are ranked by heuristic; no file content was read.
-Next: tell me which module ships `CartViewModel` (app or feature/cart), then run `/crashpilot:fix 5f2c9a7d3e1b4c6a8f0e2d4b6a8c0e1f`.
+Next: tell me which module ships CartViewModel (app or feature/cart).
 ```

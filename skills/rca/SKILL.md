@@ -126,7 +126,7 @@ Run `locate-frame.js` on the chosen frame. By `status`:
 
 ## Step 6: Boundary
 
-Only for `found` or `ambiguous`. Run `release-boundary.js` for the sampled event's `version.displayVersion` (`<toVersion>`, the build the line numbers belong to). When the issue's `firstSeenVersion` has a different name part, run it for `firstSeenVersion` too (`<fromVersion>`, the range start). `boundary: null` is "boundary unknown", not an error: pass it on. A non-zero exit: the gap "git forensics unavailable: <stderr line>". Its `notes` are fixed phrases; pass them on.
+Only for `found` or `ambiguous`. Run `release-boundary.js` for the sampled event's `version.displayVersion` (`<toVersion>`, the build the line numbers belong to). When the issue's `firstSeenVersion` has a different name part, run it for `firstSeenVersion` too (`<fromVersion>`: its `previous` starts the candidate range and its `boundary` ends it). With the same name part, the one run serves as both. `boundary: null` is "boundary unknown", not an error: pass it on. A non-zero exit: the gap "git forensics unavailable: <stderr line>". Its `notes` are fixed phrases; pass them on.
 
 ## Step 7: Delegate
 
@@ -136,18 +136,18 @@ Call the Agent tool once, without `run_in_background`. Claude Code may start the
 
 Use `subagent_type: "crashpilot:crash-investigator"` and one prompt holding only these inputs, each under its label:
 - **Repo root:** `<root>`.
-- **Issue summary:** `id`, `title`, `subtitle`, `errorType`, `firstSeenVersion`, `lastSeenVersion`, `signals`.
+- **Issue summary:** `id`, `title`, `subtitle`, `errorType`, `firstSeenVersion`, `lastSeenVersion`, `signals` (with `SIGNAL_REGRESSED`, commits shipped after first seen are not penalised).
 - **Events:** up to 3, the sampled event first. Per event: `eventId`, `eventTime`, `version.displayVersion`, the `exceptions` text, `blameFrame`, `breadcrumbs`, `logs`, exactly as received (redacted). For an ANR, also the main thread's frames from `threads`. Leave out `user`, `customKeys`, `installationUuid` and `device`.
 - **locate-frame JSON:** the raw output, labelled "for the chosen frame" with that frame's symbol, file and line, and whether it is the blamed frame; or the step 4/5 gap.
-- **release-boundary JSON:** labelled `toVersion` (and `fromVersion` when run), or the step 6 gap.
+- **release-boundary JSON:** both runs, labelled `toVersion` and `fromVersion` (one run labelled both when the name parts match), or the step 6 gap.
 - **Gaps so far.**
 
 Then parse **only the first** fenced block whose info string is `crashpilot-findings` (YAML: `blamed`, `candidates`, `timeline`, `rootCause`, `confidence`, `gaps`, `commands`; strings double-quoted with `\\`, `\"` and `\n` escapes). A missing `commands` key is fine.
 
 **Check the findings before use:**
 - Drop a citation that is not backed: a `[commit:…]` not among `candidates[].commit`; an `[event:…]` not among the events read; a `[crumb:<time>]` that is not a breadcrumb timestamp of the events read; a `[file:<path>:…]` other than the allowed ones below. A claim left with no citation is dropped.
-- **Allowed `[file:…]` citations.** `found`: the mapped path, only when `blamed.inRange` is not `false` and no gap says the file is absent at the shipped build (`no history at …`) or the line is past its end (`line beyond end of file`). `ambiguous`: only the `ambiguous` locate paths that the agent cited in `rootCause`. In both, `<line>` must equal the chosen frame's line (`blamed.line`). Anything else gets no file citation, on the screen or in the report.
-- `confidence.level` not `High`, `Medium` or `Low`: Low. Then cap it, as the agent does: `ambiguous` (also with one stale or absent path), boundary unknown or a range gap: Medium at best; `weak-match`, `not-found`, `not-in-app`, a locate or boundary failure: Low; for `found` only, the gap `line beyond end of file` (stale at `<to>`) or `no history at …` (file absent at `<to>`): Low. The lowest wins.
+- **Allowed `[file:…]` citations.** No line count read at `<to>` means no `[file:…]` citation. `found`: the mapped path, only when `blamed.inRange` is `true` and no gap says the file is absent at the shipped build (`no history at …`), the line is past its end (`line beyond end of file`) or `line may differ in the shipped build (version-literal boundary)`. `ambiguous`: only the `ambiguous` locate paths that the agent cited in `rootCause`. In both, `<line>` must equal the chosen frame's line (`blamed.line`). Anything else gets no file citation, on the screen or in the report.
+- `confidence.level` not `High`, `Medium` or `Low`: Low. Then cap it, as the agent does: `ambiguous` (also with one stale or absent path), boundary unknown, a range gap or `line may differ in the shipped build (version-literal boundary)`: Medium at best; `weak-match`, `not-found`, `not-in-app`, a locate or boundary failure: Low; for `found` only, the gap `line beyond end of file` (stale at `<to>`) or `no history at …` (file absent at `<to>`): Low. The lowest wins.
 
 **No block, unparseable YAML, or the agent is unavailable, denied or fails:** invent nothing. Show the screen (step 8) with Root cause "Not determined: the investigator returned no findings.", no candidate commits, the sampled event's breadcrumbs, Confidence Low and the gap "investigator returned no findings block".
 
@@ -158,7 +158,7 @@ Print the screen template of `rca-template.md`, in the user's conversation langu
 - **Header:** issue `title` - `subtitle`; `errorType | signals | first <firstSeenVersion> | last <lastSeenVersion>`. No event or user counts.
 - **Root cause:** `rootCause` claims, 2 to 3 sentences, each ending in its citations. What is unknown is a gap, not a root-cause sentence: it goes into Confidence.
 - **Evidence:** at most 6 rows, each with a citation in the `rca-template.md` formats: the frame choice (and why, when `blameFrame` was a library frame) with `[event:…]`, the locate status with each path cited as `[file:<path>:<line>]` only when step 7 allows it (otherwise the path in plain text, cited by the frame's `[event:…]`), then the other claims.
-- **Candidate commits:** top 3 from `candidates`, hash, rules fired, date, subject. Ambiguous: group by the `path:<path>` reason, top 3 per path, and say the ranking does not choose a path. Label the range: "tag range `<previous>`..`<toVersion>`", "approximate range (version-literal boundary)", "range unbounded" or "boundary unknown". No candidates: say why in one line. When the agent's gaps or `commands` show its git commands were denied, that line is "no commits ranked: git not approved in this run", and it is also a gap.
+- **Candidate commits:** top 3 from `candidates`, hash, rules fired, date, subject. Ambiguous: group by the `path:<path>` reason, top 3 per path, and say the ranking does not choose a path. Label the range as `git-forensics.md` step 1 does: "tag range `<previous>`..`<firstSeenVersion>`" (`<previous>` from the `fromVersion` run; `<toVersion>` in its place when a gap says the first-seen build is not an ancestor of the sampled build), "approximate range (version-literal boundary)", "range unbounded" or "boundary unknown". No candidates: say why in one line. When the agent's gaps or `commands` show its git commands were denied, that line is "no commits ranked: git not approved in this run", and it is also a gap.
 - **Breadcrumbs:** the last 8 `timeline` breadcrumbs of the sampled event, oldest first, each as `[crumb:<time>] <text>`.
 - **Confidence:** level and reasons, including the most important gaps.
 - **Next:** one line, the blocker first: which module ships the class (ambiguous), the symbol-upload fix, or the missing input. Never `/crashpilot:fix`: it does not exist in this version.

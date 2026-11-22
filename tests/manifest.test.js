@@ -143,7 +143,10 @@ test("rca skill body runs each script in the pre-approved form and pins its key 
     "not starting with `-`",
     "no polling, no wakeup, no second Agent call",
     "`{\"issueId\": \"<id>\"}`",
-    "`blamed.inRange` is not `false`",
+    "`blamed.inRange` is `true`",
+    "No line count read at `<to>` means no `[file:…]` citation",
+    "line may differ in the shipped build (version-literal boundary)",
+    "tag range `<previous>`..`<firstSeenVersion>`",
     "must equal the chosen frame's line",
     "`pkg.Foo.applyCoupon$lambda$0` becomes `pkg.Foo.applyCoupon`",
     "no commits ranked: git not approved in this run",
@@ -194,6 +197,27 @@ test("crash-investigator references, findings contract and no MCP tools", () => 
     assert.match(text, new RegExp(`^${key}`, "m"), `output block must show the ${key} key`);
   }
   assert.doesNotMatch(text, /mcp__/, "the agent must not name MCP tools");
+});
+
+test("forensics docs pin the first-seen range and the version-literal line check", () => {
+  const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+  const forensics = read("references/git-forensics.md");
+  const agent = investigatorText();
+  for (const needle of ["`<from>..<firstSeenBoundary>`", "`<firstSeenBoundary>..<to>`", "SIGNAL_REGRESSED", "`after-first-seen`",
+    "line may differ in the shipped build (version-literal boundary)"]) {
+    assert.ok(forensics.includes(needle), `git-forensics.md must mention ${needle}`);
+  }
+  for (const needle of ["`<firstSeenBoundary>`", "SIGNAL_REGRESSED", "`after-first-seen`", "line may differ in the shipped build (version-literal boundary)"]) {
+    assert.ok(agent.includes(needle), `crash-investigator.md must mention ${needle}`);
+  }
+  assert.ok(agent.includes("git -C '<repo>' log -L <L>,<L>:'<file>' -s --format=%h -n 1 <to>..HEAD"));
+  assert.ok(forensics.includes("git log -L <L>,<L>:\"<file>\" -s --format=%h -n 1 <to>..HEAD"));
+});
+
+test("rca template never tells the user to run a command this version lacks", () => {
+  const template = readFileSync(new URL("../references/rca-template.md", import.meta.url), "utf8");
+  assert.doesNotMatch(template, /^Next: .*\/crashpilot:fix/m);
+  assert.ok(template.includes("Next: tell me which module ships CartViewModel (app or feature/cart)."));
 });
 
 test("crash-investigator keeps its read-only command safety rules", () => {
