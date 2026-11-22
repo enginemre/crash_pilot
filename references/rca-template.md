@@ -86,9 +86,12 @@ Written only after consent, through `scripts/save-report.js`. It adds the detail
 | --- | --- |
 
 ## Frames
+Blamed exception (<event id>): `<type>: <message>`
 | Frame | File:line | Owner | Chosen | Locate status | Mapped path |
 | --- | --- | --- | --- | --- | --- |
 (the blamed exception's frames; the chosen frame marked, with the reason)
+
+The `Blamed exception` line is mandatory, one line right above the table, in exactly the form shown. `<type>` is fully qualified. `<message>` is as received, so redacted values stay `[REDACTED]`. Both come from the sampled event's blamed exception. For a wrapped crash, that is the exception whose frames were chosen: the innermost `Caused by` with the in-app frame. The fix skill reads this line for its red check, because it reads only the saved report.
 
 ## Candidate commits
 | Commit | Date | Author | Subject | Score | Rules fired | Path |
@@ -146,4 +149,13 @@ Breadcrumbs
 
 Confidence: Medium - trace is clear and repeats in 3 events, but the source mapping is ambiguous (two files) and commits are ranked by heuristic; no file content was read.
 Next: tell me which module ships CartViewModel (app or feature/cart).
+```
+
+The saved report's Frames section for the same crash starts with the blamed exception line (the screen template is unchanged):
+
+```
+## Frames
+Blamed exception (67a3b2c1000000011b2c3d4e5f607182): `java.lang.IllegalStateException: Coupon expired`
+| Frame | File:line | Owner | Chosen | Locate status | Mapped path |
+| --- | --- | --- | --- | --- | --- |
 ```

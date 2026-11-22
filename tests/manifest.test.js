@@ -310,3 +310,21 @@ test("fix template holds the fixed gate texts verbatim", () => {
     assert.ok(text.includes(needle), `fix-template.md must contain ${needle}`);
   }
 });
+
+test("saved-report template and testing guide agree on the blamed exception line", () => {
+  // The fix skill reads only the saved report, so red check 4 needs this line there.
+  const template = readFixReference("rca-template.md");
+  assert.ok(
+    template.includes("Blamed exception (<event id>): "),
+    "rca-template.md must mandate the 'Blamed exception (<event id>): ' line above the Frames table",
+  );
+  const guide = readFixReference("testing-guide.md");
+  const start = guide.indexOf("4. The failure matches the crash:");
+  assert.ok(start >= 0, "testing-guide.md must keep red check 4");
+  const check4 = guide.slice(start, guide.indexOf("For checks 2 to 4", start));
+  assert.ok(check4.includes("Blamed exception"), "check 4 must read the report's 'Blamed exception' line");
+  assert.ok(
+    check4.includes("java.lang.NullPointerException"),
+    "check 4 must name the runtime-message types that skip the message branch",
+  );
+});
