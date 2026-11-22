@@ -60,8 +60,8 @@ Write the test as a sibling would. Match:
 The test file:
 
 - is always new. It must not exist yet, and its class name must not exist anywhere in the module;
-- sits next to the siblings, under `<moduleDir>/src/test/` (`java/` or `kotlin/`, as the siblings use), in the package's directory. Never under `src/androidTest/`, `src/testFixtures/`, a variant test source set (`src/testDebug/`) or another module;
-- is named after the class and the crash case: `CartViewModelExpiredCouponTest.kt`;
+- sits next to the siblings, under `<moduleDir>/src/test/`, in the package's directory. A `.java` test always goes under `src/test/java/`; a `.kt` test goes under the siblings' directory (`java/` or `kotlin/`). Never under `src/androidTest/`, `src/testFixtures/`, a variant test source set (`src/testDebug/`) or another module;
+- is named after the class and the crash case, with the extension of the module's test language (the agent's procedure step 5): `CartViewModelExpiredCouponTest.kt`, or `.java` in a Java-only module;
 - holds one test class with the fewest cases that reproduce the crash: usually one.
 
 ## Reproducibility

@@ -72,11 +72,11 @@ The reference files are not substituted when you read them. Where they write the
 5. **Test stack and siblings.** Follow "Test stack" in order: build file, version catalog, convention plugins, then 2–3 siblings under `<moduleDir>/src/test/`. When siblings use a base class or a rule such as `MainDispatcherRule`, find its definition and confirm the module's test classpath reaches it. Hint and siblings disagree: the siblings win, with the gap `test stack hint differs from the module: <hint> vs <found>`.
 
    **Test language.** Kotlin (`.kt`) only when the module compiles Kotlin tests. The evidence is any of these:
-   - a Kotlin Android or JVM plugin (`org.jetbrains.kotlin.android`, `kotlin("android")`, `org.jetbrains.kotlin.jvm`, `kotlin("jvm")`, their aliases, or a convention plugin that applies them);
+   - a Kotlin Android or JVM plugin applied in the module's own build file (`org.jetbrains.kotlin.android`, `kotlin("android")`, the legacy `kotlin-android` or `kotlin`, `org.jetbrains.kotlin.jvm`, `kotlin("jvm")`, their aliases, or a convention plugin that applies them). A root build file that declares the plugin with `apply false` does not count;
    - AGP 9 or later on an Android module (built-in Kotlin), unless `gradle.properties` sets `android.builtInKotlin=false`;
    - an existing `.kt` file under `<moduleDir>/src/test/`.
 
-   Otherwise Java (`.java`), when `.java` siblings exist under `<moduleDir>/src/test/` or `<file>` is a `.java` file. Neither: `reproducible: false`, gap `test language not determinable for <moduleDir>`.
+   Otherwise Java (`.java`), when `.java` siblings exist under `<moduleDir>/src/test/` or `<file>` is a `.java` file. Neither: `reproducible: false`, gap `test language not determinable for <moduleDir>`. When sibling tests exist and the module compiles Kotlin tests, use the siblings' language: the closest sibling's when they mix.
 6. **Reproducibility.** Apply "Reproducibility" and the `platform-rules.md` list. Reproducible needs the concrete statement "calling `<function>` with `<input>` throws `<expectedFailure>`", reached with only what the test classpath already has. No such statement: `reproducible: false`.
 7. **Test command.** Follow "Choosing the command" for `testTask`. When the flavor cannot be resolved and the module declares flavors, do not guess: leave `testTask` as `""` and add the gap `flavor unknown; test task not chosen`. The skill then refuses the plan.
 8. **Test file.** See "Test file" below. Only when `reproducible` is `true`.
@@ -88,7 +88,7 @@ Did `<file>` change after the shipped build?
 
 - `<to>` missing, or not 7 to 40 hex characters: run nothing. `drift` is `{changed: null, commit: null, headLine: null}`, gap `drift not checked: boundary commit unknown`.
 - `<file>` fails rule 4: run nothing. `drift` is `{changed: null, commit: null, headLine: null}`, gap `drift not checked: path not passed to git: <file>`.
-- Otherwise run these in order. The first one that ends the check sets `drift` to `{changed: null, commit: null, headLine: null}` with its gap.
+- Otherwise run these in order. The first of steps 1 to 4 that ends the check sets `drift` to `{changed: null, commit: null, headLine: null}` with its gap.
   1. `git -C '<repo>' rev-parse --verify -q '<to>^{commit}'`. Non-zero exit: gap `drift not checked: <to> is not a commit in this repo`.
   2. `git -C '<repo>' ls-files -- '<file>'`. No output: gap `drift not checked: <file> is not tracked by git` (an untracked file has no history, so an empty log would wrongly read as unchanged).
   3. `git -C '<repo>' cat-file -e '<to>:<file>'`. Non-zero exit: gap `drift not checked: <file> absent at <to>`.
@@ -97,7 +97,7 @@ Did `<file>` change after the shipped build?
      git -C '<repo>' log -s --format=%h -n 1 '<to>..HEAD' -- '<file>'
      ```
      Non-zero exit: gap `drift check failed: <reason>`. No output: `changed: false`, `commit: null`. A hash: `changed: true`, `commit` is its first 7 hex characters.
-  5. `git -C '<repo>' show --no-ext-diff --no-textconv '<to>:<file>'`, and take line `<L>`, the crashing statement at the shipped build. Read line `<L>` of `<file>` in the working tree. The two differ (after trimming whitespace) while `changed` is `false`: the gap `working tree differs from the shipped build at line <L>` (uncommitted edits).
+  5. `git -C '<repo>' show --no-ext-diff --no-textconv '<to>:<file>'`, and take line `<L>`, the crashing statement at the shipped build. Non-zero exit: `headLine: null` and the gap `drift check failed: <reason>`; `changed` keeps its step 4 value; skip the rest of this step and the headLine search. Read line `<L>` of `<file>` in the working tree. The two differ (after trimming whitespace) while `changed` is `false`: the gap `working tree differs from the shipped build at line <L>` (uncommitted edits).
 - **headLine**, when `changed` is `true` or the two lines differ: Grep the mapped function's name in the working-tree `<file>`, read that function, and look for the statement from step 5.
   - Exactly one match: `headLine` is its line number.
   - No match: `headLine: null` and the gap `crashing line not found in the current <file>; the crash may already be fixed`. When the current code can no longer throw `expectedFailure` on the crash path, `reproducible` is `false` with that reason.
