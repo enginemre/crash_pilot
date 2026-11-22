@@ -102,7 +102,7 @@ The `Blamed exception` line is mandatory, one line right above the table, in exa
 | Command | Result summary |
 | --- | --- |
 (each command as run, one line per command: counts, hashes, failures; boundary `source`, `ref` and `notes`)
-(a release-boundary.js row's result starts `boundary <hash>`, the full `boundary.commit`, or `boundary unknown` when `boundary` is null; then `(toVersion)`, `(fromVersion)` or `(toVersion, fromVersion)`, then `source`, `ref` and `notes`. The fix skill reads `<to>` from the toVersion row)
+(a release-boundary.js row's result starts `boundary <hash>`, the full `boundary.commit`, or `boundary unknown` when `boundary` is null; then `(toVersion)`, `(fromVersion)`, or `(toVersion, fromVersion)` when one run serves both; then `source`, `ref` and `notes`. The prefix and the marker are literal, never translated: the fix skill parses them to read `<to>` from the row marked `(toVersion)` or `(toVersion, fromVersion)`)
 
 ## Breadcrumb timeline
 (all breadcrumbs kept by Crashlytics, with timestamps, oldest first)

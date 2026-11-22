@@ -462,6 +462,14 @@ test("fix template is the single source of the fix skill's reasons and stop text
     "No path chosen. Nothing written.",
     "Snapshot failed (<stderr line>). Nothing written.",
     "could not check for uncommitted changes",
+    "Revert failed for <paths> (<stderr line>)",
+    "Discovery failed (<stderr line>). Run `/crashpilot:doctor`.",
+    "iOS fix is not available in this version; Android only.",
+    "The saved RCA maps the frame to several files; rerun interactively to choose one:",
+    "No saved RCA for `<id>`. Run `/crashpilot:rca <id>`, choose Save, then rerun `/crashpilot:fix <id>`.",
+    "Fix needs an in-app frame mapped to a local file; the saved RCA has none (<status>).",
+    "Fix needs a Medium or High confidence RCA; this one is Low (<main reason>).",
+    "Which file ships the crashing class?",
   ]) {
     assert.ok(template.includes(needle), `fix-template.md must hold ${needle}`);
   }
@@ -472,6 +480,12 @@ test("fix inputs: the saved report's boundary rows are parseable and the verdict
   const rcaTemplate = readFixReference("rca-template.md");
   assert.ok(rcaTemplate.includes("`boundary <hash>`"), "rca-template.md must fix the boundary row result format");
   assert.ok(rcaTemplate.includes("`boundary unknown`"));
+  // One run serves both versions when their name parts match, so its row carries both markers.
+  for (const marker of ["`(toVersion)`", "`(fromVersion)`", "`(toVersion, fromVersion)`"]) {
+    assert.ok(rcaTemplate.includes(marker), `rca-template.md must give the row marker ${marker}`);
+  }
+  assert.ok(rcaTemplate.includes("literal, never translated"), "the row prefix and markers are parsed, so they stay literal");
+  assert.ok(fixBody().includes("marked `(toVersion)` or `(toVersion, fromVersion)`"), "fix must accept both toVersion markers");
   const verdictDoc = readFileSync(new URL("../docs/reference/test-verdict-output.md", import.meta.url), "utf8");
   assert.doesNotMatch(verdictDoc, /touches it/, "the caller never touches the --after marker");
   const agent = readFileSync(new URL("regression-validator.md", agentsDir), "utf8");

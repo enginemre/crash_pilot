@@ -35,6 +35,14 @@ The `fix` skill prints its screens and asks its questions with this template. Th
 | RCA-only end | No files changed. | translated | — |
 | RCA-only end, after a not-red | Test file removed; no other files changed. | translated | — |
 | Revert failed | Revert failed for <paths>; the snapshot is kept in `.crashpilot/snapshots/<safe-id>/`. | translated | — |
+| Revert refused (exit 1, no JSON) | Revert failed for <paths> (<stderr line>); the snapshot is kept in `.crashpilot/snapshots/<safe-id>/`. `<paths>`: the paths saved in this run | translated | — |
+| No saved report | No saved RCA for `<id>`. Run `/crashpilot:rca <id>`, choose Save, then rerun `/crashpilot:fix <id>`. | translated | — |
+| No mapped frame | Fix needs an in-app frame mapped to a local file; the saved RCA has none (<status>). | translated | — |
+| Low confidence | Fix needs a Medium or High confidence RCA; this one is Low (<main reason>). | translated | — |
+| iOS issue | iOS fix is not available in this version; Android only. | translated | — |
+| Ambiguous path | Which file ships the crashing class? | translated | one option per path and `Cancel`; 4 or more paths: `Cancel` / `None of these` |
+| Ambiguous path, no dialog | The saved RCA maps the frame to several files; rerun interactively to choose one: (then one line per path) | translated | — |
+| Discovery failed | Discovery failed (<stderr line>). Run `/crashpilot:doctor`. | translated | — |
 | Status failed | Status unavailable (<stderr line>); the snapshot is kept in `.crashpilot/snapshots/<safe-id>/`. | translated | — |
 | Plan refused | Fix plan refused: <reason>. Nothing written. | translated | — |
 | Path not chosen | No path chosen. Nothing written. | translated | — |
@@ -142,7 +150,7 @@ Patch
 ```
 ````
 
-Then the Gate 2 question, with one dirty-target sentence per dirty file before it.
+Then the Gate 2 question, with one dirty-target sentence per dirty file before it, and the unknown-target-state sentence for each file with `dirty: null`.
 
 ## Result screen
 
