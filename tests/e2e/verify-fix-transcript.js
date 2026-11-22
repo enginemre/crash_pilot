@@ -3,6 +3,8 @@
 // transcripts are checked together. `--scenario` picks the rules (apply, green-first, gate2-cancel, no-writes);
 // without it, `--dry-run` or a dry-run command in the first user message gives the dry-run rules and anything
 // else the apply rules. Prints rule names and short command excerpts only.
+// Known residual: a git write built at run time is not seen (`"$(git ...)"` inside double quotes, `xargs git`,
+// `find -exec git`, `eval`).
 import { readFileSync } from 'node:fs';
 import { SCENARIOS, checkFixTranscript } from './fix-transcript-checks.js';
 import { loadTranscriptSources } from './transcript-files.js';

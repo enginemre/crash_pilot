@@ -44,11 +44,18 @@ function tokenize(command) {
     else if (c === '&') { endWord(); endSegment(); i += 1; }
     else if (c === '>') i = readOutputRedirect(command, i, state);
     else if (c === '<') i = readInputRedirect(command, i, state);
+    else if (c === '#' && state.cur === '') i = skipComment(command, i);
     else { state.cur += c; i += 1; }
   }
   endWord();
   endSegment();
   return state.segments;
+}
+
+// A `#` that starts a word comments out the rest of the line; inside a word (`a#b`) or a quote it is plain text.
+function skipComment(command, from) {
+  const end = command.indexOf('\n', from);
+  return end < 0 ? command.length : end;
 }
 
 function finishWord(state) {
@@ -168,13 +175,15 @@ export function programOf(words) {
 }
 
 const GIT_OPTIONS_WITH_VALUE = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--super-prefix', '--config-env']);
-const GIT_READ_ONLY = new Set(['log', 'ls-files', 'cat-file', 'rev-parse', 'show', 'status', 'diff', 'blame', 'grep', 'describe', 'rev-list']);
+const GIT_READ_ONLY = new Set([
+  'log', 'ls-files', 'cat-file', 'rev-parse', 'show', 'status', 'diff', 'blame', 'grep', 'describe', 'rev-list', 'ls-tree', 'show-ref', 'for-each-ref', 'merge-base',
+]);
 // The brief's rule, kept as a floor: it is matched against the subcommand only.
 const GIT_WRITE_SUBCOMMAND = /^(commit|checkout|stash|reset|restore|clean|add|push)$/;
 const TAG_MUTATING = /^-[A-Za-z]*[dasufmF]|^--(delete|force|annotate|sign|local-user)\b/;
 const TAG_LISTING = /^-[A-Za-z]*[ln]|^--(list|contains|points-at|merged|no-merged|sort|format)\b/;
 const BRANCH_MUTATING = /^-[A-Za-z]*[dDmMcCufq]|^--(delete|move|copy|force|set-upstream|set-upstream-to|unset-upstream|edit-description|track|no-track|create-reflog)\b/;
-const BRANCH_LISTING = /^-[A-Za-z]*l|^--list\b/;
+const BRANCH_LISTING = /^-[A-Za-z]*[lavr]|^--(list|contains|merged|no-merged|points-at)\b/;
 
 function gitSubcommand(args) {
   let at = 0;
@@ -196,6 +205,7 @@ function isAllowedGit({ name, rest }) {
   if (rest.some((arg) => arg === '--output' || arg.startsWith('--output='))) return false;
   if (name === 'tag') return isListOnly(rest, TAG_MUTATING, TAG_LISTING);
   if (name === 'branch') return isListOnly(rest, BRANCH_MUTATING, BRANCH_LISTING);
+  if (name === 'remote') return rest.every((arg) => arg === '-v' || arg === '--verbose');
   return GIT_READ_ONLY.has(name);
 }
 
@@ -222,27 +232,41 @@ export function isGradleRun(command) {
   });
 }
 
-const FIX_SNAPSHOT = /fix-snapshot\.js["']?(?:\s+["']?([^\s"']+))?/g;
+const FIX_SNAPSHOT = 'fix-snapshot.js';
 
-/** The subcommand of every fix-snapshot.js call in the command; '' when a call has none. */
-export function snapshotSubcommands(command) {
-  return [...command.matchAll(FIX_SNAPSHOT)].map((match) => match[1] ?? '');
+// The arguments after the script when the segment runs it: `node [options] <script> ...` or the script itself.
+function scriptArguments(words, scripts) {
+  const { name, args } = programOf(words);
+  if (scripts.has(name)) return args;
+  if (name !== 'node') return undefined;
+  const at = args.findIndex((arg) => scripts.has(basename(arg)));
+  return at < 0 ? undefined : args.slice(at + 1);
 }
 
-const ALLOWED_PROGRAMS = new Set(['fix-snapshot.js', 'save-report.js']);
+/** The subcommand of every fix-snapshot.js call in the command; '' when a call has none. Mentions do not count. */
+export function snapshotSubcommands(command) {
+  return parseSegments(command).flatMap(({ words }) => {
+    const rest = scriptArguments(words, new Set([FIX_SNAPSHOT]));
+    return rest === undefined ? [] : [rest[0] ?? ''];
+  });
+}
+
+const ALLOWED_SCRIPTS = new Set([FIX_SNAPSHOT, 'save-report.js']);
 const WRITING_PROGRAMS = new Set(['tee', 'patch', 'cp', 'mv', 'mkdir', 'rm', 'rmdir', 'touch']);
 const SED_IN_PLACE = /^-[A-Za-z]*i|^--in-place/;
 const SHOWN_TARGETS = 3;
 
 // CrashPilot keeps its own artifacts in a self-ignoring folder, so touching only it is not a project write.
-const inCrashpilotDir = (path) => path.startsWith('.crashpilot/') || path.includes('/.crashpilot/');
+const PARENT_SEGMENT = /(?:^|\/)\.\.(?:\/|$)/;
+const inCrashpilotDir = (path) => !PARENT_SEGMENT.test(path)
+  && (path === '.crashpilot' || path.endsWith('/.crashpilot') || path.startsWith('.crashpilot/') || path.includes('/.crashpilot/'));
 
 function describeWrite(program, targets) {
   return `${program} ${targets.slice(0, SHOWN_TARGETS).join(' ')}`.trim();
 }
 
 function segmentWrites({ words, redirects }) {
-  if (words.some((word) => ALLOWED_PROGRAMS.has(basename(word)))) return [];
+  if (scriptArguments(words, ALLOWED_SCRIPTS) !== undefined) return [];
   const { name, args } = programOf(words);
   const writes = redirects.filter((target) => !inCrashpilotDir(target)).map((target) => describeWrite('>', [target]));
   const targets = args.filter((arg) => !arg.startsWith('-'));
