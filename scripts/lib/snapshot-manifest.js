@@ -1,7 +1,7 @@
 import { lstatSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
-  CrashpilotError, assertExistingRoot, ensureChildDir, ensureCrashpilotDir, findChildDir, findCrashpilotDir, sanitizeIssueId, writeReplacing,
+  CrashpilotError, assertExistingRoot, ensureCrashpilotDir, findChildDir, findCrashpilotDir, sanitizeIssueId, writeReplacing,
 } from './crashpilot-dir.js';
 import { readCapped, readCappedBuffer } from './read-capped.js';
 import { MAX_SNAPSHOT_BYTES, assertNotProtected, normalizeRelPath } from './snapshot-paths.js';
@@ -76,11 +76,7 @@ export function findSnapshotDir(root, issueId) {
 
 /** Creates or verifies <root>/.crashpilot/snapshots/<safe id>/files and returns the snapshot directory. */
 export function createSnapshotDir(root, issueId) {
-  const name = sanitizeIssueId(issueId);
-  const snapshotsDir = ensureChildDir(ensureCrashpilotDir(root), 'snapshots');
-  const dir = ensureChildDir(snapshotsDir, name);
-  ensureChildDir(dir, 'files');
-  return dir;
+  return dirname(ensureCrashpilotDir(root, 'snapshots', sanitizeIssueId(issueId), 'files'));
 }
 
 /** Reads and validates the manifest of a snapshot directory; null when it has none. */

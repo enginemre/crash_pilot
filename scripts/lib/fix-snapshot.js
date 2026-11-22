@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { chmodSync, lstatSync, readFileSync, realpathSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { CrashpilotError, assertExistingRoot, ensureChildDir, sanitizeIssueId, writeReplacing } from './crashpilot-dir.js';
+import { CrashpilotError, assertExistingRoot, sanitizeIssueId, writeReplacing } from './crashpilot-dir.js';
 import { readCappedBuffer } from './read-capped.js';
 import { createSnapshotDir, findSnapshotDir, loadSnapshot, readBlob, readManifest, writeManifest } from './snapshot-manifest.js';
 import { MAX_SNAPSHOT_BYTES, normalizeRelPath, resolveTarget, statSnapshotTarget } from './snapshot-paths.js';
@@ -75,24 +75,58 @@ function describeSaved(entry, isNew) {
   return { path: entry.path, existed: entry.existed, dirty: entry.dirty, sha256: entry.sha256, new: isNew };
 }
 
-function clearSnapshot(dir) {
-  rmSync(join(dir, 'files'), { recursive: true, force: true });
-  rmSync(join(dir, 'manifest.json'), { force: true });
-  ensureChildDir(dir, 'files');
-}
-
 function newManifest() {
   return { version: MANIFEST_VERSION, session: randomUUID(), files: [] };
 }
 
-function readExistingManifest(root, issueId) {
-  const dir = findSnapshotDir(root, issueId);
-  return dir ? readManifest(dir) : null;
+// A fresh save replaces whatever is there, so an unreadable old manifest is not an error for it.
+function readPreviousManifest(root, issueId, fresh) {
+  try {
+    const dir = findSnapshotDir(root, issueId);
+    return dir ? readManifest(dir) : null;
+  } catch (error) {
+    if (fresh && error instanceof CrashpilotError) return null;
+    throw error;
+  }
+}
+
+// New blobs never reuse a number, so a fresh save cannot overwrite a blob of the snapshot it replaces.
+function nextBlobIndex(filesDir) {
+  const used = readdirSync(filesDir).map(Number).filter(Number.isInteger);
+  return used.length === 0 ? 0 : Math.max(...used) + 1;
+}
+
+function removeBlobsExcept(filesDir, manifest) {
+  const keep = new Set(manifest.files.map((entry) => entry.blob));
+  for (const name of readdirSync(filesDir)) {
+    if (!keep.has(`files/${name}`)) rmSync(join(filesDir, name), { force: true });
+  }
+}
+
+function removeBlobsOf(filesDir, entries) {
+  for (const entry of entries) {
+    if (entry.blob) rmSync(join(dirname(filesDir), entry.blob), { force: true });
+  }
+}
+
+/** Captures every planned target that the manifest does not know yet; `captured` collects the new entries for rollback. */
+function captureTargets(rootReal, filesDir, manifest, plan, captured) {
+  const known = new Map(manifest.files.map((entry) => [entry.path, entry]));
+  let blobIndex = nextBlobIndex(filesDir);
+  return plan.map((target) => {
+    if (known.has(target.rel)) return describeSaved(known.get(target.rel), false);
+    const entry = captureEntry(rootReal, filesDir, target, blobIndex);
+    if (entry.blob) blobIndex += 1;
+    captured.push(entry);
+    manifest.files.push(entry);
+    return describeSaved(entry, true);
+  });
 }
 
 /**
  * Saves the exact bytes, mode and existence of each path before the fix touches it.
- * The first snapshot of a path wins; `fresh` discards the session and starts again.
+ * The first snapshot of a path wins; `fresh` replaces the session. A replacement is captured first and the
+ * manifest is swapped last, so a failure leaves the previous snapshot restorable.
  */
 export function saveSnapshot(root, issueId, paths, { fresh = false } = {}) {
   assertExistingRoot(root);
@@ -100,20 +134,21 @@ export function saveSnapshot(root, issueId, paths, { fresh = false } = {}) {
   const rootReal = realpathSync(root);
   const plan = planTargets(rootReal, paths);
   // Read before anything is created, so a corrupt manifest refuses without writing.
-  const resumed = fresh ? null : readExistingManifest(root, issueId);
+  const previous = readPreviousManifest(root, issueId, fresh);
 
   const dir = createSnapshotDir(root, issueId);
-  if (fresh) clearSnapshot(dir);
-  const manifest = resumed ?? newManifest();
-  const known = new Map(manifest.files.map((entry) => [entry.path, entry]));
-  const files = plan.map((target) => {
-    if (known.has(target.rel)) return describeSaved(known.get(target.rel), false);
-    const entry = captureEntry(rootReal, join(dir, 'files'), target, manifest.files.length);
-    manifest.files.push(entry);
-    return describeSaved(entry, true);
-  });
-  writeManifest(dir, manifest);
-  return { session: manifest.session, files };
+  const filesDir = join(dir, 'files');
+  const manifest = fresh ? newManifest() : previous ?? newManifest();
+  const captured = [];
+  try {
+    const files = captureTargets(rootReal, filesDir, manifest, plan, captured);
+    writeManifest(dir, manifest);
+    removeBlobsExcept(filesDir, manifest);
+    return { session: manifest.session, files };
+  } catch (error) {
+    removeBlobsOf(filesDir, captured);
+    throw error;
+  }
 }
 
 function currentChecksum(abs) {
@@ -130,6 +165,8 @@ function assertWritableTarget(stat) {
   if (stat === null) return;
   if (stat.isSymbolicLink()) throw new CrashpilotError('path is now a symlink');
   if (stat.isDirectory()) throw new CrashpilotError('path is now a directory');
+  // A FIFO would block a write, and a socket or device is never something CrashPilot saved.
+  if (!stat.isFile()) throw new CrashpilotError('path is not a regular file');
 }
 
 function writeVerified(abs, bytes, entry) {

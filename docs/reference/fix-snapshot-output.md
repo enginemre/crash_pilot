@@ -22,7 +22,7 @@ Each prints one JSON line to stdout. `--fresh` is only read directly after `<iss
 
 | Command | Does |
 | --- | --- |
-| `save` | Records existence, bytes, sha256 and file mode of each path. The first snapshot of a path wins: a later `save` of a saved path keeps the original and reports `new: false`. `--fresh` deletes the session and starts a new one. |
+| `save` | Records existence, bytes, sha256 and file mode of each path. The first snapshot of a path wins: a later `save` of a saved path keeps the original and reports `new: false`. `--fresh` replaces the session with a new one. |
 | `restore` | Writes the saved bytes and mode back, deletes files that did not exist at save, and removes the directories created since, when empty. Keeps the snapshot, so `restore` can be run again. |
 | `status` | Reports which saved paths differ from the snapshot. Writes nothing. |
 
@@ -67,9 +67,11 @@ git is called as `git -C <root> status --porcelain=v1 -z -- <path>`, with no she
 | `removedDirs` | Directories removed because they were created after the snapshot and are empty. Deepest first. |
 | `failed` | `{path, reason}` for each path not restored. |
 
+`restore` overwrites unconditionally with the snapshot bytes, so each new fix run must start with `save --fresh`; otherwise a stale session from an earlier run would be restored. `save --fresh` captures the new snapshot first and swaps the manifest last, so a failed `--fresh` leaves the previous snapshot restorable.
+
 A directory is removed only if it did not exist at save: the walk goes up from the file and stops at the first directory that was already there, or at the first one that is not empty. The stored copy is checked against its sha256 before it is written, and the file is checked again after. When the stored copy does not match, the file is left untouched.
 
-A path is listed in `failed` when it is now a symlink or a directory, when its parent directory is gone, when the stored copy is missing or does not match, or when the write fails.
+A path is listed in `failed` when it is now a symlink, a directory or any other non-regular file (FIFO, socket, device), when its parent directory is gone, when the stored copy is missing or does not match, or when the write fails.
 
 ## `status` output
 

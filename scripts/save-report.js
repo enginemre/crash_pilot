@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { redactText } from './lib/redact-core.js';
 import { readStdin } from './lib/hook-stdin.js';
 import {
-  CrashpilotError, assertExistingRoot, ensureChildDir, ensureCrashpilotDir, sanitizeIssueId, writeReplacing,
+  CrashpilotError, assertExistingRoot, ensureCrashpilotDir, sanitizeIssueId, writeReplacing,
 } from './lib/crashpilot-dir.js';
 
 const PREFIX = 'crashpilot-save-report:';
@@ -24,7 +24,7 @@ export function saveReport(root, issueId, markdown) {
   const name = sanitizeIssueId(issueId);
   assertContent(markdown);
   const { text, count } = redactText(markdown);
-  const reportsDir = ensureChildDir(ensureCrashpilotDir(root), 'reports');
+  const reportsDir = ensureCrashpilotDir(root, 'reports');
   writeReplacing(join(reportsDir, `${name}.md`), text);
   // Reported under the root as the caller spelled it, not under its resolved real path.
   return { path: join(root, '.crashpilot', 'reports', `${name}.md`), redactions: count };

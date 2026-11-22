@@ -76,12 +76,17 @@ function writeGitignoreIfMissing(crashpilotDir) {
   }
 }
 
-/** Creates or verifies <root>/.crashpilot with its self-ignoring .gitignore and returns its real path. */
-export function ensureCrashpilotDir(root) {
+/**
+ * Creates or verifies <root>/.crashpilot and the chain of `names` below it, then writes the self-ignoring
+ * .gitignore. Returns the real path of the deepest directory. The .gitignore comes last, so a refused
+ * chain leaves nothing behind that it did not already have.
+ */
+export function ensureCrashpilotDir(root, ...names) {
   assertExistingRoot(root);
   const crashpilotDir = ensureChildDir(realpathSync(root), CRASHPILOT_DIR);
+  const deepest = names.reduce((parent, name) => ensureChildDir(parent, name), crashpilotDir);
   writeGitignoreIfMissing(crashpilotDir);
-  return crashpilotDir;
+  return deepest;
 }
 
 /** Verifies an existing <root>/.crashpilot and returns its real path, or null when there is none. Creates nothing. */

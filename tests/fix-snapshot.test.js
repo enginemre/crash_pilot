@@ -4,6 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import {
   chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -350,6 +351,58 @@ test('CLI: a restore with failures exits 1 and still prints the result', (t) => 
   assert.equal(result.status, 1);
   assert.equal(JSON.parse(result.stdout).failed.length, 1);
   assert.match(result.stderr, /^crashpilot-fix-snapshot: [^\n]+\n$/);
+});
+
+test('a failing --fresh leaves the old snapshot restorable byte-exact', (t) => {
+  if (process.getuid?.() === 0) return t.skip('root can read any file');
+  const root = makeRepo(t, { 'a.kt': 'original\r\n', 'b.kt': 'b' });
+  saveSnapshot(root, ID, ['a.kt']);
+  writeFileSync(join(root, 'a.kt'), 'patched');
+  chmodSync(join(root, 'b.kt'), 0o000);
+  const cli = runCli(['save', root, ID, '--fresh', 'a.kt', 'b.kt']);
+  assert.equal(cli.status, 1);
+  assert.equal(runCli(['status', root, ID]).status, 0);
+  const result = restoreSnapshot(root, ID);
+  assert.deepEqual(result.failed, []);
+  assert.equal(readFileSync(join(root, 'a.kt'), 'utf8'), 'original\r\n');
+  assert.equal(readdirSync(join(root, '.crashpilot', 'snapshots', ID, 'files')).length, 1);
+});
+
+test('a successful --fresh drops the blobs of the old session', (t) => {
+  const root = makeRepo(t, { 'a.kt': 'a', 'b.kt': 'b' });
+  saveSnapshot(root, ID, ['a.kt', 'b.kt']);
+  saveSnapshot(root, ID, ['a.kt'], { fresh: true });
+  assert.equal(readdirSync(join(root, '.crashpilot', 'snapshots', ID, 'files')).length, 1);
+  writeFileSync(join(root, 'a.kt'), 'patched');
+  assert.deepEqual(restoreSnapshot(root, ID).restored, ['a.kt']);
+  assert.equal(readFileSync(join(root, 'a.kt'), 'utf8'), 'a');
+});
+
+// A unix socket stands in for a FIFO: both are existing non-regular files, and a socket needs no external command.
+function listenOnSocket(t, path) {
+  const server = createServer();
+  t.after(() => server.close());
+  return new Promise((resolveListen, reject) => {
+    server.once('error', reject);
+    server.listen(path, resolveListen);
+  });
+}
+
+test('restore refuses a target that exists and is not a regular file', async (t) => {
+  const root = makeRepo(t, { 'a.kt': 'a' });
+  saveSnapshot(root, ID, ['a.kt', 'new.kt']);
+  rmSync(join(root, 'a.kt'));
+  try {
+    await listenOnSocket(t, join(root, 'a.kt'));
+    await listenOnSocket(t, join(root, 'new.kt'));
+  } catch {
+    return t.skip('unix sockets are not available');
+  }
+  const result = restoreSnapshot(root, ID);
+  assert.deepEqual(result.failed.map((f) => f.path), ['a.kt', 'new.kt']);
+  assert.ok(result.failed.every((f) => f.reason === 'path is not a regular file'));
+  assert.ok(lstatSync(join(root, 'a.kt')).isSocket());
+  assert.ok(lstatSync(join(root, 'new.kt')).isSocket());
 });
 
 test('CLI: usage errors exit 2', (t) => {
