@@ -91,7 +91,7 @@ Blamed exception (<event id>): `<type>: <message>`
 | --- | --- | --- | --- | --- | --- |
 (the blamed exception's frames; the chosen frame marked, with the reason)
 
-The `Blamed exception` line is mandatory, one line right above the table, in exactly the form shown. `<type>` is fully qualified. `<message>` is as received, so redacted values stay `[REDACTED]`. Both come from the sampled event's blamed exception. For a wrapped crash, that is the exception whose frames were chosen: the innermost `Caused by` with the in-app frame. The fix skill reads this line for its red check, because it reads only the saved report.
+The `Blamed exception` line is mandatory, one line right above the table, in exactly the form shown. `<type>` is fully qualified. `<message>` is as received, so redacted values stay `[REDACTED]`. A multi-line message collapses newlines to single spaces. When the message is empty (`throw MyException()`), write only `<type>`, with no `: `. For an ANR there is no blamed exception: omit the line. Otherwise both come from the sampled event's blamed exception. For a wrapped crash, that is the exception whose frames were chosen: the innermost `Caused by` with the in-app frame. The fix skill reads this line for its red check, because it reads only the saved report.
 
 ## Candidate commits
 | Commit | Date | Author | Subject | Score | Rules fired | Path |
