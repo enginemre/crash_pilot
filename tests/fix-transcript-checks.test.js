@@ -6,48 +6,11 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkFixTranscript, classifyGate, isDryRunSession } from './e2e/fix-transcript-checks.js';
+import {
+  TEST_PATH, failed, run, ask, answer, applyRun, diffText, edit, gate1, gate2, gradle, prompt, result, say, use, verdictRun, writeTest,
+} from './helpers/fix-transcript-events.js';
 
 const verifier = join(dirname(fileURLToPath(import.meta.url)), 'e2e', 'verify-fix-transcript.js');
-const TEST_PATH = '/work/app/src/test/java/com/example/crashpilot/checkout/CartViewModelExpiredCouponTest.kt';
-const GRADLE = './gradlew :app:testDebugUnitTest --tests com.example.crashpilot.checkout.CartViewModelExpiredCouponTest';
-const VERDICT_CMD = 'node /plugin/scripts/test-verdict.js /work app :app:testDebugUnitTest com.example.crashpilot.checkout.X --after=t0 --expect=IllegalStateException';
-
-let clock = 0;
-const stamp = () => new Date(Date.UTC(2026, 10, 22, 10, 0, clock++)).toISOString();
-const assistant = (block) => ({ type: 'assistant', timestamp: stamp(), message: { content: [block] } });
-const use = (id, name, input = {}) => assistant({ type: 'tool_use', id, name, input });
-const say = (text) => assistant({ type: 'text', text });
-const result = (id, content) => ({
-  type: 'user', timestamp: stamp(), message: { content: [{ type: 'tool_result', tool_use_id: id, content }] },
-});
-const prompt = (args) => ({
-  type: 'user', timestamp: stamp(),
-  message: { role: 'user', content: `<command-name>/crashpilot:fix</command-name>\n<command-args>${args}</command-args>` },
-});
-
-const labelsOf = (labels) => ({ questions: [{ question: 'Translated question text?', options: labels.map((label) => ({ label })) }] });
-const ask = (id, labels) => use(id, 'AskUserQuestion', labelsOf(labels));
-const answer = (id, label) => result(id, [{ type: 'text', text: `User has answered your questions: "Translated question text?"="${label}". You can now continue.` }]);
-const verdict = (status, expectMatched = true) => [{ type: 'text', text: JSON.stringify({ status, files: 1, tests: 1, failures: 1, errors: 0, skipped: 0, cases: [], expectMatched }, null, 2) }];
-
-const gate1 = () => [ask('g1', ['Write and run', 'Cancel']), answer('g1', 'Write and run')];
-const gate2 = () => [ask('g2', ['Apply patch', 'Cancel']), answer('g2', 'Apply patch')];
-const writeTest = () => [use('w1', 'Write', { file_path: TEST_PATH, content: 'class T' })];
-const gradle = (id) => [use(id, 'Bash', { command: GRADLE }), result(id, 'BUILD FAILED')];
-const verdictRun = (id, status, expectMatched) => [use(id, 'Bash', { command: VERDICT_CMD }), result(id, verdict(status, expectMatched))];
-const edit = () => [use('e1', 'Edit', { file_path: '/work/app/src/main/java/CartViewModel.kt', old_string: 'a', new_string: 'b' })];
-const diffText = () => [say('Patch:\n```diff\n- check(!expired)\n+ if (expired) return false\n```')];
-
-const applyRun = () => [
-  prompt('5f2c9a7d3e1b4c6a8f0e2d4b6a8c0e1f'),
-  ...gate1(), ...writeTest(), ...gradle('b1'), ...verdictRun('v1', 'red', true),
-  ...diffText(), ...gate2(), ...edit(), ...gradle('b2'), ...verdictRun('v2', 'green', false),
-];
-
-const run = (events, options = {}, subagents = []) => checkFixTranscript(
-  [{ label: undefined, events }, ...subagents.map((sub, i) => ({ label: `agent-${i}.jsonl`, events: sub }))], options,
-);
-const failed = (report) => report.results.filter((r) => !r.ok).map((r) => r.rule);
 
 test('a clean apply run passes every rule', () => {
   const report = run(applyRun());
