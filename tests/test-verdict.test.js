@@ -1,7 +1,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, mkdirSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -394,6 +394,77 @@ test('parses a 4 MiB XML in linear time', () => {
   assert.equal(readVerdict(big).status, 'red');
   assertLinearTime({ label: 'cases', size: mebibyte, makeInput: linearInput(makeCasesXml), run: (input) => readVerdict(input) });
   assertLinearTime({ label: 'hostile', size: mebibyte, makeInput: linearInput(makeHostileXml), run: (input) => readVerdict(input) });
+});
+
+// Attribute text that is not a valid name="value" pair must be skipped in one pass, not re-scanned from every offset.
+const HOSTILE_ATTRIBUTE_TEXT = {
+  'long token without =': (bytes) => 'x'.repeat(bytes),
+  'many = without a quoted value': (bytes) => 'a= '.repeat(Math.ceil(bytes / 3)),
+  'many tokens without =': (bytes) => 'ab '.repeat(Math.ceil(bytes / 3)),
+};
+
+for (const [label, makeText] of Object.entries(HOSTILE_ATTRIBUTE_TEXT)) {
+  for (const [place, wrap] of [
+    ['testcase', (text) => `<testcase name="a" ${text}/>`],
+    ['failure', (text) => `<testcase name="a"><failure message="m" ${text}>b</failure></testcase>`],
+  ]) {
+    test(`attribute text in <${place}>: ${label} is parsed in linear time`, () => {
+      const mebibyte = 1024 * 1024;
+      const makeXml = (bytes) => `<testsuite name="C">${wrap(makeText(bytes))}</testsuite>`;
+      const makeInput = linearInput(makeXml);
+      const first = readVerdict(makeInput(4 * mebibyte)).cases[0];
+      assert.equal(first.name, 'a');
+      assertLinearTime({ label: `${place} ${label}`, size: mebibyte, makeInput, run: (input) => readVerdict(input) });
+    });
+  }
+}
+
+test('attributes still parse next to garbage text', () => {
+  const root = makeRoot();
+  placeXml(root, '<testsuite name="s"><testcase junk = x "q" name="a" =y><failure bad type="t.E" message=\'m "1"\' /></testcase></testsuite>');
+  assert.deepEqual(readVerdict(request(root)).cases, [{ name: 'a', outcome: 'failed', type: 't.E', message: 'm "1"' }]);
+});
+
+test('element and attribute names that match Object.prototype keys are plain names', () => {
+  const root = makeRoot();
+  placeXml(root, '<testsuite name="s"><testcase name="a" __proto__="x" constructor="y"><constructor/><toString></toString><failure message="m" type="t.E"/></testcase></testsuite>');
+  const verdict = readVerdict(request(root));
+  assert.equal(verdict.status, 'red');
+  assert.deepEqual(verdict.cases, [{ name: 'a', outcome: 'failed', type: 't.E', message: 'm' }]);
+});
+
+test('a failure or error overrides an earlier <skipped> in the same case', () => {
+  for (const [children, outcome] of [
+    ['<skipped/><failure message="m" type="t.F"/>', 'failed'],
+    ['<skipped message="s"></skipped><error message="m" type="t.F">body</error>', 'error'],
+    ['<failure message="m" type="t.F"/><skipped/>', 'failed'],
+    ['<skipped/>', 'skipped'],
+  ]) {
+    const root = makeRoot();
+    placeXml(root, `<testsuite name="s"><testcase name="a">${children}</testcase></testsuite>`);
+    const verdict = readVerdict(request(root));
+    assert.equal(verdict.cases[0].outcome, outcome, children);
+    assert.equal(verdict.status, outcome === 'skipped' ? 'no-tests' : 'red', children);
+  }
+});
+
+test('the override keeps the failing child body for --expect', () => {
+  const root = makeRoot();
+  placeXml(root, '<testsuite name="s"><testcase name="a"><skipped/><failure message="m" type="t.F">cause IllegalStateException</failure></testcase></testsuite>');
+  assert.equal(readVerdict(request(root, { expect: 'IllegalStateException' })).expectMatched, true);
+});
+
+function findNestedTestFiles(directory, relative = '') {
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(relative, entry.name);
+    if (entry.isDirectory()) return findNestedTestFiles(join(directory, entry.name), path);
+    return relative !== '' && entry.name.endsWith('.test.js') ? [path] : [];
+  });
+}
+
+// package.json runs tests/*.test.js, because node --test would also run scripts/test-verdict.js as a test.
+test('no *.test.js file sits below a subdirectory of tests/, where npm test would skip it', () => {
+  assert.deepEqual(findNestedTestFiles(fileURLToPath(new URL('./', import.meta.url))), []);
 });
 
 test('many unterminated constructs are rejected with a read error', () => {

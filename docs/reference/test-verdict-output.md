@@ -51,7 +51,7 @@ A file counts only when its mtime is strictly newer than the `--after` marker's 
 
 For `not-run` and `stale`, the counts are `0` and `cases` is `[]`: a stale file is not parsed, so an old broken XML is `stale` and not an error.
 
-A case with several failing children counts once, by the first child. Only `<testcase>` elements are read. `<system-out>` and `<system-err>` content, comments and CDATA sections are text, never elements.
+A case with several failing children counts once, by the first `<failure>` or `<error>` child. A `<skipped>` child never hides a failing one: a case with both is `failed` or `error`, whatever the order. Only `<testcase>` elements are read. `<system-out>` and `<system-err>` content, comments and CDATA sections are text, never elements.
 
 ## Statuses
 
@@ -59,7 +59,7 @@ Checked in this order:
 
 | Status | When |
 | --- | --- |
-| `not-run` | No `TEST-<testClass>.xml` exists. Gradle did not run the class: a compile error, "No tests found for given includes", a wrong `moduleDir` or `testTask`, or a timeout. |
+| `not-run` | No own or nested result file exists (neither `TEST-<testClass>.xml` nor `TEST-<testClass>$<Nested>.xml`). Gradle did not run the class: a compile error, "No tests found for given includes", a wrong `moduleDir` or `testTask`, or a timeout. |
 | `stale` | At least one result file is not newer than the `--after` marker. An up-to-date task left an old XML. |
 | `red` | At least one case is `failed` or `error`. |
 | `green` | No failing case and at least one case is `passed`. |
