@@ -19,6 +19,22 @@ function exchange(requests, env = {}) {
   return stdout.split('\n').filter(Boolean).map((line) => JSON.parse(line));
 }
 
+const APP_ID = '1:123456789012:android:0a1b2c3d4e5f6a7b';
+const ISSUE_ID = '5f2c9a7d3e1b4c6a8f0e2d4b6a8c0e1f';
+const VALID_ARGS = {
+  crashlytics_get_issue: { appId: APP_ID, issueId: ISSUE_ID },
+  crashlytics_list_events: {
+    appId: APP_ID,
+    filter: {
+      issueId: ISSUE_ID, issueVariantId: 'variant-1', intervalStartTime: '2025-10-01T00:00:00Z', intervalEndTime: '2025-11-01T00:00:00Z',
+    },
+    pageSize: 5,
+    filterExpression: 'version = 4.12.0',
+  },
+  crashlytics_batch_get_events: { appId: APP_ID, names: [`projects/123456789012/apps/${APP_ID}/events/67a3b2c1000000011b2c3d4e5f607182`] },
+};
+const callTool = (id, name, args = VALID_ARGS[name]) => ({ id, method: 'tools/call', params: { name, arguments: args } });
+
 test('ping is answered with an empty result', () => {
   assert.deepEqual(exchange([{ id: 1, method: 'ping' }]), [{ jsonrpc: '2.0', id: 1, result: {} }]);
 });
@@ -47,7 +63,7 @@ test('a handler that throws is answered with -32603 and the server keeps serving
 });
 
 test('tools/call returns the synthetic fixture text', () => {
-  const [reply] = exchange([{ id: 4, method: 'tools/call', params: { name: 'crashlytics_get_issue' } }]);
+  const [reply] = exchange([callTool(4, 'crashlytics_get_issue')]);
   assert.match(reply.result.content[0].text, /CartViewModel\.kt:142/);
 });
 
@@ -80,7 +96,7 @@ test('a fixtures dir lists the three Crashlytics read tools', (t) => {
 
 test('the committed normal and obfuscated fixture dirs are served as they are', () => {
   for (const dir of [rcaFixtures, obfuscatedFixtures]) {
-    const requests = Object.keys(FILE_OF).map((name, i) => ({ id: i + 1, method: 'tools/call', params: { name } }));
+    const requests = Object.keys(FILE_OF).map((name, i) => callTool(i + 1, name));
     const replies = exchange(requests, { CRASHPILOT_FAKE_FIXTURES: dir });
     Object.entries(FILE_OF).forEach(([tool, file], i) => {
       assert.equal(replies[i].result.content[0].type, 'text');
@@ -112,7 +128,7 @@ test('a tool whose fixture file is missing is neither listed nor served', (t) =>
   rmSync(join(dir, 'batch_get_events.yaml.txt'));
   const replies = exchange([
     { id: 1, method: 'tools/list' },
-    { id: 2, method: 'tools/call', params: { name: 'crashlytics_batch_get_events' } },
+    callTool(2, 'crashlytics_batch_get_events'),
   ], { CRASHPILOT_FAKE_FIXTURES: dir });
   assert.ok(!replies[0].result.tools.some((x) => x.name === 'crashlytics_batch_get_events'));
   assert.equal(replies[1].error.code, -32603);
@@ -167,7 +183,7 @@ const forbiddenRca = parseForbidList(readFileSync(join(rcaFixtures, 'forbidden.t
 
 // The reply is kept as JSON text: re-serialising a reply nested thousands of levels deep is itself fragile.
 function callToolRaw(tool, env) {
-  const request = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool } });
+  const request = JSON.stringify({ jsonrpc: '2.0', ...callTool(1, tool) });
   const { stdout, status } = spawnSync(process.execPath, [server], {
     input: request, encoding: 'utf8', env: { ...process.env, CRASHPILOT_FAKE_FIXTURES: '', ...env },
   });
@@ -189,7 +205,7 @@ test('CRASHPILOT_FAKE_MALFORMED keeps the fixture text in the reply and adds a p
 });
 
 test('without CRASHPILOT_FAKE_MALFORMED the reply is exactly one text block', () => {
-  const [reply] = exchange([{ id: 1, method: 'tools/call', params: { name: 'crashlytics_get_issue' } }]);
+  const [reply] = exchange([callTool(1, 'crashlytics_get_issue')]);
   assert.deepEqual(Object.keys(reply.result), ['content']);
   assert.equal(reply.result.content.length, 1);
 });
@@ -257,4 +273,156 @@ test('make-manual-config rejects unknown flags and a repeated flag', (t) => {
 test('make-manual-config without --malformed never sets the malformed env', (t) => {
   const { mcp } = makeConfig(t, ['--fixtures', rcaFixtures]);
   assert.equal(mcp.mcpServers.fakefirebase.env.CRASHPILOT_FAKE_MALFORMED, undefined);
+});
+
+const STRING = { type: 'string' };
+const EXPECTED_SCHEMAS = {
+  crashlytics_get_issue: {
+    type: 'object', properties: { appId: STRING, issueId: STRING }, required: ['appId', 'issueId'], additionalProperties: false,
+  },
+  crashlytics_list_events: {
+    type: 'object',
+    properties: {
+      appId: STRING,
+      filter: {
+        type: 'object',
+        properties: { issueId: STRING, issueVariantId: STRING, intervalStartTime: STRING, intervalEndTime: STRING },
+        additionalProperties: false,
+      },
+      pageSize: { type: 'integer' },
+      filterExpression: STRING,
+    },
+    required: ['appId', 'filter'],
+    additionalProperties: false,
+  },
+  crashlytics_batch_get_events: {
+    type: 'object',
+    properties: { appId: STRING, names: { type: 'array', items: STRING } },
+    required: ['appId', 'names'],
+    additionalProperties: false,
+  },
+};
+
+const listedSchemas = (env) => Object.fromEntries(
+  exchange([{ id: 1, method: 'tools/list' }], env)[0].result.tools.map((x) => [x.name, x.inputSchema]),
+);
+
+test('a fixtures dir advertises the real input schema of each tool, not an empty object', () => {
+  assert.deepEqual(listedSchemas({ CRASHPILOT_FAKE_FIXTURES: rcaFixtures }), EXPECTED_SCHEMAS);
+});
+
+test('the default single-tool mode advertises the get_issue schema', () => {
+  assert.deepEqual(listedSchemas(), { crashlytics_get_issue: EXPECTED_SCHEMAS.crashlytics_get_issue });
+});
+
+const fixturesEnv = { CRASHPILOT_FAKE_FIXTURES: rcaFixtures };
+const invalidText = (reply) => {
+  assert.equal(reply.result.isError, true);
+  assert.equal(reply.result.content.length, 1);
+  return reply.result.content[0].text;
+};
+
+test('a call with no arguments is rejected with the first missing required field', () => {
+  const [bare, empty] = exchange([{ id: 1, method: 'tools/call', params: { name: 'crashlytics_get_issue' } }, callTool(2, 'crashlytics_get_issue', {})]);
+  assert.equal(invalidText(bare), 'Invalid arguments: appId is required');
+  assert.equal(invalidText(empty), 'Invalid arguments: appId is required');
+  const [events] = exchange([callTool(3, 'crashlytics_list_events', {})], fixturesEnv);
+  assert.equal(invalidText(events), 'Invalid arguments: appId is required');
+});
+
+test('a missing second required field is named', () => {
+  const [reply] = exchange([callTool(1, 'crashlytics_get_issue', { appId: APP_ID })]);
+  assert.equal(invalidText(reply), 'Invalid arguments: issueId is required');
+  const [events] = exchange([callTool(2, 'crashlytics_list_events', { appId: APP_ID })], fixturesEnv);
+  assert.equal(invalidText(events), 'Invalid arguments: filter is required');
+});
+
+test('filter as a string is rejected as not an object, and the value is never echoed', () => {
+  const args = { appId: APP_ID, filter: 'issueId = secret-value-123' };
+  const [reply] = exchange([callTool(1, 'crashlytics_list_events', args)], fixturesEnv);
+  const text = invalidText(reply);
+  assert.equal(text, 'Invalid arguments: filter must be object');
+  assert.ok(!text.includes('secret-value-123'));
+});
+
+test('pageSize as a string is rejected as not an integer', () => {
+  const args = { ...VALID_ARGS.crashlytics_list_events, pageSize: '5' };
+  const [reply] = exchange([callTool(1, 'crashlytics_list_events', args)], fixturesEnv);
+  assert.equal(invalidText(reply), 'Invalid arguments: pageSize must be integer');
+  const [fraction] = exchange([callTool(2, 'crashlytics_list_events', { ...args, pageSize: 5.5 })], fixturesEnv);
+  assert.equal(invalidText(fraction), 'Invalid arguments: pageSize must be integer');
+});
+
+test('a nested filter field of the wrong type is named with its path', () => {
+  const args = { appId: APP_ID, filter: { issueId: 42 } };
+  const [reply] = exchange([callTool(1, 'crashlytics_list_events', args)], fixturesEnv);
+  assert.equal(invalidText(reply), 'Invalid arguments: filter.issueId must be string');
+});
+
+test('names must be an array of strings', () => {
+  const [notArray] = exchange([callTool(1, 'crashlytics_batch_get_events', { appId: APP_ID, names: 'x' })], fixturesEnv);
+  assert.equal(invalidText(notArray), 'Invalid arguments: names must be array');
+  const [badItem] = exchange([callTool(2, 'crashlytics_batch_get_events', { appId: APP_ID, names: ['ok', 7] })], fixturesEnv);
+  assert.equal(invalidText(badItem), 'Invalid arguments: names[1] must be string');
+});
+
+test('a property the schema does not declare is rejected, and arguments must be an object', () => {
+  const [extra] = exchange([callTool(1, 'crashlytics_get_issue', { ...VALID_ARGS.crashlytics_get_issue, pageSize: 1 })]);
+  assert.equal(invalidText(extra), 'Invalid arguments: pageSize is not allowed');
+  const [list] = exchange([callTool(2, 'crashlytics_get_issue', ['x'])]);
+  assert.equal(invalidText(list), 'Invalid arguments: arguments must be object');
+});
+
+test('a valid call of every tool returns its fixture text and no error flag', () => {
+  const replies = exchange(Object.keys(FILE_OF).map((name, i) => callTool(i + 1, name)), fixturesEnv);
+  Object.values(FILE_OF).forEach((file, i) => {
+    assert.equal(replies[i].result.isError, undefined);
+    assert.equal(replies[i].result.content[0].text, readFileSync(join(rcaFixtures, file), 'utf8'));
+  });
+});
+
+const OVERSIZE = { CRASHPILOT_FAKE_FIXTURES: rcaFixtures, CRASHPILOT_FAKE_OVERSIZE: '1' };
+const OVERSIZE_MIN = 150_000;
+
+test('CRASHPILOT_FAKE_OVERSIZE makes list_events return its fixture repeated past 150000 characters', () => {
+  const [reply] = exchange([callTool(1, 'crashlytics_list_events')], OVERSIZE);
+  const text = reply.result.content[0].text;
+  const fixtureText = readFileSync(join(rcaFixtures, 'list_events.yaml.txt'), 'utf8');
+  assert.ok(text.length >= OVERSIZE_MIN, `length ${text.length}`);
+  assert.ok(text.startsWith(fixtureText));
+  assert.ok(text.includes('\n# copy 2\n'));
+  assert.ok(text.length - fixtureText.length < OVERSIZE_MIN, 'stops at the first copy that crosses the limit');
+});
+
+test('oversize mode leaves the other tools at their normal size', () => {
+  const [issue, batch] = exchange([callTool(1, 'crashlytics_get_issue'), callTool(2, 'crashlytics_batch_get_events')], OVERSIZE);
+  assert.equal(issue.result.content[0].text, readFileSync(join(rcaFixtures, 'get_issue.yaml.txt'), 'utf8'));
+  assert.equal(batch.result.content[0].text, readFileSync(join(rcaFixtures, 'batch_get_events.yaml.txt'), 'utf8'));
+});
+
+test('oversize mode keeps validating the arguments', () => {
+  const [reply] = exchange([callTool(1, 'crashlytics_list_events', {})], OVERSIZE);
+  assert.equal(invalidText(reply), 'Invalid arguments: appId is required');
+});
+
+test('CRASHPILOT_FAKE_OVERSIZE without a fixtures dir fails startup loudly', () => {
+  const { status, stderr } = spawnSync(process.execPath, [server], {
+    input: '', encoding: 'utf8', env: { ...process.env, CRASHPILOT_FAKE_FIXTURES: '', CRASHPILOT_FAKE_OVERSIZE: '1' },
+  });
+  assert.notEqual(status, 0);
+  assert.match(stderr, /CRASHPILOT_FAKE_OVERSIZE/);
+});
+
+test('make-manual-config --oversize sets the env and prints the spill expectations', (t) => {
+  const { run, mcp } = makeConfig(t, ['--fixtures', rcaFixtures, '--oversize']);
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(mcp.mcpServers.fakefirebase.env, { CRASHPILOT_FAKE_FIXTURES: rcaFixtures, CRASHPILOT_FAKE_OVERSIZE: '1' });
+  assert.match(run.stdout, /spill/i);
+  assert.match(run.stdout, /read-spill\.js/);
+  assert.match(run.stdout, /verify-real-transcript\.js <transcript\.jsonl> --forbid .*forbidden\.txt/);
+});
+
+test('make-manual-config --oversize without --fixtures is rejected, and no oversize env is set otherwise', (t) => {
+  assert.equal(makeConfig(t, ['--oversize']).run.status, 2);
+  assert.equal(makeConfig(t, ['--fixtures', rcaFixtures]).mcp.mcpServers.fakefirebase.env.CRASHPILOT_FAKE_OVERSIZE, undefined);
 });
