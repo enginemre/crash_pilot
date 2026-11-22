@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { walkFiles } from '../scripts/lib/walk.js';
 import { detectSymbolUpload, scanPbxprojs, symbolUploadWarnings } from '../scripts/lib/discover-symbols.js';
 import { MAX_READ_BYTES, MAX_PBXPROJ_BYTES } from '../scripts/lib/read-capped.js';
+import { assertLinearTime } from './helpers/linear-time.js';
 
 const projects = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'projects');
 
@@ -541,10 +542,12 @@ test('with several projects, the first marker wins and every project still contr
 
 test('Crashlytics apply-false detection stays linear on many marker lines', (t) => {
   const line = 'com.google.firebase.crashlytics apply false\n';
-  const started = Date.now();
   const { android } = detectTree(t, { 'build.gradle': line.repeat(20000) });
   assert.equal(android.crashlyticsPlugin, false);
-  assert.ok(Date.now() - started < 1500, `took ${Date.now() - started} ms`);
+  const root = mkdtempSync(join(tmpdir(), 'crashpilot-symbols-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const makeSources = (count) => new Map([['build.gradle', line.repeat(count)]]);
+  assertLinearTime({ label: 'apply false lines', size: 20_000, makeInput: makeSources, run: (sources) => detectSymbolUpload(root, [], sources), repeat: 3 });
 });
 
 test('pbxproj files are read, scanned and released one at a time', (t) => {

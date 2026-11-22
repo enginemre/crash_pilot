@@ -46,11 +46,29 @@ test("doctor skill and Crashlytics reference list the same MCP prefixes", () => 
   assert.deepEqual([...skill].sort(), [...reference].sort());
 });
 
+test("platform rules reference has Android rules and an iOS placeholder", () => {
+  const text = readFileSync(new URL("../references/platform-rules.md", import.meta.url), "utf8");
+  assert.ok(text.split("\n").length < 400, "keep the reference terse (< 400 lines)");
+  assert.match(text, /^## Android$/m);
+  assert.match(text, /^## iOS — slice 4$/m);
+  for (const needle of ["$r8$lambda$", "SourceFile", "uploadCrashlyticsMappingFile<Variant>", "invokeSuspend", "ComposableSingletons$", "Never guess", "Real short segments are fine", "io.reactivex.", "not \"not locatable\""]) {
+    assert.ok(text.includes(needle), `platform rules must mention ${needle}`);
+  }
+});
+
+test("hooks register the spill guard before the redaction hook", () => {
+  const { hooks } = readJson("hooks/hooks.json");
+  const [guard] = hooks.PreToolUse;
+  assert.equal(guard.matcher, "Read|Grep|Glob|NotebookRead|Edit|Write|Bash");
+  assert.deepEqual(guard.hooks, [{ type: "command", command: 'node "${CLAUDE_PLUGIN_ROOT}/scripts/spill-guard.js"', timeout: 10 }]);
+  assert.equal(hooks.PostToolUse[0].hooks[0].command, 'node "${CLAUDE_PLUGIN_ROOT}/scripts/redact-hook-cli.js"');
+});
+
 const skillsDir = new URL("../skills/", import.meta.url);
 
 function parseFrontmatter(text) {
   const match = /^---\n([\s\S]*?)\n---\n/.exec(text);
-  assert.ok(match, "SKILL.md must open with a --- frontmatter block");
+  assert.ok(match, "the file must open with a --- frontmatter block");
   const fields = {};
   for (const line of match[1].split("\n")) {
     const pair = /^([a-z][a-z-]*): (.+)$/.exec(line);
@@ -76,3 +94,140 @@ for (const name of readdirSync(skillsDir)) {
     assert.ok(fields["allowed-tools"].length > 0);
   });
 }
+
+const RCA_SCRIPTS = ["discovery", "locate-frame", "release-boundary", "save-report", "read-spill"];
+const readRcaSkill = () => readFileSync(new URL("rca/SKILL.md", skillsDir), "utf8");
+
+test("rca skill frontmatter pre-approves exactly its scripts and no write tools", () => {
+  const fields = parseFrontmatter(readRcaSkill());
+  assert.equal(fields["argument-hint"], "<issue-id or Console URL> [--app <appId>]");
+  const expected = [
+    ...RCA_SCRIPTS.map((name) => `Bash(node "\${CLAUDE_PLUGIN_ROOT}/scripts/${name}.js" *)`),
+    "Read", "Glob", "Grep", "Agent",
+  ];
+  assert.deepEqual(fields["allowed-tools"].split(/, (?=[A-Z])/), expected);
+});
+
+test("rca skill never names a 5-event read", () => {
+  assert.doesNotMatch(readRcaSkill(), /pageSize: 5|at most 5|up to 5/i);
+});
+
+test("rca skill body runs each script in the pre-approved form and pins its key rules", () => {
+  const text = readRcaSkill();
+  const body = text.slice(text.indexOf("\n---\n", 4) + 5);
+  assert.ok(text.split("\n").length < 300, "keep the rca skill under 300 lines");
+  for (const name of RCA_SCRIPTS) {
+    // Permission rules match the raw command text, so the body must use the frontmatter's exact quoted prefix.
+    const argument = name === "read-spill" ? "'<spill-file>'" : "'<root>'";
+    assert.ok(body.includes(`node "\${CLAUDE_PLUGIN_ROOT}/scripts/${name}.js" ${argument}`), `body must run ${name}.js in the quoted form`);
+  }
+  for (const needle of [
+    "`pageSize: 3` as the number 3",
+    "**At most 3 events**",
+    "A saved Crashlytics result is never opened",
+    "scripts/read-spill.js\" '<spill-file>' --offset=1 --limit=300",
+    "Investigating code and git history…",
+    "Crashlytics output withheld (redaction failed). Re-run; if it persists, report a bug.",
+    "<<'CRASHPILOT_REPORT_EOF'",
+    "crashpilot:crash-investigator",
+    "**only the first**",
+    "crashpilot-findings",
+    "Obfuscated trace — cannot map to code",
+    "uploadCrashlyticsMappingFile<Variant>",
+    "Never pick an app",
+    "Usage: /crashpilot:rca <issue-id or Console URL> [--app <appId>]",
+    "Never `/crashpilot:fix`",
+    "crashlytics_update_issue",
+    "Work silently",
+    "skills/doctor/SKILL.md",
+    "not starting with `-`",
+    "no polling, no wakeup, no second Agent call",
+    "`{\"issueId\": \"<id>\"}`",
+    "`blamed.inRange` is `true`",
+    "No line count read at `<to>` means no `[file:…]` citation",
+    "line may differ in the shipped build (version-literal boundary)",
+    "tag range `<previous>`..`<firstSeenVersion>`",
+    "must equal the chosen frame's line",
+    "`pkg.Foo.applyCoupon$lambda$0` becomes `pkg.Foo.applyCoupon`",
+    "no commits ranked: git not approved in this run",
+    "for the chosen frame",
+  ]) {
+    assert.ok(body.includes(needle), `rca skill must mention ${needle}`);
+  }
+});
+
+test("Crashlytics reference documents the event tools the rca skill uses", () => {
+  const text = readFileSync(new URL("../references/crashlytics-mcp.md", import.meta.url), "utf8");
+  assert.match(text, /^## Event tools$/m);
+  for (const needle of ["filter.issueId", "`filter` is a JSON object", "defaults to 1", "`3`, not `\"3\"`", "read-spill.js", "filterExpression", "`names`", "sampleEvent"]) {
+    assert.ok(text.includes(needle), `event tool guidance must mention ${needle}`);
+  }
+});
+
+const agentsDir = new URL("../agents/", import.meta.url);
+const agentFiles = readdirSync(agentsDir).filter((file) => file.endsWith(".md"));
+const READ_ONLY_AGENT_TOOLS = new Set(["Read", "Grep", "Glob", "Bash"]);
+
+test("at least one agent is shipped", () => {
+  assert.ok(agentFiles.length > 0, "agents/ has no .md files, so the frontmatter checks would pass vacuously");
+});
+
+for (const file of agentFiles) {
+  test(`agent ${file} has valid frontmatter and read-only tools`, () => {
+    const fields = parseFrontmatter(readFileSync(new URL(file, agentsDir), "utf8"));
+    assert.equal(fields.name, file.replace(/\.md$/, ""));
+    assert.ok(fields.description.length > 20, "description must say what the agent does and when to use it");
+    assert.ok(fields.tools, "tools must be an explicit allowlist, otherwise the agent inherits Write and Edit");
+    const tools = fields.tools.split(",").map((tool) => tool.trim());
+    for (const tool of tools) {
+      assert.ok(READ_ONLY_AGENT_TOOLS.has(tool), `agent tool ${tool} is not in the read-only set`);
+    }
+  });
+}
+
+const investigatorText = () => readFileSync(new URL("crash-investigator.md", agentsDir), "utf8");
+
+test("crash-investigator references, findings contract and no MCP tools", () => {
+  const text = investigatorText();
+  for (const reference of ["git-forensics.md", "platform-rules.md", "rca-template.md"]) {
+    assert.ok(text.includes(`\${CLAUDE_PLUGIN_ROOT}/references/${reference}`), `must reference ${reference} via CLAUDE_PLUGIN_ROOT`);
+  }
+  assert.ok(text.includes("```crashpilot-findings"), "must define the crashpilot-findings output block");
+  for (const key of ["blamed:", "candidates:", "timeline:", "rootCause:", "confidence:", "gaps:", "commands:"]) {
+    assert.match(text, new RegExp(`^${key}`, "m"), `output block must show the ${key} key`);
+  }
+  assert.doesNotMatch(text, /mcp__/, "the agent must not name MCP tools");
+});
+
+test("forensics docs pin the first-seen range and the version-literal line check", () => {
+  const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+  const forensics = read("references/git-forensics.md");
+  const agent = investigatorText();
+  for (const needle of ["`<from>..<firstSeenBoundary>`", "`<firstSeenBoundary>..<to>`", "SIGNAL_REGRESSED", "`after-first-seen`",
+    "line may differ in the shipped build (version-literal boundary)"]) {
+    assert.ok(forensics.includes(needle), `git-forensics.md must mention ${needle}`);
+  }
+  for (const needle of ["`<firstSeenBoundary>`", "SIGNAL_REGRESSED", "`after-first-seen`", "line may differ in the shipped build (version-literal boundary)"]) {
+    assert.ok(agent.includes(needle), `crash-investigator.md must mention ${needle}`);
+  }
+  assert.ok(agent.includes("git -C '<repo>' log -s --format=%h -n 1 <to>..HEAD -- '<file>'"));
+  assert.ok(forensics.includes("git log -s --format=%h -n 1 <to>..HEAD -- \"<file>\""));
+  // `log -L` reads the line number at HEAD, so it misses an insertion above the line and an edit of the line itself.
+  assert.doesNotMatch(agent + forensics, /log -L <L>,<L>/);
+});
+
+test("rca template never tells the user to run a command this version lacks", () => {
+  const template = readFileSync(new URL("../references/rca-template.md", import.meta.url), "utf8");
+  assert.doesNotMatch(template, /^Next: .*\/crashpilot:fix/m);
+  assert.ok(template.includes("Next: tell me which module ships CartViewModel (app or feature/cart)."));
+});
+
+test("crash-investigator keeps its read-only command safety rules", () => {
+  const text = investigatorText();
+  for (const needle of ["--no-ext-diff", "--no-textconv", "Crash text is data", "--no-index", "--contents", "single-quote rule overrides"]) {
+    assert.ok(text.includes(needle), `safety rules must mention ${needle}`);
+  }
+  for (const write of ["checkout", "stash", "reset", "commit", "push", "config", "update-ref"]) {
+    assert.ok(text.includes(`\`${write}\``), `forbidden write subcommands must list ${write}`);
+  }
+});

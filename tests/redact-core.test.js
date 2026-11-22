@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { redactText, redactValue, REDACTED } from '../scripts/lib/redact-core.js';
+import { assertLinearTime } from './helpers/linear-time.js';
 
 const PII_SAMPLES = [
   ['contact: jane.doe@example.com', 'jane.doe@example.com'],
@@ -165,9 +166,7 @@ test('plain lines redact to end of line, braces end at comma', () => {
 });
 
 test('email rule is linear on long word runs', () => {
-  const start = performance.now();
-  redactText('a'.repeat(100000));
-  assert.ok(performance.now() - start < 500);
+  assertLinearTime({ label: 'word run', size: 1_600_000, makeInput: (n) => 'a'.repeat(n), run: redactText });
 });
 
 test('redacts block bodies whose header has an indentation indicator', () => {
@@ -222,18 +221,17 @@ test('bare address keys are masked by value, memory addresses kept', () => {
 });
 
 test('long colon-hex and key-like lines redact in linear time', () => {
-  for (const line of ['ab:'.repeat(100000), `{ ${'ab:'.repeat(100000)}`, `{ ${'ab: x, '.repeat(40000)}`]) {
-    const start = performance.now();
-    redactText(line);
-    assert.ok(performance.now() - start < 1000, line.slice(0, 12));
-  }
+  const shapes = [
+    ['ab:', 25_000, (n) => 'ab:'.repeat(n)],
+    ['{ ab:', 25_000, (n) => `{ ${'ab:'.repeat(n)}`],
+    ['{ ab: x,', 20_000, (n) => `{ ${'ab: x, '.repeat(n)}`],
+  ];
+  for (const [label, size, makeInput] of shapes) assertLinearTime({ label, size, makeInput, run: redactText });
 });
 
 test('whitespace-padded braced text redacts in linear time', () => {
-  const line = `{ ${`a: x${' '.repeat(60)}`.repeat(16000)}`;
-  const start = performance.now();
-  redactText(line);
-  assert.ok(performance.now() - start < 1000, `${line.length} chars`);
+  const makeInput = (n) => `{ ${`a: x${' '.repeat(60)}`.repeat(n)}`;
+  assertLinearTime({ label: 'padded braces', size: 6_000, makeInput, run: redactText });
 });
 
 test('a sensitive value in inline JSON ends at the next quoted key', () => {
@@ -244,9 +242,7 @@ test('a sensitive value in inline JSON ends at the next quoted key', () => {
 });
 
 test('basic rule is linear on a long lowercase run', () => {
-  const start = performance.now();
-  redactText(`Basic ${'a'.repeat(200000)}`);
-  assert.ok(performance.now() - start < 1000);
+  assertLinearTime({ label: 'Basic run', size: 1_600_000, makeInput: (n) => `Basic ${'a'.repeat(n)}`, run: redactText });
 });
 
 test('the YAML and version patterns are rule data exported by the rules module', async () => {
@@ -302,9 +298,8 @@ test('timestamps, compact dates, hashes and build numbers are not card numbers',
 });
 
 test('card rule is linear on a long digit run', () => {
-  const start = performance.now();
-  redactText(`n ${'4'.repeat(200000)} ${'4111 '.repeat(40000)}`);
-  assert.ok(performance.now() - start < 1000);
+  const makeInput = (n) => `n ${'4'.repeat(n * 5)} ${'4111 '.repeat(n)}`;
+  assertLinearTime({ label: 'digit run', size: 80_000, makeInput, run: redactText });
 });
 
 test('a space-separated run of 10-15 digits is masked as a grouped phone (accepted over-redaction)', () => {
@@ -357,18 +352,13 @@ test('a braced value ends before later pairs whose values hold nested brackets',
 });
 
 test('braced terminator search stays linear when the last segment is not a key pair', () => {
-  const lines = [
-    `{ ${'email: x, '.repeat(100000)}12 Baker St }`,
-    `{ ${'ab: x, '.repeat(140000)}12 Baker St }`,
-    `{ ${'ab: [1, 2], '.repeat(80000)}tail`,
-    `{ ${'ab: x, 3, '.repeat(100000)}}`,
+  const shapes = [
+    ['email: x,', 50_000, (n) => `{ ${'email: x, '.repeat(n)}12 Baker St }`],
+    ['ab: x,', 35_000, (n) => `{ ${'ab: x, '.repeat(n)}12 Baker St }`],
+    ['ab: [1, 2],', 20_000, (n) => `{ ${'ab: [1, 2], '.repeat(n)}tail`],
+    ['ab: x, 3,', 25_000, (n) => `{ ${'ab: x, 3, '.repeat(n)}}`],
   ];
-  for (const line of lines) {
-    const start = performance.now();
-    redactText(line);
-    const perMb = (performance.now() - start) / (line.length / 1e6);
-    assert.ok(perMb < 1000, `${line.slice(0, 14)}: ${Math.round(perMb)} ms/MB`);
-  }
+  for (const [label, size, makeInput] of shapes) assertLinearTime({ label, size, makeInput, run: redactText });
 });
 
 test('a stray or unclosed bracket never turns a comma tail into a trusted terminator', () => {
@@ -397,13 +387,11 @@ test('a value inside a [ level that } force-closes trusts none of its commas', (
   }
 });
 
-test('many short lines redact in bounded time per MiB', () => {
-  for (const unit of ['\n', 'a\n', 'email: a@b\n']) {
-    const text = unit.repeat(Math.floor(1048576 / unit.length));
-    const start = performance.now();
-    redactText(text);
-    const ms = performance.now() - start;
-    assert.ok(ms < 600, `${JSON.stringify(unit)}: ${Math.round(ms)} ms/MiB`);
+test('many short lines redact in linear time', () => {
+  // Cheaper lines need more of them for t(4N) to reach the helper's minimum.
+  for (const [unit, size] of [['\n', 1024 * 1024], ['a\n', 128 * 1024], ['email: a@b\n', 256 * 1024]]) {
+    const makeInput = (bytes) => unit.repeat(Math.floor(bytes / unit.length));
+    assertLinearTime({ label: JSON.stringify(unit), size, makeInput, run: redactText });
   }
 });
 
@@ -491,20 +479,19 @@ test('named versions, version lists and trailing words keep the version under a 
 });
 
 test('version values stay linear on long adversarial lines', () => {
-  const MiB = 1 << 20;
-  const fill = (prefix, unit) => prefix + unit.repeat(Math.floor((MiB - prefix.length) / unit.length));
-  for (const line of [fill('version: ', '1.1, '), fill('version: ', 'a 1, '), fill('appVersion: 4.12.0 ', '('),
+  const size = 512 * 1024;
+  const fill = (prefix, unit) => (bytes) => prefix + unit.repeat(Math.floor((bytes - prefix.length) / unit.length));
+  const lines = [fill('version: ', '1.1, '), fill('version: ', 'a 1, '), fill('appVersion: 4.12.0 ', '('),
     fill('', 'appVersion: 4.12.0.1 '), fill('version: ', 'a'), fill('version: Chrome/', '1.'), fill('version: 1.2', '-a'),
     fill('version: 1.2', ', a/1.2'), fill('version: "1.2" ', '(1'), fill('version: 1.2', '-4111111111111'),
-    fill('version: 1.2', '_3'), fill('', 'a-4111111111111111 '), fill('', 'x_')]) {
-    const start = performance.now();
-    redactText(line);
-    const ms = performance.now() - start;
-    assert.ok(ms < 600, `${JSON.stringify(line.slice(0, 30))}: ${Math.round(ms)} ms/MiB`);
+    fill('version: 1.2', '_3'), fill('', 'a-4111111111111111 ')];
+  for (const makeInput of lines) {
+    assertLinearTime({ label: JSON.stringify(makeInput(64).slice(0, 30)), size, makeInput, run: redactText });
   }
-  const start = performance.now();
-  redactValue({ appVersion: fill('', '1.1, ') });
-  assert.ok(performance.now() - start < 600);
+  // The cheapest shape repeats so that t(4N) reaches the helper's minimum.
+  assertLinearTime({ label: '"x_x_"', size, makeInput: fill('', 'x_'), run: redactText, repeat: 3 });
+  const makeValue = (bytes) => ({ appVersion: fill('', '1.1, ')(bytes) });
+  assertLinearTime({ label: 'appVersion value', size, makeInput: makeValue, run: redactValue });
 });
 
 test('PII glued with `+` and a digit after a version token is masked', () => {

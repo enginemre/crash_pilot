@@ -1,6 +1,10 @@
 {
-  "description": "CrashPilot: redact PII from Crashlytics MCP tool output before the model sees it",
+  "description": "CrashPilot: redact PII from Crashlytics MCP tool output before the model sees it, and keep the model away from raw oversize Crashlytics spill files",
   "hooks": {
+    "PreToolUse": [
+      { "matcher": "Read|Grep|Glob|NotebookRead|Edit|Write|Bash",
+        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/spill-guard.js\"", "timeout": 10 }] }
+    ],
     "PostToolUse": [
       { "matcher": "mcp__.*crashlytics_.*",
         "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/redact-hook-cli.js\"", "timeout": 30 }] }
