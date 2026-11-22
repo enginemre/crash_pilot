@@ -210,8 +210,10 @@ test("forensics docs pin the first-seen range and the version-literal line check
   for (const needle of ["`<firstSeenBoundary>`", "SIGNAL_REGRESSED", "`after-first-seen`", "line may differ in the shipped build (version-literal boundary)"]) {
     assert.ok(agent.includes(needle), `crash-investigator.md must mention ${needle}`);
   }
-  assert.ok(agent.includes("git -C '<repo>' log -L <L>,<L>:'<file>' -s --format=%h -n 1 <to>..HEAD"));
-  assert.ok(forensics.includes("git log -L <L>,<L>:\"<file>\" -s --format=%h -n 1 <to>..HEAD"));
+  assert.ok(agent.includes("git -C '<repo>' log -s --format=%h -n 1 <to>..HEAD -- '<file>'"));
+  assert.ok(forensics.includes("git log -s --format=%h -n 1 <to>..HEAD -- \"<file>\""));
+  // `log -L` reads the line number at HEAD, so it misses an insertion above the line and an edit of the line itself.
+  assert.doesNotMatch(agent + forensics, /log -L <L>,<L>/);
 });
 
 test("rca template never tells the user to run a command this version lacks", () => {

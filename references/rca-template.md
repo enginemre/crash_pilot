@@ -59,7 +59,7 @@ Next: <one line>
 
 - Root cause: 2 to 3 sentences, each ending in a citation.
 - Evidence: one row per distinct claim, at most 6 rows. Include the frame choice (and why, when `blameFrame` was a library frame) and the source mapping status.
-- Candidate commits: top 3 from the rubric, hash and why. Fewer when fewer exist. With several candidate paths, rank per path and group the lines by path. Label the range: "tag range `<previous>`..`<firstSeenVersion>`", "boundary unknown", "range unbounded" or "approximate range (version-literal boundary)" (`git-forensics.md` step 1).
+- Candidate commits: top 3 from the rubric, hash and why. Fewer when fewer exist. With several candidate paths, rank per path and group the lines by path. Label the range: "tag range `<previous>`..`<firstSeenVersion>`" ("tag range `<previous>`..`<toVersion>`" when the first-seen build is not an ancestor of the sampled build), "boundary unknown", "range unbounded" or "approximate range (version-literal boundary)" (`git-forensics.md` step 1).
 - Breadcrumbs: the last 8 or fewer steps, oldest first, with timestamps, from the sampled event.
 - Next: one line. A blocker comes first (for example, which module ships an ambiguous class, or the symbol-upload fix). `/crashpilot:fix <issue>` only when that command exists in this plugin version.
 

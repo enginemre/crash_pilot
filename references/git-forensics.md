@@ -18,7 +18,7 @@ How the `crash-investigator` agent finds the commits that most likely introduced
 | `<repo>` | The project root. Never read outside it. |
 | `<fromVersion>` | Issue `firstSeenVersion`, for example `4.11.0 (4110)`. The candidate range ends at this build. |
 | `<toVersion>` | The sampled event's `version.displayVersion`. The blamed line number belongs to this build. |
-| `<signals>` | Issue `signals`. `SIGNAL_REGRESSED` switches off the after-first-seen rule (step 5). |
+| `<signals>` | Issue `signals`. `SIGNAL_REGRESSED` switches off only the after-first-seen −2 (step 5); step 2 still lists those commits. |
 | `<file>` | `candidates[].path` of a `found` locate result. For `ambiguous`, the first 3 candidates in locate order (score, then path), with the gap `ambiguous mapping: <n> more candidate paths not investigated` when there are more. |
 | `<L>` | The blamed frame's `line`. |
 
@@ -49,7 +49,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/release-boundary.js" <repo> "<toVersion>"
 
 `<previous>` is the `<fromVersion>` run's `previous.version`; versions in a label are name parts (`4.11.0`).
 
-- **After first seen.** Only in the exact row, and only when `<firstSeenBoundary>` differs from `<to>`: the commits in `<firstSeenBoundary>..<to>` shipped after the crash was first seen. Step 2 lists them too, and step 5 scores them −2 unless `<signals>` holds `SIGNAL_REGRESSED`. The other rows have no after-first-seen rule.
+- **After first seen.** Only in the exact row, and only when `<firstSeenBoundary>` differs from `<to>`: the commits in `<firstSeenBoundary>..<to>` shipped after the crash was first seen. Step 2 always lists them, and step 5 scores them −2 unless `<signals>` holds `SIGNAL_REGRESSED`. The other rows have no after-first-seen rule.
 - **Not an ancestor.** Before that rule, run `git rev-list -n 1 <to>..<firstSeenBoundary>`. Any output means the first-seen build is not an ancestor of `<to>` (a release branch, for example), so the ranges do not nest: use `<from>..<to>` as `<range>` with no after-first-seen rule, label it "tag range `<previous>`..`<toVersion>`", and add the gap `first-seen build is not an ancestor of the sampled build; range ends at the sampled build`.
 - Why `HEAD` for `version-literal`: the literal may be bumped at the start of a release cycle, so a range that ends at the bump commit would miss the commits that shipped. This holds for either run, so the range stays `<from>..HEAD` and has no after-first-seen rule. Label every result "approximate range (version-literal boundary)" in the candidate list and in the limits. Confidence cannot be High on range evidence alone: only a read diff that shows the fault can support High.
 - Unbounded: say "range unbounded", Confidence is Medium at best, and neither −2 rule applies. A bare `..<to>` means `HEAD..<to>`, so never write one. The literal form is `git log --no-merges --format='%h %cI %an %s' -n 20 <to> -- "<file>"` (`HEAD` instead of `<to>` for `version-literal`).
@@ -67,7 +67,7 @@ git log --no-merges --format='%h %cI %an %s' -n <cap> <range> -- "<file>"
 git log --no-merges --format='%h %cI %an %s' -n <cap> <range> -- "<moduleDir>"
 ```
 
-With the after-first-seen rule, run both again with `<firstSeenBoundary>..<to>` in place of `<range>`. Those commits can earn the file and module points; step 5 decides their penalty.
+Wherever the after-first-seen rule applies (step 1), run both again with `<firstSeenBoundary>..<to>` in place of `<range>`, whether or not `<signals>` holds `SIGNAL_REGRESSED`. Those commits can earn the file and module points; step 5 decides their penalty.
 
 `<moduleDir>` is the nearest ancestor directory of `<file>` that has a `build.gradle` or `build.gradle.kts` at `<to>` (`git cat-file -e "<to>:<dir>/build.gradle.kts"`, then `.../build.gradle`). None found: skip the module log; no commit earns the module point.
 
@@ -81,13 +81,13 @@ git grep -c '' <to> -- "<file>"
 
 The output is `<to>:<file>:<N>`. `<L>` greater than `<N>`: the line is stale. Skip steps 3 and 4, make no line claim, say "line beyond end of file at <to>", and Confidence is Low. Never clamp `<L>`.
 
-**Line stability, `version-literal` only.** When the `<toVersion>` run's `boundary.source` is `version-literal`, `<to>` is the bump commit, and the shipped build may hold later changes to line `<L>`. After the line count, check the line (per path for `ambiguous`):
+**Line stability, `version-literal` only.** When the `<toVersion>` run's `boundary.source` is `version-literal`, `<to>` is the bump commit, and the shipped build may hold later changes to `<file>`. After the line count, check the whole file (per path for `ambiguous`):
 
 ```
-git log -L <L>,<L>:"<file>" -s --format=%h -n 1 <to>..HEAD
+git log -s --format=%h -n 1 <to>..HEAD -- "<file>"
 ```
 
-Any output, or a non-zero exit (the file is absent or shorter at `HEAD`): the line may differ in the shipped build. Make no `[file:]` citation and no claim about the line, add the gap `line may differ in the shipped build (version-literal boundary)`, and Confidence is Medium at best. Steps 3 and 4 still run for the candidates. No output: the line is the same at `<to>` and `HEAD`.
+The check is per file, not per line: `git log -L` reads the line number at `HEAD`, so it misses both a line inserted above `<L>` and an edit of `<L>` itself. Any output (a commit after `<to>` touched the file), or a non-zero exit: the line may differ in the shipped build. Make no `[file:]` citation and no claim about the line, add the gap `line may differ in the shipped build (version-literal boundary)`, and Confidence is Medium at best. Steps 3 and 4 still run for the candidates. No output: no commit after `<to>` touched the file, so the line is the same at `<to>` and `HEAD`.
 
 `<s>` = max(1, `<L>` − 10). `<e>` = min(`<L>` + 10, `<N>`).
 
