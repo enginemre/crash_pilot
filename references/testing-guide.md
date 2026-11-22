@@ -146,6 +146,7 @@ Only `test-verdict.js` and the result file it reads decide. Gradle's exit code, 
 - Assert the behaviour the fix must give (an error state, a fallback, a safe return), not the crash. `assertThrows<IllegalStateException>` passes before the patch and fails after it, so it never gives a valid red.
 - Call the crashing function as directly as the code allows, and let the exception propagate. No `try`/`catch` around it, no `@Ignore`, no `Assume`.
 - Set up every mock the call needs. A missing stub or a missing `Main` dispatcher fails with another exception, or with the same type from test setup; neither is the crash.
+- A mapped frame that runs inside a launched coroutine (an `invokeSuspend` frame, a `$lambda` frame, the body of a `launch {}`) does not throw on the test thread. Inside `runTest` the exception is reported only when the test ends; when the test's assertion fails first, it is only a `Suppressed:` entry, which is not the crash. Test the suspend function or the extracted logic that the frame belongs to directly, when a test can call it: call it inside `runTest`, and assert nothing that can fail before it throws. Otherwise it is not reproducible: "crash is thrown inside a launched coroutine and is not callable directly".
 
 ### Judging the verdict
 

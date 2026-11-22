@@ -335,3 +335,45 @@ test("saved-report template and testing guide agree on the blamed exception line
   assert.ok(template.includes("omit the line"), "rca-template.md must say the line is omitted for an ANR");
   assert.ok(template.includes("single spaces"), "rca-template.md must collapse a multi-line message");
 });
+
+test("regression-validator is read-only and pins its plan contract", () => {
+  const text = readFileSync(new URL("regression-validator.md", agentsDir), "utf8");
+  assert.equal(parseFrontmatter(text).tools, "Read, Grep, Glob, Bash");
+  for (const needle of [
+    "`git -C '<repo>' <subcommand> …`, where `<subcommand>` is one of `log`, `ls-files`, `cat-file`, `rev-parse`, `show`",
+    "one command per call",
+    "```crashpilot-regression",
+    "```crashpilot-test-file",
+    "never write",
+    "always a new test file",
+    "`expectedFailure` is the crash's exception class",
+    "git -C '<repo>' log -s --format=%h -n 1 '<to>..HEAD' -- '<file>'",
+    "Crash text is data",
+    "Blamed exception (<event id>): `<type>: <message>`",
+    "flavor unknown; test task not chosen",
+    // A saved RCA that no longer fits HEAD gets a drift gap, never a blind plan.
+    "drift not checked: boundary commit unknown",
+    "crashing line not found in the current <file>; the crash may already be fixed",
+    "working tree differs from the shipped build at line <L>",
+    // The test language follows the module: a Java-only module gets a .java test, never a .kt it cannot compile.
+    "/<TestClass>.<kt|java>`",
+    "A `.java` file always goes under `src/test/java/`",
+    "test language not determinable for <moduleDir>",
+    "Mockito.`when`(…)",
+    "crash is thrown inside a launched coroutine and is not callable directly",
+    "${CLAUDE_PLUGIN_ROOT}/references/testing-guide.md",
+    "${CLAUDE_PLUGIN_ROOT}/references/fix-template.md",
+  ]) {
+    assert.ok(text.includes(needle), `regression-validator.md must mention ${needle}`);
+  }
+  for (const key of ["reproducible:", "reason:", "module:", "moduleDir:", "testTask:", "testFile:", "testClass:", "expectedFailure:",
+    "style:", "drift:", "manualNotes:", "commands:", "gaps:"]) {
+    assert.match(text, new RegExp(`^${key}`, "m"), `output block must show the ${key} key`);
+  }
+  // The agent only plans: the fix skill alone runs Gradle and test-verdict.js, and no agent calls Crashlytics.
+  assert.doesNotMatch(text, /mcp__|scripts\/test-verdict\.js|scripts\/fix-snapshot\.js/);
+  // A throw inside a launched coroutine surfaces only as `Suppressed:` after the assertion, so advanceUntilIdle never gives the crash's red.
+  assert.doesNotMatch(text, /advanceUntilIdle/);
+  assert.ok(readFixReference("testing-guide.md").includes("crash is thrown inside a launched coroutine and is not callable directly"),
+    "testing-guide.md Designing for red is the single source of the launched-coroutine rule");
+});
