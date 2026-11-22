@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findReleaseBoundary, parseDisplayVersion, runGit } from '../scripts/lib/release-boundary.js';
 import { main } from '../scripts/release-boundary.js';
+import { findTagForVersion, findTagsForVersion } from '../scripts/lib/release-tags.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cliPath = join(here, '..', 'scripts', 'release-boundary.js');
@@ -80,6 +81,42 @@ test('tag boundary resolves annotated tags to the commit and picks the highest l
   assert.equal(result.boundary.commit, boundary);
   assert.equal(result.previous.version, '4.11.3');
   assert.equal(result.previous.commit, highestLower);
+});
+
+test('findTagForVersion prefers no prefix, then v, then android, then the rest in sort order', () => {
+  const all = ['release/4.12.0', 'android-4.12.0', 'v4.12.0', '4.12.0', 'abc-4.12.0'];
+  assert.equal(findTagForVersion(all, '4.12.0'), '4.12.0');
+  assert.equal(findTagForVersion(all.filter((tag) => tag !== '4.12.0'), '4.12.0'), 'v4.12.0');
+  assert.equal(findTagForVersion(['release/4.12.0', 'android-4.12.0', 'abc-4.12.0'], '4.12.0'), 'android-4.12.0');
+  assert.equal(findTagForVersion(['release/4.12.0', 'abc-4.12.0'], '4.12.0'), 'abc-4.12.0');
+  assert.deepEqual(findTagsForVersion(all, '4.12.0'), ['4.12.0', 'v4.12.0', 'android-4.12.0', 'abc-4.12.0', 'release/4.12.0']);
+  assert.equal(findTagForVersion(['v4.11.0'], '4.12.0'), null);
+});
+
+test('several tags for one version: the preferred one wins and a note says so', () => {
+  const repo = makeRepo();
+  commitFile(repo, 'a.txt', '1');
+  git(repo, 'tag', 'android-4.11.0');
+  const previous = commitFile(repo, 'a.txt', '2');
+  git(repo, 'tag', 'v4.11.0');
+  commitFile(repo, 'a.txt', '3');
+  git(repo, 'tag', 'android-4.12.0');
+  const boundary = commitFile(repo, 'a.txt', '4');
+  git(repo, 'tag', 'v4.12.0');
+  const result = findReleaseBoundary(repo, '4.12.0');
+  assert.equal(result.boundary.commit, boundary);
+  assert.equal(result.boundary.ref, 'v4.12.0');
+  assert.deepEqual(result.previous, { version: '4.11.0', commit: previous, source: 'tag' });
+  assert.deepEqual(result.notes, ['several tags match 4.12.0; using v4.12.0', 'several tags match 4.11.0; using v4.11.0']);
+});
+
+test('one tag per version adds no note', () => {
+  const repo = makeRepo();
+  commitFile(repo, 'a.txt', '1');
+  git(repo, 'tag', 'v4.11.0');
+  commitFile(repo, 'a.txt', '2');
+  git(repo, 'tag', 'v4.12.0');
+  assert.deepEqual(findReleaseBoundary(repo, '4.12.0').notes, []);
 });
 
 test('a tag of another version that merely contains the digits is not matched', () => {

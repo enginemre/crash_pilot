@@ -58,7 +58,7 @@ tags: [rca, locate-frame, schema, json, android]
 
 ## Matching rules
 
-1. A symbol starting with one of these prefixes is `not-in-app`: `android.`, `androidx.`, `java.`, `javax.`, `kotlin.`, `kotlinx.`, `dalvik.`, `com.android.`, `com.google.android.`, `sun.`, `libcore.`, `okhttp3.`, `retrofit2.`, `io.reactivex.`. Other third-party packages are matched by path.
+1. A symbol starting with one of these prefixes is `not-in-app`: `android.`, `androidx.`, `java.`, `javax.`, `kotlin.`, `kotlinx.`, `dalvik.`, `com.android.`, `com.google.android.`, `sun.`, `libcore.`, `okhttp3.`, `retrofit2.`, `io.reactivex.`. Other third-party packages are matched by path. The script takes no app package, so an app whose own package starts with one of these prefixes (`com.android.example.demo`) gets `not-in-app` for its own frames.
 2. The symbol is split into package, class and method at the last two dots. The outer class is the class name before the first `$`, so `Outer$Inner`, `Outer$method$1` and `Outer$special$$inlined$map$1` all resolve to `Outer`.
 3. A class named `XxxKt` (top-level file facade) is searched as `Xxx.kt` and `XxxKt.kt`.
 4. Confirmed mapping (`package-path`): a `.kt` or `.java` file in the package's directory, that is, a directory equal to or ending with the package as directories. Source-set and module prefixes are free (`app/src/main/java/`, `feature/cart/src/main/kotlin/`). The file is named after the outer class. When no such file exists, a file in that directory named after the `--file` basename also counts (a class declared in another file, `@file:JvmName`).

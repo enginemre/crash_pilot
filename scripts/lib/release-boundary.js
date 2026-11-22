@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { describeGitError } from './release-git-error.js';
 import { findLiteralIntroduction } from './release-literal.js';
-import { findPreviousTag, findTagForVersion } from './release-tags.js';
+import { findPreviousTag, findTagsForVersion } from './release-tags.js';
 
 const VERSION_NAME = /^[0-9A-Za-z._+-]{1,64}$/;
 const GIT_TIMEOUT_MS = 10_000;
@@ -59,18 +59,26 @@ function resolveTag(git, repo, tag) {
   return git(repo, ['rev-list', '-n', '1', `refs/tags/${tag}`]).trim();
 }
 
-function locatePreviousTag({ git, repo, tags, notes }, versionName) {
+/** The preferred tag for a version; when several match, a fixed-phrase note names the one used. */
+function tagForVersion({ tags, notes }, versionName) {
+  const [tag = null, ...others] = findTagsForVersion(tags, versionName);
+  if (others.length > 0) notes.push(`several tags match ${versionName}; using ${tag}`);
+  return tag;
+}
+
+function locatePreviousTag(context, versionName) {
+  const { git, repo, tags, notes } = context;
   const earlier = findPreviousTag(tags, versionName);
   if (earlier === null) {
     notes.push(`no earlier version tag before ${versionName}`);
     return null;
   }
-  return { version: earlier.version, commit: resolveTag(git, repo, earlier.tag), source: 'tag' };
+  return { version: earlier.version, commit: resolveTag(git, repo, tagForVersion(context, earlier.version)), source: 'tag' };
 }
 
 function locateByTag(context, versionName) {
-  const { git, repo, tags, notes } = context;
-  const tag = findTagForVersion(tags, versionName);
+  const { git, repo, notes } = context;
+  const tag = tagForVersion(context, versionName);
   if (tag === null) return null;
   const commit = resolveTag(git, repo, tag);
   const boundary = { commit, date: commitDate(git, repo, commit), source: 'tag', ref: tag };
@@ -78,8 +86,9 @@ function locateByTag(context, versionName) {
   return { boundary, previous: attempt(notes, 'previous tag lookup', () => locatePreviousTag(context, versionName)) };
 }
 
-function locatePreviousCommit({ git, repo, tags, notes }, previousVersion, boundaryCommit) {
-  const tag = findTagForVersion(tags, previousVersion);
+function locatePreviousCommit(context, previousVersion, boundaryCommit) {
+  const { git, repo, notes } = context;
+  const tag = tagForVersion(context, previousVersion);
   if (tag !== null) return { commit: resolveTag(git, repo, tag), source: 'tag' };
   const introduction = findLiteralIntroduction(git, repo, previousVersion, notes);
   const commit = introduction && introduction.commit !== boundaryCommit ? introduction.commit : null;
