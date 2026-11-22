@@ -40,13 +40,13 @@ The version name must match `/^[0-9A-Za-z._+-]{1,64}$/`. It is checked before an
 | `previous.version` | string or null | Previous version name. |
 | `previous.commit` | string or null | Commit of the previous version. `null` when the previous version is known but no commit for it was found. |
 | `previous.source` | `"tag"` or `"version-literal"` | How `previous.commit` was found. |
-| `notes` | string[] | Human-readable caveats: unknown boundary, unknown previous version, or a git step that failed. |
+| `notes` | string[] | Human-readable caveats: unknown boundary, unknown previous version, several tags for one version, or a git step that failed. |
 
 When the boundary is unknown, `notes` contains `no tag or version literal for <version>`. Report "boundary unknown" in that case; do not guess a commit range.
 
 ## Lookup rules
 
-1. Tag. `git tag --list` is matched against the exact version with an optional prefix: `v4.12.0`, `4.12.0`, `release/4.12.0`, `android-4.12.0`. `14.12.0`, `4.12.01` and `4.12.0-rc1` do not match. Annotated tags resolve to their commit. `previous` is the highest dotted-numeric tag version below the searched version.
+1. Tag. `git tag --list` is matched against the exact version with an optional prefix: `v4.12.0`, `4.12.0`, `release/4.12.0`, `android-4.12.0`. `14.12.0`, `4.12.01` and `4.12.0-rc1` do not match. When several tags match one version, the first in this order wins: no prefix (`4.12.0`), then `v4.12.0`, then an `android` prefix (`android-4.12.0`, `android/4.12.0`, `android_4.12.0`), then the rest in sort order; `notes` then gets `several tags match <version>; using <tag>`. Annotated tags resolve to their commit. `previous` is the highest dotted-numeric tag version below the searched version, with its tag chosen the same way.
 2. Version literal, when no tag matches. Apps whose tags lag their `versionName` (tags `7.8.x`, app `9.8.13`) end up here. The oldest commit is taken whose diff adds the literal (candidates come from `git log -G`, because `-S` misses a `9.8.13-SNAPSHOT` to `9.8.13` change) next to `versionName`, `VERSION_NAME` or `const val versionName` in `*.gradle`, `*.gradle.kts`, `*.properties`, `*.toml`, `buildSrc/**` or `build-logic/**`. The literal must stand alone: it does not match inside `14.12.0`, `4.12.0.1` or `4.12.0-rc1`. A mention in a README, or in a dependency line such as `implementation "x:lib:4.12.0"`, is not a boundary.
 3. `previous.version` on the literal path is the version on the removed line of the same diff hunk. A removed literal with the same numeric base (`9.8.13-SNAPSHOT` replaced by `9.8.13`) is the same release and is skipped; the earlier version is then read from the commit that introduced that SNAPSHOT literal (up to 3 steps), else `previous` is `null` with the note `<version> replaced a same-base pre-release literal; the chain ended without an earlier version`. A git failure during that follow-up search adds `same-base lookup failed: <reason>` and keeps the boundary. Its commit comes from a tag for that version if one exists, otherwise from the commit that introduced that literal.
 

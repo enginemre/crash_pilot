@@ -19,11 +19,11 @@ Matching is linear in the input size. Every inspected string gets one normalised
 A call is denied when its `tool_name` is one of the seven tools above and any of these holds:
 
 1. A token is a spill path.
-2. The normalised strings jointly contain both stems `tool-result` and `crashlytic`, even in different fields (a `Grep` `path` of `/s/tool-results` with a `glob` of `*crashlytics_*`).
+2. The normalised strings jointly contain the stem `tool-result` and the spill marker `crashlytics_`, even in different fields (a `Grep` `path` of `/s/tool-results` with a `glob` of `*crashlytics_*`). The marker, not the stem `crashlytic`, so a project or session path such as `/Users/x/.claude/projects/-Users-x-crashlytics-demo/s1/tool-results/bash-12-ab.txt` is not denied.
 3. A token contains the stem `tool-result` and is not a concrete single-file path. Allowed only: exactly one `tool-results/` in the token; the text before it holds no wildcard and no `tool-result`; the text after it is one path component (not empty, no `/`, not `.` or `..`) with no wildcard (`* ? [ ] { }`) and no `crashlytic`. So `/s/tool-results/bash-123.txt` is allowed, while `/s/tool-results`, `/s/tool-results/`, `/s/tool-results/../tool-results/`, `/s/tool-results/x/..`, `tool-results*/`, `tool-result?/`, `{/s/tool-results,/y}/mcp-*` and `-path '*tool-results*'` are denied.
-4. A token contains `crashlytic` together with a wildcard (`--include='*crashlytics_*'`, `find … -name '*crashlytics_*'`).
+4. A token contains `crashlytic` together with a wildcard (`--include='*crashlytics_*'`, `find … -name '*crashlytics_*'`, a `Glob` of `**/*crashlytics*`). Exemption, for a `Glob` `pattern` and a `Grep` `glob` only: a token whose last path component (the text after its last `/`) is a concrete file name with no wildcard and the extension `.kt`, `.java`, `.kts`, `.gradle`, `.xml` or `.toml`, such as a `Glob` of `**/CrashlyticsTree.kt`, and that holds no `,`, `$`, `{` or `}`. A spill file is `.txt` or `.json`, so such a file-search glob cannot match one. No other field gets the exemption: in a `Bash` command the shell can strip the suffix after the guard has judged the token (`${f%/a.kt}`, `$(dirname …)`, `${IFS}/a.kt`, `$'\x20'`), and `,`, `$`, `{` and `}` can split or expand a glob (`*crashlytics_*.txt,/a.kt`).
 
-Inspected strings: every string anywhere in `tool_input` (`file_path`, `path`, `pattern`, `glob`, `command`, nested values, …). For `Write` and `Edit` only `file_path` is inspected, so writing a note that mentions a spill path is allowed. A concrete file under `tool-results/` that is not a Crashlytics spill (`/s/tool-results/bash-123.txt`) is allowed.
+Inspected strings: every string anywhere in `tool_input` (`file_path`, `path`, `pattern`, `glob`, `command`, nested values, …). A `Grep` `pattern` is a content regex, not a path, so rule 4 does not apply to it (`crashlytics.*log` and `firebaseCrashlytics\s*\{` are allowed); rules 1 to 3 still do, and `Grep` `path` and `glob` go through all four. For `Write` and `Edit` only `file_path` is inspected, so writing a note that mentions a spill path is allowed. A concrete file under `tool-results/` that is not a Crashlytics spill (`/s/tool-results/bash-123.txt`) is allowed.
 
 Exception: a `Bash` `command` that is exactly one reader call is allowed:
 
@@ -62,7 +62,7 @@ Deny reason, shown to Claude: `CrashPilot: this file holds unredacted Crashlytic
 
 The entry point has no main-module guard and catches every error, so it cannot become a silent no-op. It reads at most 16 MiB of stdin.
 
-Not covered (residual risk): a search with neither stem nor a `crashlytic` wildcard (a `Glob` of `**/mcp-*` from a parent directory, `grep -r ip ~/.claude/projects` with no include), a name built through variables or indirection (`d=tool-res; cat /s/${d}ults/…`), a symlink to the file elsewhere, tools outside the seven (an MCP file tool), and the raw file itself, which stays on disk like the transcript. The wildcard rules also deny a search of project code for a pattern such as `crashlytics.*`; write it without a wildcard.
+Not covered (residual risk): a search with neither stem nor a `crashlytic` wildcard (a `Glob` of `**/mcp-*` from a parent directory, `grep -r ip ~/.claude/projects` with no include), a name built through variables or indirection (`d=tool-res; cat /s/${d}ults/…`), a symlink to the file elsewhere, tools outside the seven (an MCP file tool), and the raw file itself, which stays on disk like the transcript. Rule 4 still denies a `Bash` search of project code whose pattern holds a wildcard next to `crashlytic` (`grep -rn 'crashlytics.*log' src`) and a `Glob` with a wildcard file name (`**/*Crashlytics*.kt`); use the `Grep` tool, or a concrete file name.
 
 ## Spill reader
 

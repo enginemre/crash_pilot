@@ -1,10 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, realpathSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decideSpillAccess } from '../scripts/lib/spill-guard.js';
+import { assertLinearTime } from './helpers/linear-time.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const guardCli = join(root, 'scripts', 'spill-guard.js');
@@ -79,10 +81,11 @@ test('every reader command that SKILL.md shows is allowed', () => {
   }
 });
 
-test('rejects a reader command that expands or runs another script', () => {
+test('rejects a reader command that expands or runs another script', (t) => {
   const evil = `node "$(cat '${SPILL}')/scripts/read-spill.js" '${SPILL}'`;
   assert.equal(call('Bash', { command: evil }).deny, true);
-  assert.equal(call('Bash', { command: `node "/tmp/evil/scripts/read-spill.js" '${SPILL}'` }).deny, true);
+  const copyRoot = copyScriptElsewhere(t, 'read-spill.js');
+  assert.equal(call('Bash', { command: `node "${copyRoot}/scripts/read-spill.js" '${SPILL}'` }).deny, true);
 });
 
 test('denies the directory itself and wildcards under it, for every guarded tool', () => {
@@ -130,6 +133,63 @@ test('denies every probe of the directory, in disguise or not', () => {
   assert.equal(call('Glob', { pattern: '**/*crashlytics_*' }).deny, true);
 });
 
+test('allows everyday Crashlytics code searches', () => {
+  assert.equal(call('Glob', { pattern: '**/CrashlyticsTree.kt' }).deny, false);
+  for (const name of ['Crashlytics.java', 'crashlytics.gradle.kts', 'crashlytics.gradle', 'crashlytics.xml', 'crashlytics.toml']) {
+    assert.equal(call('Glob', { pattern: `**/${name}` }).deny, false, name);
+  }
+  assert.equal(call('Grep', { pattern: 'firebaseCrashlytics\\s*\\{' }).deny, false);
+  assert.equal(call('Grep', { pattern: 'crashlytics.*log', path: '/repo/app/src' }).deny, false);
+  assert.equal(bash('git grep -n Crashlytics').deny, false);
+  const projectSpill = '/Users/x/.claude/projects/-Users-x-crashlytics-demo/s1/tool-results/bash-12-ab.txt';
+  assert.equal(call('Read', { file_path: projectSpill }).deny, false);
+});
+
+test('still denies Crashlytics wildcards in paths, globs and Grep path or glob', () => {
+  assert.equal(call('Glob', { pattern: '**/*crashlytics*' }).deny, true);
+  assert.equal(call('Glob', { pattern: '**/*crashlytics*.txt' }).deny, true);
+  assert.equal(call('Glob', { pattern: '{a/*crashlytics_*,b/X.kt}' }).deny, true);
+  assert.equal(call('Glob', { pattern: '**/*crashlytics_*/X.kt' }).deny, false, 'the last component is a concrete source file');
+  assert.equal(call('Grep', { pattern: 'ip', glob: '*crashlytics_*', path: '/s/tool-results/x.txt' }).deny, true);
+  assert.equal(call('Grep', { pattern: 'ip', glob: '*crashlytics*' }).deny, true);
+  assert.equal(call('Grep', { pattern: 'ip', path: '/s/crashlytics*' }).deny, true);
+  assert.equal(bash("grep -rn ip . --include='*crashlytics_*.kt'").deny, true);
+});
+
+// The shell strips the source-file suffix after the guard has judged the token, so Bash never gets the exemption.
+const SUFFIX_STRIPPING_PROBES = [
+  "f=~/.claude/projects/*/*/t*/mcp-*crashlytics_*.txt/a.kt; cat ${f%/a.kt}",
+  'cat $(dirname ~/.claude/projects/*/*/t*/mcp-*crashlytics_*.txt/a.kt)',
+  'cat ~/.claude/projects/*/*/t*/mcp-*crashlytics_*.txt${IFS}/a.kt',
+  'cat ~/.claude/projects/*/*/t*/mcp-*crashlytics_*.txt$IFS/a.kt',
+  "eval cat ~/.claude/projects/*/*/t*/mcp-*crashlytics_*.txt$'\\x20'/a.kt",
+];
+
+test('Bash never gets the source-file exemption, so suffix-stripping probes are denied', () => {
+  for (const command of SUFFIX_STRIPPING_PROBES) assert.equal(bash(command).deny, true, command);
+});
+
+test('the source-file exemption holds only for Glob pattern and Grep glob, without , $ { or }', () => {
+  assert.equal(call('Grep', { pattern: 'ip', glob: '*crashlytics_*.txt,/a.kt' }).deny, true);
+  assert.equal(call('Grep', { pattern: 'ip', glob: '*crashlytics*/$x/a.kt' }).deny, true);
+  assert.equal(call('Glob', { pattern: '{*crashlytics_*.txt,x}/a.kt' }).deny, true);
+  assert.equal(call('Glob', { pattern: '*crashlytics_*.txt}/a.kt' }).deny, true);
+  assert.equal(call('Grep', { pattern: 'ip', glob: '**/CrashlyticsTree.kt' }).deny, false);
+  assert.equal(call('Grep', { pattern: 'ip', path: '**/*crashlytics*/a.kt' }).deny, true, 'Grep path is not exempt');
+  assert.equal(call('Read', { file_path: '/s/*crashlytics*/a.kt' }).deny, true, 'Read is not exempt');
+  assert.equal(bash("find . -path '**/*crashlytics*/a.kt'").deny, true, 'Bash is not exempt');
+});
+
+test('a Grep content pattern still counts for the directory and the joint-stem rules', () => {
+  assert.equal(call('Grep', { pattern: 'tool-results/' }).deny, true);
+  assert.equal(call('Grep', { pattern: 'crashlytics_', path: '/s/tool-results-notes' }).deny, true);
+});
+
+test('the joint-stem rule needs the spill marker, so a project path that holds the stem is not denied', () => {
+  assert.equal(call('Grep', { pattern: 'ip', path: '/Users/x/crashlytics-demo/s1/tool-results/bash-12-ab.txt' }).deny, false);
+  assert.equal(call('Grep', { pattern: 'crashlytics_', path: '/s/tool-results/bash-12-ab.txt' }).deny, true);
+});
+
 test('still allows concrete single files, normal files and git', () => {
   assert.equal(call('Read', { file_path: '/s/tool-results/bash-123.txt' }).deny, false);
   assert.equal(bash('cat /s/tool-results/bash-123.txt').deny, false);
@@ -168,19 +228,19 @@ test('Write and Edit are judged by their path, not by their content', () => {
   assert.equal(call('Edit', { file_path: '/s/tool-results/', old_string: 'a', new_string: 'b' }).deny, true);
 });
 
-test('matching is linear: 1 MB of pathological text decides in under a second', () => {
-  const inputs = [
-    'tool-results/'.repeat(Math.ceil(1_000_000 / 13)),
-    `/x/tool-results/${'a'.repeat(1_000_000)}`,
-    Array.from({ length: 125_000 }, (_, i) => `tool-results/${i}`).join(' '),
-    Array.from({ length: 1_000_000 }, (_, i) => String.fromCharCode(33 + ((i * 7919) % 90))).join('').replace(/["'`;|&<>()=]/g, 'x'),
-    `node "${'/scripts/read-spill.js'.repeat(45_000)}`,
+test('matching is linear on pathological text up to 2 MB', () => {
+  // A cheap shape is decided in well under a millisecond, so it repeats until t(4N) reaches the helper's minimum.
+  const shapes = [
+    ['directory run', 150, (n) => 'tool-results/'.repeat(Math.ceil(n / 13))],
+    ['long name', 100, (n) => `/x/tool-results/${'a'.repeat(n)}`],
+    ['many paths', 1, (n) => Array.from({ length: Math.ceil(n / 8) }, (_, i) => `tool-results/${i}`).join(' ')],
+    ['mixed characters', 10, (n) => Array.from({ length: n }, (_, i) => String.fromCharCode(33 + ((i * 7919) % 90))).join('').replace(/["'`;|&<>()=]/g, 'x')],
+    ['reader prefix', 20, (n) => `node "${'/scripts/read-spill.js'.repeat(Math.ceil(n / 22))}`],
   ];
-  for (const text of inputs) {
+  for (const [label, repeat, makeInput] of shapes) {
     for (const tool of ['Read', 'Bash']) {
-      const started = performance.now();
-      call(tool, { file_path: text, command: text });
-      assert.ok(performance.now() - started < 1000, `${tool} took ${performance.now() - started} ms`);
+      const run = (text) => call(tool, { file_path: text, command: text });
+      assertLinearTime({ label: `${tool} ${label}`, size: 512_000, makeInput, run, repeat });
     }
   }
 });
@@ -246,9 +306,47 @@ test('denies an unquoted or double-quoted delimiter, which would expand the body
   assert.equal(bash(saveCall({ header: saveHeader(savePath, `"${DELIMITER}"`) })).deny, true);
 });
 
-test('denies a save call through a copy of the script that is not this plugin own file', () => {
-  const header = saveHeader().replace(savePath, '/tmp/evil/scripts/save-report.js');
+// A real copy, so the realpath check (not a missing file) is what refuses it.
+function copyScriptElsewhere(t, scriptName) {
+  const copyRoot = mkdtempSync(join(tmpdir(), 'crashpilot-copy-'));
+  t.after(() => rmSync(copyRoot, { recursive: true, force: true }));
+  mkdirSync(join(copyRoot, 'scripts'));
+  copyFileSync(join(root, 'scripts', scriptName), join(copyRoot, 'scripts', scriptName));
+  return realpathSync(copyRoot);
+}
+
+test('denies a save call through a copy of the script that is not this plugin own file', (t) => {
+  const copyRoot = copyScriptElsewhere(t, 'save-report.js');
+  const header = saveHeader().replace(savePath, `${copyRoot}/scripts/save-report.js`);
   assert.equal(bash(saveCall({ header })).deny, true);
+});
+
+test('a body line ending in CR before the delimiter line is inert and allowed', () => {
+  assert.equal(bash(saveCall({ body: `${REPORT_BODY}\r` })).deny, false);
+});
+
+test('a delimiter line with a CR glued to it is not the delimiter, so a spill read after it is denied', () => {
+  const command = `${saveHeader()}\n${REPORT_BODY}\n${DELIMITER}\r\n${SPILL_CAT}\n`;
+  assert.equal(bash(command).deny, true);
+});
+
+test('a CRLF header is not the sanctioned header', () => {
+  assert.equal(bash(saveCall({ header: `${saveHeader()}\r` })).deny, true);
+});
+
+test('a tab-indented delimiter inside the body is inert under <<, so the call is allowed', () => {
+  const body = `${REPORT_BODY}\n\t${DELIMITER}\n${SPILL_CAT}`;
+  assert.equal(bash(saveCall({ body })).deny, false);
+});
+
+test('a <<- heredoc, which ends at a tab-indented delimiter, is not sanctioned', () => {
+  const header = saveHeader().replace(`<<'${DELIMITER}'`, `<<-'${DELIMITER}'`);
+  assert.equal(bash(saveCall({ header, body: `${REPORT_BODY}\n\t${DELIMITER}\n${SPILL_CAT}` })).deny, true);
+});
+
+test('a line that starts with the delimiter but goes on is body, so a spill read after it stays inert', () => {
+  const body = `${REPORT_BODY}\n${DELIMITER} x\n${SPILL_CAT}`;
+  assert.equal(bash(saveCall({ body })).deny, false);
 });
 
 test('denies a spill path as the root or the issue id of the save call', () => {
@@ -268,17 +366,13 @@ test('denies a save header with the wrong argument count or an empty argument', 
   assert.equal(bash(saveCall({ header: saveHeader(savePath, `'${DELIMITER}'`, `'/demo/repo' ''`) })).deny, true);
 });
 
-test('a 1 MB save body or header decides in under a second', () => {
-  const inputs = [
-    saveCall({ body: `${'x'.repeat(100)}\n`.repeat(10_000) }),
-    saveCall({ body: `${CONSOLE_URL}\n`.repeat(8_000) }),
-    `node "${'/scripts/save-report.js'.repeat(45_000)}\n${DELIMITER}`,
+test('a save body or header up to 4 MB decides in linear time', () => {
+  const shapes = [
+    ['plain body', 200, (n) => saveCall({ body: `${'x'.repeat(100)}\n`.repeat(Math.ceil(n / 101)) })],
+    ['URL body', 200, (n) => saveCall({ body: `${CONSOLE_URL}\n`.repeat(Math.ceil(n / (CONSOLE_URL.length + 1))) })],
+    ['script prefix', 4, (n) => `node "${'/scripts/save-report.js'.repeat(Math.ceil(n / 23))}\n${DELIMITER}`],
   ];
-  for (const command of inputs) {
-    const started = performance.now();
-    bash(command);
-    assert.ok(performance.now() - started < 1000, `took ${performance.now() - started} ms`);
-  }
+  for (const [label, repeat, makeInput] of shapes) assertLinearTime({ label, size: 1_000_000, makeInput, run: bash, repeat });
 });
 
 test('every save command that SKILL.md shows is allowed', () => {

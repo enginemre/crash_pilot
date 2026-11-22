@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { walkFiles } from '../scripts/lib/walk.js';
 import { locateFrame, parseFrameSymbol } from '../scripts/lib/locate-frame.js';
+import { assertLinearTime } from './helpers/linear-time.js';
 
 const FIXTURE = fileURLToPath(new URL('./fixtures/projects/rca-android/', import.meta.url));
 const CLI = fileURLToPath(new URL('../scripts/locate-frame.js', import.meta.url));
@@ -214,21 +215,16 @@ test('parseFrameSymbol handles a class without a package and a trailing source s
   assert.equal(parseFrameSymbol('com.example.Foo.<init>').method, '<init>');
 });
 
-test('linear on a large tree (perf bound)', (t) => {
+test('locating scales linearly with the number of files', () => {
   const root = makeTempDir();
   const pkgDir = 'src/main/java/com/example/crashpilot';
-  for (let moduleIndex = 0; moduleIndex < 20; moduleIndex++) {
-    for (let fileIndex = 0; fileIndex < 1000; fileIndex++) writeTree(root, `m${moduleIndex}/${pkgDir}/p${fileIndex % 50}/File${fileIndex}.kt`);
-  }
-  writeTree(root, `m7/${pkgDir}/Target.kt`, 'class Target\n');
-  const files = walkFiles(root);
-  assert.ok(files.length >= 20000, `tree has ${files.length} files`);
-  const started = performance.now();
-  const r = locateFrame(root, files, { symbol: 'com.example.crashpilot.Target.run', file: 'Target.kt', line: 1 });
-  const elapsedMs = performance.now() - started;
-  t.diagnostic(`locate over ${files.length} files: ${elapsedMs.toFixed(0)} ms`);
-  assert.equal(r.status, 'found');
-  assert.ok(elapsedMs < 1000, `locate took ${elapsedMs} ms`);
+  const target = `m7/${pkgDir}/Target.kt`;
+  writeTree(root, target, 'class Target\n');
+  // Only the matched files are read, so the other paths need not exist on disk.
+  const makeFiles = (count) => [...Array.from({ length: count }, (_, i) => `m${i % 20}/${pkgDir}/p${i % 50}/File${i}.kt`), target];
+  const frame = { symbol: 'com.example.crashpilot.Target.run', file: 'Target.kt', line: 1 };
+  assert.equal(locateFrame(root, makeFiles(20_000), frame).status, 'found');
+  assertLinearTime({ label: 'files', size: 10_000, makeInput: makeFiles, run: (files) => locateFrame(root, files, frame), repeat: 4 });
 });
 
 function runCli(args) {

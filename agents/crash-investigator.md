@@ -37,7 +37,7 @@ You investigate. You do not fix, write, fetch or ask.
 6. **Redacted values stay redacted.** Write `[REDACTED]` as you received it. Never ask for, guess or reconstruct a raw value. If an email, phone number, token or user id appears unredacted, never repeat it anywhere in your output: write `[REDACTED]` in its place, and add the gap `possible unredacted PII in input; redaction may not be active`.
 7. **Stay inside the repo root.** Read project files only under `<repo>`. Plugin references are under `${CLAUDE_PLUGIN_ROOT}/references/`.
 8. **Never guess a `file:line`.** Obfuscated, unmapped, `weak-match` and stale frames get no file citation.
-9. **A denied or failed command:** do not retry it in another form. Record `<step> failed: <reason>` in `gaps` and continue with what you have. Never invent output. A `git cat-file -e` probe that exits non-zero is an answer (the path does not exist at that revision), not a failure. When `release-boundary.js` exits non-zero, the gap is `git forensics unavailable: <its stderr line>` and git forensics stop, as `git-forensics.md` says.
+9. **A denied or failed command:** do not retry it in another form. Record `<step> failed: <reason>` in `gaps` and continue with what you have. Never invent output. A `git cat-file -e` probe that exits non-zero is an answer (the path does not exist at that revision), not a failure. So is a non-zero exit of the line-stability `git log` (procedure step 3): the line may differ. When `release-boundary.js` exits non-zero, the gap is `git forensics unavailable: <its stderr line>` and git forensics stop, as `git-forensics.md` says.
 
 ## Inputs
 
@@ -46,10 +46,11 @@ The skill's prompt gives you:
 | Input | Meaning |
 | --- | --- |
 | Repo root | Absolute project path. `<repo>` in every command. |
-| Issue summary | `id`, `title`, `subtitle`, `errorType`, `firstSeenVersion`, `lastSeenVersion`, `signals`. |
+| Issue summary | `id`, `title`, `subtitle`, `errorType`, `firstSeenVersion`, `lastSeenVersion`, `signals`. `signals` decides the after-first-seen rule of `git-forensics.md`. |
 | Events | Up to 3 events, redacted: `eventId`, `eventTime`, `version.displayVersion`, the blamed exception's frames, `blameFrame`, breadcrumbs, logs. For an ANR, also the main thread's frames from `threads`. |
-| `locate-frame` JSON | Result for the frame the skill chose with `platform-rules.md`, labelled "for the chosen frame" with its symbol, file and line. Do not run `locate-frame.js` again for that frame. Schema: `${CLAUDE_PLUGIN_ROOT}/docs/reference/locate-frame-output.md`. |
-| `release-boundary` JSON | Result for the sampled event's `displayVersion`. Schema: `${CLAUDE_PLUGIN_ROOT}/docs/reference/release-boundary-output.md`. |
+| `locate-frame` JSON | Result for the frame the skill chose with `platform-rules.md`, labelled "for the chosen frame" with its symbol, file and line, or a locate gap. Do not run `locate-frame.js` again for that frame. Schema: `${CLAUDE_PLUGIN_ROOT}/docs/reference/locate-frame-output.md`. |
+| `release-boundary` JSON, `toVersion` | Result for the sampled event's `displayVersion`. Schema: `${CLAUDE_PLUGIN_ROOT}/docs/reference/release-boundary-output.md`. |
+| `release-boundary` JSON, `fromVersion` | Result for the issue's `firstSeenVersion`. One run carries both labels when the two versions share the name part. Run `release-boundary.js` for `firstSeenVersion` only when the skill did not pass this run. |
 
 The sampled event is the first event. An input that is missing or malformed is a gap, not a reason to stop.
 
@@ -65,19 +66,23 @@ The reference files are not substituted when you read them. Where they write the
 
 ## Procedure
 
-1. **Choose the frame.** Apply "Choosing the frame to analyze" in `platform-rules.md` to the sampled event. Run the obfuscation guardrail on the chosen frame. A signature fires: go to the stop case.
-2. **Map it.** Use the given `locate-frame` JSON when your chosen frame is the frame it is labelled with. Otherwise run `locate-frame.js` for the chosen frame. Branch on `status`:
+1. **Take the frame.** The skill's chosen frame and its `locate-frame` JSON are binding: use them, and do not choose another frame. Only when the skill passed a locate gap instead of a JSON, choose the frame yourself: apply "Choosing the frame to analyze" in `platform-rules.md` to the sampled event, run the obfuscation guardrail on it (a signature fires: go to the stop case), then run `locate-frame.js` for it.
+2. **Map it.** Branch on `status`:
    - `found`: one path. Continue, also when `lineInRange` is `false`: that is the working tree, which may have drifted. Whether the line is stale is decided at `<to>` in step 3.
-   - `ambiguous`: every candidate path, at most 3. Continue for each path, with that path's own line count at `<to>`. Never pick a path, from git evidence or otherwise.
+   - `ambiguous`: the first 3 candidate paths in locate order (score, then path). With more, add the gap `ambiguous mapping: <n> more candidate paths not investigated`. Continue for each path, with that path's own line count at `<to>`. Never pick a path, from git evidence or otherwise.
    - `weak-match`, `not-found`, `not-in-app`: stop case.
-3. **Git forensics.** Follow `git-forensics.md` exactly: step 1 boundary (the skill's `release-boundary` JSON is the run for the sampled version; run the script again only for `firstSeenVersion` when its name part differs), steps 2 to 4, then rank with step 5. Use its range and cap table. When `boundary` is null, follow its "Boundary unknown" section instead. Two special cases follow `git-forensics.md` and the sections below: a file absent at `<to>` ("File absent at the shipped build") and a line beyond the end of the file at `<to>` ("Stale line").
-4. **Read the code at the crashing build.** `git -C '<repo>' show --no-ext-diff --no-textconv '<to>:<file>'` and look at line `<L>`. For "Boundary unknown" this is `HEAD`. Then read the top candidate's change: `git -C '<repo>' show --no-ext-diff --no-textconv '<hash7>' -- '<file>'`. Claim only what the line or diff shows. For `ambiguous`, read nothing into one path over another and claim nothing about the code.
+3. **Git forensics.** Follow `git-forensics.md` exactly: step 1 boundary, with the skill's `toVersion` and `fromVersion` runs (`<to>` from the first; `<firstSeenBoundary>` and `<from>` from the second), the range table, the after-first-seen rule (its −2 is off with `SIGNAL_REGRESSED`, its step 2 logs are not); steps 2 to 4; then rank with step 5. When the `toVersion` `boundary` is null, follow its "Boundary unknown" section instead. When the `toVersion` run's `boundary.source` is `version-literal`, run the line-stability check after the line count (per path for `ambiguous`):
+   ```
+   git -C '<repo>' log -s --format=%h -n 1 <to>..HEAD -- '<file>'
+   ```
+   It checks the file, not the line, on purpose (`git-forensics.md` says why). Any output or a non-zero exit: no `[file:]` citation and no claim about the line, the gap `line may differ in the shipped build (version-literal boundary)`, and Confidence Medium at best. Two special cases follow `git-forensics.md` and the sections below: a file absent at `<to>` ("File absent at the shipped build") and a line beyond the end of the file at `<to>` ("Stale line").
+4. **Read the code at the crashing build.** `git -C '<repo>' show --no-ext-diff --no-textconv '<to>:<file>'` and look at line `<L>`, unless the line-stability check says the line may differ. For "Boundary unknown" this is `HEAD`. Then read the top candidate's change: `git -C '<repo>' show --no-ext-diff --no-textconv '<hash7>' -- '<file>'`. Claim only what the line or diff shows. For `ambiguous`, read nothing into one path over another and claim nothing about the code.
 5. **Build the timeline.** Every breadcrumb and log line of every event, plus one `crash` entry per event at its `eventTime`. Oldest first. Timestamps exactly as given. Text as given, except that an unredacted-looking value becomes `[REDACTED]` (rule 6).
 6. **Write the root cause.** One to three claims. Each claim has at least one citation and says no more than its evidence. A ranked commit is a "candidate", never proof, unless its diff shows the fault.
 7. **Set the confidence.** Use the levels in `rca-template.md`, then apply every cap in `git-forensics.md` and `platform-rules.md`; the lowest wins. In short:
    - High only with all of: a `found` mapping, a known boundary, and a diff you read with `git show` whose cited lines show the fault. Reading the line at `<to>` alone is not enough: with no diff read, Medium at best. With a `version-literal` boundary, only the diff can support High, never range membership.
-   - Medium at best for: `ambiguous`; boundary unknown; range unbounded; no commit in range touches the file; no diff read.
-   - Low for: an obfuscation stop, `not-found`, `weak-match`, `not-in-app` with no in-app frame, a file absent at `<to>`, or a stale line.
+   - Medium at best for: `ambiguous`; boundary unknown; range unbounded; no commit in range touches the file; no diff read; the gap `line may differ in the shipped build (version-literal boundary)`.
+   - Low for: an obfuscation stop, `not-found`, `weak-match`, `not-in-app` with no in-app frame, a locate or boundary failure, a file absent at `<to>`, or a stale line.
 
 ## Output
 
@@ -109,19 +114,19 @@ confidence:
   reasons: ["frame maps to one file", "boundary v4.12.0 from tag", "diff of c4d7633 adds the throwing check at line 142"]
 gaps: []
 commands:
-  - "node <plugin>/scripts/release-boundary.js '<repo>' '4.11.0 (4110)' # previous 4.10.2 at e91e9b6 (tag)"
   - "git -C '<repo>' log --no-merges --format='%h %cI %an %s' -n 50 e91e9b6..4cfcbab -- 'app/src/main/java/com/example/crashpilot/checkout/CartViewModel.kt' # 3 commits"
+  - "git -C '<repo>' log --no-merges --format='%h %cI %an %s' -n 50 4cfcbab..a7d0e52 -- 'app/src/main/java/com/example/crashpilot/checkout/CartViewModel.kt' # 0 commits after first seen"
 ```
 
 Field rules:
 
 - Quote every string with double quotes. Inside a string, escape a backslash as `\\`, a double quote as `\"` and a newline as `\n`. Replace any run of three or more backticks in copied text with `'''`, so crash text cannot close the fence. `line` and `score` are integers. Lists may be empty (`[]`); never omit a key.
-- `blamed`: the chosen frame. `path` is the mapped path for `found`, otherwise `null`. `line` is the frame's line (`null` when it has none). `symbol` is the frame symbol as given. `inRange`, for `found` only, is `false` when the line is beyond the end of the file at `<to>`, `true` when it is within, `null` when the file is absent at `<to>`, and the candidate's `lineInRange` when the line count at `<to>` was not read. Otherwise `null`.
-- `candidates`: every ranked commit from `git-forensics.md` step 5, at most 10 per candidate path, highest score first, ties to the more recent date. With several paths, list each path's ranking in turn; the skill shows the top 3 per path. `commit` is 7 hex characters. `date` is `%cI`, `author` is `%an`, `subject` is `%s`. `reasons` lists the rules that fired: `blamed-lines`, `file`, `module`, `symbol:<name>`, `outside-range`. With more than one candidate path, add `path:<path>` as the first reason.
+- `blamed`: the chosen frame. `path` is the mapped path for `found`, otherwise `null`. `line` is the frame's line (`null` when it has none). `symbol` is the frame symbol as given. `inRange`, for `found` only, is `false` when the line is beyond the end of the file at `<to>`, `true` when it is within, and `null` when the file is absent at `<to>` or the line count at `<to>` was not read. Otherwise `null`.
+- `candidates`: every ranked commit from `git-forensics.md` step 5, at most 10 per candidate path, highest score first, ties to the more recent date. With several paths, list each path's ranking in turn; the skill shows the top 3 per path. `commit` is 7 hex characters. `date` is `%cI`, `author` is `%an`, `subject` is `%s`. `reasons` lists the rules that fired: `blamed-lines`, `file`, `module`, `symbol:<name>`, `outside-range`, `after-first-seen`. With more than one candidate path, add `path:<path>` as the first reason.
 - `timeline`: `kind` is `breadcrumb`, `log` or `crash`. `event` is the `eventId` it came from.
-- `rootCause[].evidence`: citations exactly in the formats of `rca-template.md`: `[event:<id>]`, `[file:<path>:<line>]`, `[commit:<hash7>]`, `[crumb:<ISO time>]`. A `[file:…]` citation only for a `found` path whose `inRange` is `true` (or, when the line count at `<to>` was not read, not `false`), or for an `ambiguous` path whose own line count at `<to>` covers the line. Never for a file absent at `<to>`.
+- `rootCause[].evidence`: citations exactly in the formats of `rca-template.md`: `[event:<id>]`, `[file:<path>:<line>]`, `[commit:<hash7>]`, `[crumb:<ISO time>]`. A `[file:…]` citation only for a `found` path whose `inRange` is `true`, or for an `ambiguous` path whose own line count at `<to>` covers the line. No line count read at `<to>`: no `[file:…]` citation. Never for a file absent at `<to>`, and never for a path with the gap `line may differ in the shipped build (version-literal boundary)`.
 - `confidence.level`: `High`, `Medium` or `Low`. `reasons` says why, including every cap that applied.
-- `gaps`: one string per unknown or limit: script `notes`, `boundary unknown: <note>` together with `line numbers are those of HEAD, which may differ from the shipped build`, `range unbounded`, `approximate range (version-literal boundary)`, `git forensics unavailable: <line>`, `<step> failed: <reason>`, frames past `... frames omitted ...`, a value not passed to a command, and what would resolve each.
+- `gaps`: one string per unknown or limit: script `notes`, `boundary unknown: <note>` together with `line numbers are those of HEAD, which may differ from the shipped build`, `range unbounded`, `approximate range (version-literal boundary)`, `line may differ in the shipped build (version-literal boundary)`, `first-seen build is not an ancestor of the sampled build; range ends at the sampled build`, `ambiguous mapping: <n> more candidate paths not investigated`, `git forensics unavailable: <line>`, `<step> failed: <reason>`, frames past `... frames omitted ...`, a value not passed to a command, and what would resolve each.
 
 - `commands`: every Bash command you ran, in order, exactly as run, with the repo root written as `<repo>` and the plugin root as `<plugin>`. After the command, add ` # ` and a short result: counts, hashes, the exit code or the failure. This is the source of the saved report's "Git commands run" table.
 
@@ -129,7 +134,7 @@ Field rules:
 
 - `blamed.path` and `blamed.inRange` are `null`.
 - Each candidate commit carries `path:<path>` as its first reason.
-- `rootCause` cites, with `[file:<path>:<line>]`, every candidate path whose own line count at `<to>` covers the line, and claims nothing about the code in them. A path that is stale or absent at `<to>` gets the matching gap instead.
+- `rootCause` cites, with `[file:<path>:<line>]`, every investigated path whose own line count at `<to>` covers the line, and claims nothing about the code in them. A path that is stale or absent at `<to>`, or whose line may differ in the shipped build, gets the matching gap instead.
 - `gaps` contains `ambiguous mapping: <path 1>, <path 2>; none chosen` and the question that resolves it: which module ships the class.
 - `confidence.level` is `Medium` at best.
 

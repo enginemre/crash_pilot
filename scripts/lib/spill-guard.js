@@ -15,6 +15,11 @@ const SPILL_DIR_SLASH = 'tool-results/';
 const NAME_STEM = 'crashlytic';
 const SPILL_MARKER = 'crashlytics_';
 const GLOB_CHARS = /[*?[\]{}]/;
+// A spill file is `.txt` or `.json`, so a file-search glob that ends in one concrete source or build file name cannot
+// match one. Only Glob `pattern` and Grep `glob` get this: in Bash the shell can strip the suffix after the guard
+// has judged the token (`${f%/a.kt}`, `$(dirname …)`, `${IFS}`), and `,` `$` `{` `}` can split or expand a glob.
+const CONCRETE_SOURCE_NAME = /^[^*?[\]{}]+\.(?:kt|java|kts|gradle|xml|toml)$/;
+const SPLITTING_CHARS = /[,${}]/;
 const DOT_COMPONENT = /^\.{1,2}$/;
 // The double-quoted root excludes `$`, a backtick and a backslash (they expand inside double quotes) unless it is the
 // literal plugin-root variable that the shell expands. Options are checked separately: each at most once, any order.
@@ -48,11 +53,27 @@ function collectStrings(root) {
 
 const normalise = (text) => text.toLowerCase().replace(QUOTES_AND_BACKSLASHES, '');
 
+// Grep's `pattern` is a content regex, not a path: `crashlytics.*log` searches code and opens no file.
+// Glob's `pattern` and Grep's `glob` are file-search globs, the only strings that may use the source-file exemption.
+const SPECIAL_FIELDS = { Grep: { content: 'pattern', fileGlob: 'glob' }, Glob: { fileGlob: 'pattern' } };
+
+const stringField = (toolInput, name) => (name !== undefined && typeof toolInput?.[name] === 'string' ? toolInput[name] : null);
+
+// Returns { paths, contentPatterns, fileGlobs }: contentPatterns skip the Crashlytics-wildcard rule, fileGlobs may
+// use its source-file exemption, and paths get every rule in full.
 function inspectedStrings(toolName, toolInput) {
-  const strings = PATH_ONLY_TOOLS.has(toolName)
-    ? [toolInput?.file_path].filter((value) => typeof value === 'string')
-    : collectStrings(toolInput);
-  return strings.map(normalise);
+  if (PATH_ONLY_TOOLS.has(toolName)) {
+    const paths = [toolInput?.file_path].filter((value) => typeof value === 'string').map(normalise);
+    return { paths, contentPatterns: [], fileGlobs: [] };
+  }
+  const fields = SPECIAL_FIELDS[toolName] ?? {};
+  const content = stringField(toolInput, fields.content);
+  const fileGlob = stringField(toolInput, fields.fileGlob);
+  const rest = { ...toolInput };
+  if (content !== null) delete rest[fields.content];
+  if (fileGlob !== null) delete rest[fields.fileGlob];
+  const normalisedOrNone = (value) => (value === null ? [] : [normalise(value)]);
+  return { paths: collectStrings(rest).map(normalise), contentPatterns: normalisedOrNone(content), fileGlobs: normalisedOrNone(fileGlob) };
 }
 
 function realPathOrNull(path) {
@@ -102,7 +123,7 @@ function sanctionedSaveHeader(command) {
 // The body is data (save-report redacts it again), so only the header goes through the rules.
 function isSanctionedSaveCall(command) {
   const header = sanctionedSaveHeader(command);
-  return header !== null && !opensSpill([normalise(header)]);
+  return header !== null && !opensSpill({ paths: [normalise(header)], contentPatterns: [], fileGlobs: [] });
 }
 
 const isSanctionedCall = (command) => isSanctionedReaderCall(command) || isSanctionedSaveCall(command);
@@ -124,20 +145,35 @@ function isConcreteSingleFile(token) {
   return !GLOB_CHARS.test(name) && !name.includes(NAME_STEM);
 }
 
-// Rule c: any other use of the directory stem. Rule d: the Crashlytics stem next to a wildcard.
-function isRiskyToken(token) {
-  if (token.includes(DIR_STEM) && !isConcreteSingleFile(token)) return true;
-  return token.includes(NAME_STEM) && GLOB_CHARS.test(token);
+// Rule c: any other use of the directory stem.
+const isDirectoryProbe = (token) => token.includes(DIR_STEM) && !isConcreteSingleFile(token);
+
+const lastComponent = (token) => token.slice(token.lastIndexOf('/') + 1);
+
+// Rule d: the Crashlytics stem next to a wildcard.
+const isCrashlyticsWildcard = (token) => token.includes(NAME_STEM) && GLOB_CHARS.test(token);
+
+// Rule d for a file-search glob: exempt when it ends in one concrete source file name and cannot split or expand.
+function isRiskyFileGlobToken(token) {
+  if (!isCrashlyticsWildcard(token)) return false;
+  return SPLITTING_CHARS.test(token) || !CONCRETE_SOURCE_NAME.test(lastComponent(token));
 }
 
-// Rule b: `grep -r x ~/.claude/projects --include=*crashlytics_*` splits the stems over several strings.
-function mentionsBothStems(strings) {
-  return strings.some((text) => text.includes(DIR_STEM)) && strings.some((text) => text.includes(NAME_STEM));
+// Rule b: `grep -r x ~/.claude/projects --include=*crashlytics_*` splits the names over several strings. It keys on
+// the spill marker, not the stem, so a project or session path such as `-Users-x-crashlytics-demo` does not trip it.
+function mentionsDirAndMarker(strings) {
+  return strings.some((text) => text.includes(DIR_STEM)) && strings.some((text) => text.includes(SPILL_MARKER));
 }
 
-function opensSpill(strings) {
-  if (mentionsBothStems(strings)) return true;
-  return strings.some((text) => text.split(TOKEN_SEPARATORS).some((token) => isSpillPath(token) || isRiskyToken(token)));
+const anyToken = (strings, isRisky) => strings.some((text) => text.split(TOKEN_SEPARATORS).some(isRisky));
+
+const opensByPath = (token) => isSpillPath(token) || isDirectoryProbe(token);
+
+function opensSpill({ paths, contentPatterns, fileGlobs }) {
+  if (mentionsDirAndMarker([...paths, ...contentPatterns, ...fileGlobs])) return true;
+  if (anyToken(paths, (token) => opensByPath(token) || isCrashlyticsWildcard(token))) return true;
+  if (anyToken(fileGlobs, (token) => opensByPath(token) || isRiskyFileGlobToken(token))) return true;
+  return anyToken(contentPatterns, opensByPath);
 }
 
 /**

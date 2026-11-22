@@ -16,10 +16,25 @@ function compareVersions(left, right) {
   return 0;
 }
 
-/** Returns the first tag (sorted) that names exactly this version, or null. */
-export function findTagForVersion(tags, versionName) {
+// Several tags can name one release (`4.12.0`, `v4.12.0`, `android-4.12.0` in a monorepo); the plainest name wins.
+function tagPreference(tag, versionName) {
+  if (tag === versionName) return 0;
+  if (tag === `v${versionName}`) return 1;
+  return /^android[/_-]/i.test(tag) ? 2 : 3;
+}
+
+const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+/** Returns every tag that names exactly this version: no prefix, then `v`, then `android`, then the rest sorted. */
+export function findTagsForVersion(tags, versionName) {
   const exact = new RegExp(`^${TAG_PREFIX}${escapeRegExp(versionName)}$`);
-  return [...tags].sort().find((tag) => exact.test(tag)) ?? null;
+  const rank = (tag) => tagPreference(tag, versionName);
+  return tags.filter((tag) => exact.test(tag)).sort((a, b) => rank(a) - rank(b) || compareText(a, b));
+}
+
+/** Returns the preferred tag that names exactly this version, or null. */
+export function findTagForVersion(tags, versionName) {
+  return findTagsForVersion(tags, versionName)[0] ?? null;
 }
 
 /** Returns { tag, version } for the highest dotted-numeric tag version below versionName, or null. */
