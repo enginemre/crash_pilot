@@ -156,6 +156,30 @@ test('still denies Crashlytics wildcards in paths, globs and Grep path or glob',
   assert.equal(bash("grep -rn ip . --include='*crashlytics_*.kt'").deny, true);
 });
 
+// The shell strips the source-file suffix after the guard has judged the token, so Bash never gets the exemption.
+const SUFFIX_STRIPPING_PROBES = [
+  "f=~/.claude/projects/*/*/t*/mcp-*crashlytics_*.txt/a.kt; cat ${f%/a.kt}",
+  'cat $(dirname ~/.claude/projects/*/*/t*/mcp-*crashlytics_*.txt/a.kt)',
+  'cat ~/.claude/projects/*/*/t*/mcp-*crashlytics_*.txt${IFS}/a.kt',
+  'cat ~/.claude/projects/*/*/t*/mcp-*crashlytics_*.txt$IFS/a.kt',
+  "eval cat ~/.claude/projects/*/*/t*/mcp-*crashlytics_*.txt$'\\x20'/a.kt",
+];
+
+test('Bash never gets the source-file exemption, so suffix-stripping probes are denied', () => {
+  for (const command of SUFFIX_STRIPPING_PROBES) assert.equal(bash(command).deny, true, command);
+});
+
+test('the source-file exemption holds only for Glob pattern and Grep glob, without , $ { or }', () => {
+  assert.equal(call('Grep', { pattern: 'ip', glob: '*crashlytics_*.txt,/a.kt' }).deny, true);
+  assert.equal(call('Grep', { pattern: 'ip', glob: '*crashlytics*/$x/a.kt' }).deny, true);
+  assert.equal(call('Glob', { pattern: '{*crashlytics_*.txt,x}/a.kt' }).deny, true);
+  assert.equal(call('Glob', { pattern: '*crashlytics_*.txt}/a.kt' }).deny, true);
+  assert.equal(call('Grep', { pattern: 'ip', glob: '**/CrashlyticsTree.kt' }).deny, false);
+  assert.equal(call('Grep', { pattern: 'ip', path: '**/*crashlytics*/a.kt' }).deny, true, 'Grep path is not exempt');
+  assert.equal(call('Read', { file_path: '/s/*crashlytics*/a.kt' }).deny, true, 'Read is not exempt');
+  assert.equal(bash("find . -path '**/*crashlytics*/a.kt'").deny, true, 'Bash is not exempt');
+});
+
 test('a Grep content pattern still counts for the directory and the joint-stem rules', () => {
   assert.equal(call('Grep', { pattern: 'tool-results/' }).deny, true);
   assert.equal(call('Grep', { pattern: 'crashlytics_', path: '/s/tool-results-notes' }).deny, true);
