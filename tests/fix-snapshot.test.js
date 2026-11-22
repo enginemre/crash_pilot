@@ -378,6 +378,18 @@ test('a successful --fresh drops the blobs of the old session', (t) => {
   assert.equal(readFileSync(join(root, 'a.kt'), 'utf8'), 'a');
 });
 
+test('a leftover that cannot be cleaned up does not undo a --fresh save that already swapped', (t) => {
+  const root = makeRepo(t, { 'a.kt': 'original\r\n' });
+  saveSnapshot(root, ID, ['a.kt']);
+  mkdirSync(join(root, '.crashpilot', 'snapshots', ID, 'files', 'unexpected-dir'));
+  const saved = saveSnapshot(root, ID, ['a.kt'], { fresh: true });
+  assert.equal(saved.files[0].new, true);
+  writeFileSync(join(root, 'a.kt'), 'patched');
+  const result = restoreSnapshot(root, ID);
+  assert.deepEqual(result.failed, []);
+  assert.equal(readFileSync(join(root, 'a.kt'), 'utf8'), 'original\r\n');
+});
+
 // A unix socket stands in for a FIFO: both are existing non-regular files, and a socket needs no external command.
 function listenOnSocket(t, path) {
   const server = createServer();

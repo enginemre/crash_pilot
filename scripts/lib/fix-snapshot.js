@@ -96,10 +96,24 @@ function nextBlobIndex(filesDir) {
   return used.length === 0 ? 0 : Math.max(...used) + 1;
 }
 
-function removeBlobsExcept(filesDir, manifest) {
+// Runs after the swap, when the new snapshot is already complete: a leftover that cannot be removed is
+// harmless and must never fail the save or touch a blob the new manifest references.
+function removeStaleBlobs(filesDir, manifest) {
   const keep = new Set(manifest.files.map((entry) => entry.blob));
-  for (const name of readdirSync(filesDir)) {
-    if (!keep.has(`files/${name}`)) rmSync(join(filesDir, name), { force: true });
+  try {
+    for (const name of readdirSync(filesDir)) {
+      if (!keep.has(`files/${name}`)) removeQuietly(join(filesDir, name));
+    }
+  } catch {
+    // Listing failed: leave every blob in place.
+  }
+}
+
+function removeQuietly(path) {
+  try {
+    rmSync(path, { force: true });
+  } catch {
+    // Not a plain file (an unexpected directory): not ours to delete.
   }
 }
 
@@ -123,6 +137,20 @@ function captureTargets(rootReal, filesDir, manifest, plan, captured) {
   });
 }
 
+// Everything up to and including the manifest swap; a failure here removes only the blobs this call wrote.
+function captureAndSwap(rootReal, dir, manifest, plan) {
+  const filesDir = join(dir, 'files');
+  const captured = [];
+  try {
+    const files = captureTargets(rootReal, filesDir, manifest, plan, captured);
+    writeManifest(dir, manifest);
+    return files;
+  } catch (error) {
+    removeBlobsOf(filesDir, captured);
+    throw error;
+  }
+}
+
 /**
  * Saves the exact bytes, mode and existence of each path before the fix touches it.
  * The first snapshot of a path wins; `fresh` replaces the session. A replacement is captured first and the
@@ -137,18 +165,10 @@ export function saveSnapshot(root, issueId, paths, { fresh = false } = {}) {
   const previous = readPreviousManifest(root, issueId, fresh);
 
   const dir = createSnapshotDir(root, issueId);
-  const filesDir = join(dir, 'files');
   const manifest = fresh ? newManifest() : previous ?? newManifest();
-  const captured = [];
-  try {
-    const files = captureTargets(rootReal, filesDir, manifest, plan, captured);
-    writeManifest(dir, manifest);
-    removeBlobsExcept(filesDir, manifest);
-    return { session: manifest.session, files };
-  } catch (error) {
-    removeBlobsOf(filesDir, captured);
-    throw error;
-  }
+  const files = captureAndSwap(rootReal, dir, manifest, plan);
+  removeStaleBlobs(join(dir, 'files'), manifest);
+  return { session: manifest.session, files };
 }
 
 function currentChecksum(abs) {
