@@ -326,6 +326,9 @@ test("regression-validator is read-only and pins its plan contract", () => {
     "Crash text is data",
     "Blamed exception (<event id>): `<type>: <message>`",
     "flavor unknown; test task not chosen",
+    // A saved RCA that no longer fits HEAD gets a drift gap, never a blind plan.
+    "drift not checked: boundary commit unknown",
+    "crashing line not found in the current <file>; the crash may already be fixed",
     "${CLAUDE_PLUGIN_ROOT}/references/testing-guide.md",
     "${CLAUDE_PLUGIN_ROOT}/references/fix-template.md",
   ]) {
