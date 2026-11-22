@@ -181,7 +181,7 @@ Next: run /crashpilot:doctor to check the symbol upload, then rerun rca on an ev
 
 ## Step 9: Save
 
-After the screen (not after a stop ending, not after the obfuscated screen): Glob `.crashpilot/reports/<issueId>.md` under `<root>`, then one AskUserQuestion, options `Save` / `Don't save`. The question is "Save the full report to `.crashpilot/reports/<issueId>.md`? This also creates `.crashpilot/.gitignore` if it is missing." When the Glob found the file, it starts "Replace the existing report `.crashpilot/reports/<issueId>.md`?" instead, with the same second sentence.
+After the screen (not after a stop ending, not after the obfuscated screen): Read `<root>/.crashpilot/reports/<issueId>.md` with the Read tool (not Glob, which may skip the git-ignored `.crashpilot/`): a successful read means a report exists, an error means none. Then one AskUserQuestion, options `Save` / `Don't save`. The question is "Save the full report to `.crashpilot/reports/<issueId>.md`? This also creates `.crashpilot/.gitignore` if it is missing." When a report exists, it starts "Replace the existing report `.crashpilot/reports/<issueId>.md`?" instead, with the same second sentence.
 - `Don't save` or dismissed: write nothing. Print exactly one line in the user's language that means "Not saved." (English: `Not saved.`) and end the turn. An empty turn makes Claude Code nudge about "no visible output", and the model then asks the screen's Next question again.
 - Non-interactive: write nothing; the last line of the screen's message is "Not saved (no dialog in this run); rerun interactively to save the full report."
 - `Save`:
