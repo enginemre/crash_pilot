@@ -56,6 +56,14 @@ test("platform rules reference has Android rules and an iOS placeholder", () => 
   }
 });
 
+test("hooks register the spill guard before the redaction hook", () => {
+  const { hooks } = readJson("hooks/hooks.json");
+  const [guard] = hooks.PreToolUse;
+  assert.equal(guard.matcher, "Read|Grep|Glob|NotebookRead|Edit|Write|Bash");
+  assert.deepEqual(guard.hooks, [{ type: "command", command: 'node "${CLAUDE_PLUGIN_ROOT}/scripts/spill-guard.js"', timeout: 10 }]);
+  assert.equal(hooks.PostToolUse[0].hooks[0].command, 'node "${CLAUDE_PLUGIN_ROOT}/scripts/redact-hook-cli.js"');
+});
+
 const skillsDir = new URL("../skills/", import.meta.url);
 
 function parseFrontmatter(text) {
@@ -87,7 +95,7 @@ for (const name of readdirSync(skillsDir)) {
   });
 }
 
-const RCA_SCRIPTS = ["discovery", "locate-frame", "release-boundary", "save-report"];
+const RCA_SCRIPTS = ["discovery", "locate-frame", "release-boundary", "save-report", "read-spill"];
 const readRcaSkill = () => readFileSync(new URL("rca/SKILL.md", skillsDir), "utf8");
 
 test("rca skill frontmatter pre-approves exactly its scripts and no write tools", () => {
@@ -100,17 +108,26 @@ test("rca skill frontmatter pre-approves exactly its scripts and no write tools"
   assert.deepEqual(fields["allowed-tools"].split(/, (?=[A-Z])/), expected);
 });
 
+test("rca skill never names a 5-event read", () => {
+  assert.doesNotMatch(readRcaSkill(), /pageSize: 5|at most 5|up to 5/i);
+});
+
 test("rca skill body runs each script in the pre-approved form and pins its key rules", () => {
   const text = readRcaSkill();
   const body = text.slice(text.indexOf("\n---\n", 4) + 5);
   assert.ok(text.split("\n").length < 300, "keep the rca skill under 300 lines");
   for (const name of RCA_SCRIPTS) {
     // Permission rules match the raw command text, so the body must use the frontmatter's exact quoted prefix.
-    assert.ok(body.includes(`node "\${CLAUDE_PLUGIN_ROOT}/scripts/${name}.js" '<root>'`), `body must run ${name}.js in the quoted form`);
+    const argument = name === "read-spill" ? "'<file>'" : "'<root>'";
+    assert.ok(body.includes(`node "\${CLAUDE_PLUGIN_ROOT}/scripts/${name}.js" ${argument}`), `body must run ${name}.js in the quoted form`);
   }
   for (const needle of [
-    "pageSize: 5",
-    "At most 5 events",
+    "`pageSize: 3` as the number 3",
+    "**At most 3 events**",
+    "A saved Crashlytics result is never opened",
+    "scripts/read-spill.js\" '<file>' --limit=300",
+    "Investigating code and git history…",
+    "Crashlytics output withheld (redaction failed). Re-run; if it persists, report a bug.",
     "<<'CRASHPILOT_REPORT_EOF'",
     "crashpilot:crash-investigator",
     "**only the first**",
@@ -124,7 +141,7 @@ test("rca skill body runs each script in the pre-approved form and pins its key 
     "Work silently",
     "skills/doctor/SKILL.md",
     "not starting with `-`",
-    "Never in the background",
+    "no polling, no wakeup, no second Agent call",
     "`{\"issueId\": \"<id>\"}`",
     "`blamed.inRange` is not `false`",
     "must equal the chosen frame's line",
@@ -139,7 +156,7 @@ test("rca skill body runs each script in the pre-approved form and pins its key 
 test("Crashlytics reference documents the event tools the rca skill uses", () => {
   const text = readFileSync(new URL("../references/crashlytics-mcp.md", import.meta.url), "utf8");
   assert.match(text, /^## Event tools$/m);
-  for (const needle of ["filter.issueId", "`filter` is a JSON object", "defaults to 1", "`5`, not `\"5\"`", "filterExpression", "`names`", "sampleEvent"]) {
+  for (const needle of ["filter.issueId", "`filter` is a JSON object", "defaults to 1", "`3`, not `\"3\"`", "read-spill.js", "filterExpression", "`names`", "sampleEvent"]) {
     assert.ok(text.includes(needle), `event tool guidance must mention ${needle}`);
   }
 });

@@ -47,7 +47,7 @@ The skill's prompt gives you:
 | --- | --- |
 | Repo root | Absolute project path. `<repo>` in every command. |
 | Issue summary | `id`, `title`, `subtitle`, `errorType`, `firstSeenVersion`, `lastSeenVersion`, `signals`. |
-| Events | Up to 5 events, redacted: `eventId`, `eventTime`, `version.displayVersion`, the blamed exception's frames, `blameFrame`, breadcrumbs, logs. For an ANR, also the main thread's frames from `threads`. |
+| Events | Up to 3 events, redacted: `eventId`, `eventTime`, `version.displayVersion`, the blamed exception's frames, `blameFrame`, breadcrumbs, logs. For an ANR, also the main thread's frames from `threads`. |
 | `locate-frame` JSON | Result for the frame the skill chose with `platform-rules.md`, labelled "for the chosen frame" with its symbol, file and line. Do not run `locate-frame.js` again for that frame. Schema: `${CLAUDE_PLUGIN_ROOT}/docs/reference/locate-frame-output.md`. |
 | `release-boundary` JSON | Result for the sampled event's `displayVersion`. Schema: `${CLAUDE_PLUGIN_ROOT}/docs/reference/release-boundary-output.md`. |
 
