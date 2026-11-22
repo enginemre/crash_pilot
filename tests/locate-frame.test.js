@@ -224,7 +224,7 @@ test('locating scales linearly with the number of files', () => {
   const makeFiles = (count) => [...Array.from({ length: count }, (_, i) => `m${i % 20}/${pkgDir}/p${i % 50}/File${i}.kt`), target];
   const frame = { symbol: 'com.example.crashpilot.Target.run', file: 'Target.kt', line: 1 };
   assert.equal(locateFrame(root, makeFiles(20_000), frame).status, 'found');
-  assertLinearTime({ label: 'files', size: 10_000, makeInput: makeFiles, run: (files) => locateFrame(root, files, frame) });
+  assertLinearTime({ label: 'files', size: 10_000, makeInput: makeFiles, run: (files) => locateFrame(root, files, frame), repeat: 4 });
 });
 
 function runCli(args) {

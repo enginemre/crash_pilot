@@ -40,13 +40,14 @@ test('named("debug") and getByName("debug").apply are debug blocks', () => {
 test('removing debug blocks scales linearly with the input size', () => {
   const makeInput = (count) => 'debug { a }\n'.repeat(count);
   assert.equal(removeDebugBlocks(makeInput(80000)).trim(), '');
-  assertLinearTime({ label: 'debug blocks', size: 40_000, makeInput, run: removeDebugBlocks });
+  // Repeated rather than larger: above about 2 MB the ratio grows with cache misses, not with the algorithm.
+  assertLinearTime({ label: 'debug blocks', size: 40_000, makeInput, run: removeDebugBlocks, repeat: 8 });
 });
 
 test('unclosed flavorDimensions parentheses stay linear and do not throw', () => {
   const makeInput = (count) => 'flavorDimensions("a"\n'.repeat(count);
   assert.deepEqual(parseFlavorDimensions(makeInput(40000)), ['a']);
-  assertLinearTime({ label: 'unclosed parentheses', size: 20_000, makeInput, run: parseFlavorDimensions });
+  assertLinearTime({ label: 'unclosed parentheses', size: 20_000, makeInput, run: parseFlavorDimensions, repeat: 4 });
 });
 
 test('flavorDimensions spread over several lines is parsed completely', () => {

@@ -547,7 +547,7 @@ test('Crashlytics apply-false detection stays linear on many marker lines', (t) 
   const root = mkdtempSync(join(tmpdir(), 'crashpilot-symbols-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const makeSources = (count) => new Map([['build.gradle', line.repeat(count)]]);
-  assertLinearTime({ label: 'apply false lines', size: 40_000, makeInput: makeSources, run: (sources) => detectSymbolUpload(root, [], sources) });
+  assertLinearTime({ label: 'apply false lines', size: 20_000, makeInput: makeSources, run: (sources) => detectSymbolUpload(root, [], sources), repeat: 3 });
 });
 
 test('pbxproj files are read, scanned and released one at a time', (t) => {

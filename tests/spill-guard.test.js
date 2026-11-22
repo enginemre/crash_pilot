@@ -229,17 +229,18 @@ test('Write and Edit are judged by their path, not by their content', () => {
 });
 
 test('matching is linear on pathological text up to 2 MB', () => {
+  // A cheap shape is decided in well under a millisecond, so it repeats until t(4N) reaches the helper's minimum.
   const shapes = [
-    ['directory run', (n) => 'tool-results/'.repeat(Math.ceil(n / 13))],
-    ['long name', (n) => `/x/tool-results/${'a'.repeat(n)}`],
-    ['many paths', (n) => Array.from({ length: Math.ceil(n / 8) }, (_, i) => `tool-results/${i}`).join(' ')],
-    ['mixed characters', (n) => Array.from({ length: n }, (_, i) => String.fromCharCode(33 + ((i * 7919) % 90))).join('').replace(/["'`;|&<>()=]/g, 'x')],
-    ['reader prefix', (n) => `node "${'/scripts/read-spill.js'.repeat(Math.ceil(n / 22))}`],
+    ['directory run', 150, (n) => 'tool-results/'.repeat(Math.ceil(n / 13))],
+    ['long name', 100, (n) => `/x/tool-results/${'a'.repeat(n)}`],
+    ['many paths', 1, (n) => Array.from({ length: Math.ceil(n / 8) }, (_, i) => `tool-results/${i}`).join(' ')],
+    ['mixed characters', 10, (n) => Array.from({ length: n }, (_, i) => String.fromCharCode(33 + ((i * 7919) % 90))).join('').replace(/["'`;|&<>()=]/g, 'x')],
+    ['reader prefix', 20, (n) => `node "${'/scripts/read-spill.js'.repeat(Math.ceil(n / 22))}`],
   ];
-  for (const [label, makeInput] of shapes) {
+  for (const [label, repeat, makeInput] of shapes) {
     for (const tool of ['Read', 'Bash']) {
       const run = (text) => call(tool, { file_path: text, command: text });
-      assertLinearTime({ label: `${tool} ${label}`, size: 512_000, makeInput, run });
+      assertLinearTime({ label: `${tool} ${label}`, size: 512_000, makeInput, run, repeat });
     }
   }
 });
@@ -367,11 +368,11 @@ test('denies a save header with the wrong argument count or an empty argument', 
 
 test('a save body or header up to 4 MB decides in linear time', () => {
   const shapes = [
-    ['plain body', (n) => saveCall({ body: `${'x'.repeat(100)}\n`.repeat(Math.ceil(n / 101)) })],
-    ['URL body', (n) => saveCall({ body: `${CONSOLE_URL}\n`.repeat(Math.ceil(n / (CONSOLE_URL.length + 1))) })],
-    ['script prefix', (n) => `node "${'/scripts/save-report.js'.repeat(Math.ceil(n / 23))}\n${DELIMITER}`],
+    ['plain body', 200, (n) => saveCall({ body: `${'x'.repeat(100)}\n`.repeat(Math.ceil(n / 101)) })],
+    ['URL body', 200, (n) => saveCall({ body: `${CONSOLE_URL}\n`.repeat(Math.ceil(n / (CONSOLE_URL.length + 1))) })],
+    ['script prefix', 4, (n) => `node "${'/scripts/save-report.js'.repeat(Math.ceil(n / 23))}\n${DELIMITER}`],
   ];
-  for (const [label, makeInput] of shapes) assertLinearTime({ label, size: 1_000_000, makeInput, run: bash });
+  for (const [label, repeat, makeInput] of shapes) assertLinearTime({ label, size: 1_000_000, makeInput, run: bash, repeat });
 });
 
 test('every save command that SKILL.md shows is allowed', () => {
