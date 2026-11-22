@@ -329,6 +329,13 @@ test("regression-validator is read-only and pins its plan contract", () => {
     // A saved RCA that no longer fits HEAD gets a drift gap, never a blind plan.
     "drift not checked: boundary commit unknown",
     "crashing line not found in the current <file>; the crash may already be fixed",
+    "working tree differs from the shipped build at line <L>",
+    // The test language follows the module: a Java-only module gets a .java test, never a .kt it cannot compile.
+    "/<TestClass>.<kt|java>`",
+    "A `.java` file always goes under `src/test/java/`",
+    "test language not determinable for <moduleDir>",
+    "Mockito.`when`(…)",
+    "crash is thrown inside a launched coroutine and is not callable directly",
     "${CLAUDE_PLUGIN_ROOT}/references/testing-guide.md",
     "${CLAUDE_PLUGIN_ROOT}/references/fix-template.md",
   ]) {
@@ -340,4 +347,8 @@ test("regression-validator is read-only and pins its plan contract", () => {
   }
   // The agent only plans: the fix skill alone runs Gradle and test-verdict.js, and no agent calls Crashlytics.
   assert.doesNotMatch(text, /mcp__|scripts\/test-verdict\.js|scripts\/fix-snapshot\.js/);
+  // A throw inside a launched coroutine surfaces only as `Suppressed:` after the assertion, so advanceUntilIdle never gives the crash's red.
+  assert.doesNotMatch(text, /advanceUntilIdle/);
+  assert.ok(readFixReference("testing-guide.md").includes("crash is thrown inside a launched coroutine and is not callable directly"),
+    "testing-guide.md Designing for red is the single source of the launched-coroutine rule");
 });
