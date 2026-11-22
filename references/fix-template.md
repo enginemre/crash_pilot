@@ -6,37 +6,40 @@ The `fix` skill prints its screens and asks its questions with this template. Th
 
 - No narration. Print a screen, ask its question, or end. A screen is at most about 40 lines plus code blocks.
 - When the agent runs in the background, print one line only: `Designing the regression test…`.
-- Gate questions, option labels and the fixed lines below are literal: never translate or reword them. The transcript checks match them. Other labels follow the user's conversation language; this template is English.
-- Values in backticks are literal: paths, classes, commands, exception types. Show the test command exactly as it will run.
+- Literal, never translated or reworded: every option label, the background line and the dry-run patch label. The transcript checks match the option labels.
+- Translated into the user's conversation language: every question sentence, the dirty-target sentence, the failure reasons, the evidence lines, the end lines and the screen labels. This template gives them in English. Keep their meaning and their placeholders.
+- Values in backticks are literal in every language: paths, classes, commands, exception types. Show the test command exactly as it will run.
 - Patch text (a `diff` block) appears only on the dry-run screen, the Gate 2 screen and the result screen. The Gate 1 screen, the RCA-only screen and the failure screen carry none.
 - Write redacted values as the model sees them (`[REDACTED]`).
 
 ## Fixed texts
 
-| Use | Question or line | Options |
-| --- | --- | --- |
-| Background line | Designing the regression test… | — |
-| Gate 1 | Write `<testFile>` and run `<command>`? | `Write and run` / `Cancel` |
-| Red evidence | Red: `<case>` failed with `<type>: <message>`. | — |
-| Gate 2 | Apply this patch to `<files>`? | `Apply patch` / `Cancel` |
-| Gate 2, dirty target | `<file>` has uncommitted changes; the patch goes on top of them. Apply this patch to `<files>`? | `Apply patch` / `Cancel` |
-| Failure | <reason>. What next? | `Retry` / `Revert` / `Keep changes` |
-| Failure, after one `Retry` | <reason>. What next? | `Revert` / `Keep changes` |
-| Gate 2 cancelled | Patch not applied. What next? | `Revert` / `Keep changes` |
-| Suite, after green | Run the whole `<module>` unit test task? | `Run suite` / `Skip` |
-| Dry-run patch label | PROVISIONAL — red not yet observed | — |
-| Dry-run end | Dry run: nothing written, no tests run. | — |
-| Non-interactive end | Pending: Gate 1 (no dialog in this run). Nothing written. | — |
-| Gate 1 cancelled | Cancelled at Gate 1. No files changed. | — |
-| Result end | Not committed. Review with `git diff`. | — |
-| RCA-only end | No files changed. | — |
-| RCA-only end, after a not-red | Test file removed; no other files changed. | — |
+| Use | Question or line | Text is | Options (literal) |
+| --- | --- | --- | --- |
+| Background line | Designing the regression test… | literal | — |
+| Gate 1 | Write `<testFile>` and run `<command>`? | translated | `Write and run` / `Cancel` |
+| Red evidence | Red: `<case>` failed with `<type>: <message>`. | translated | — |
+| Gate 2 | Apply this patch to `<files>`? | translated | `Apply patch` / `Cancel` |
+| Gate 2, dirty target | `<file>` has uncommitted changes; the patch goes on top of them. Apply this patch to `<files>`? | translated | `Apply patch` / `Cancel` |
+| Failure | <reason>. What next? | translated | `Retry` / `Revert` / `Keep changes` |
+| Failure, after one `Retry` | <reason>. What next? | translated | `Revert` / `Keep changes` |
+| Failure, suite after green | <reason>. What next? | translated | `Keep changes` / `Revert` / `Retry` (`Retry` only when not used yet) |
+| Gate 2 cancelled | Patch not applied. What next? | translated | `Revert` / `Keep changes` |
+| Suite, after green | Run the whole `<module>` unit test task? | translated | `Run suite` / `Skip` |
+| Dry-run patch label | PROVISIONAL — red not yet observed | literal | — |
+| Dry-run end | Dry run: nothing written, no tests run. | translated | — |
+| Non-interactive end | Pending: Gate 1 (no dialog in this run). Nothing written. | translated | — |
+| Gate 1 cancelled | Cancelled at Gate 1. No files changed. | translated | — |
+| Result end | Not committed. Review with `git diff`. | translated | — |
+| RCA-only end | No files changed. | translated | — |
+| RCA-only end, after a not-red | Test file removed; no other files changed. | translated | — |
 
 - `<files>`: the patched paths, comma-separated, each in backticks.
 - Dirty target: one sentence per dirty file (`dirty: true` in the `fix-snapshot.js save` output), in path order, before the Gate 2 question.
 - `<reason>`: one sentence with no final period, from the table below.
-- `Retry` is offered once per run. After one `Retry`, the failure question has `Revert` / `Keep changes` only.
-- Red evidence: `<case>`, `<type>` and `<message>` come from the failing case in the verdict's `cases`. When `<message>` already starts with `<type>`, print it once: `<message>` alone after "failed with".
+- `Retry` is offered once per run. After one `Retry`, the failure question has no `Retry`.
+- After a suite failure the regression test is green and the patch works, so `Keep changes` comes first.
+- Red evidence: `<case>`, `<type>` and `<message>` come from the matched case (`testing-guide.md`, "Judging the verdict"), not from any failing case. For a `Caused by` match, `<type>: <message>` is the `Caused by:` line. When `<message>` already starts with `<type>`, print it once: `<message>` alone after "failed with".
 
 Failure reasons:
 
@@ -45,10 +48,11 @@ Failure reasons:
 | `not-run` | The test did not run (no result for `<testClass>`) |
 | `stale` | The test result is older than `<after>`, so the test did not run |
 | `no-tests` | No test case ran in `<testClass>` |
-| Bash timeout | The test command timed out after 10 minutes |
+| Bash timeout, test run | The test command timed out after 10 minutes |
 | `test-verdict.js` exit 1 | The test result could not be read |
 | `red` after the patch | The test still fails after the patch |
-| Suite failed | The `<module>` unit test task failed |
+| Suite failed | The `<module>` unit test task failed; the regression test was green |
+| Suite timed out | The `<module>` unit test task timed out; the regression test was green |
 
 ## Dry-run screen
 
@@ -106,7 +110,7 @@ Non-interactive run without `--dry-run`: the same screen, then the line "Pending
 
 ## Red evidence line
 
-After the red run, when the verdict is `red` with `expectMatched: true`:
+After the red run, when the red checks in `testing-guide.md` ("Judging the verdict") all pass. Quote the matched case:
 
 ```
 Red: `<case>` failed with `<type>: <message>`.
@@ -160,6 +164,18 @@ Files touched so far
 | `<path>` | <new|changed|unchanged> |
 ````
 
+The second line depends on the cause:
+
+| Cause | Second line |
+| --- | --- |
+| A verdict (`not-run`, `stale`, `no-tests`, `red` after the patch) | Verdict: `<status>` \| tests <n>, failures <n>, errors <n>, skipped <n> |
+| Bash timeout, test run | Verdict: none (the test command timed out after 10 minutes) |
+| `test-verdict.js` exit 1 | Verdict: none (<its stderr line>) |
+| Suite failed | Suite: `<module>:<testTask>` failed; regression test green |
+| Suite timed out | Suite: `<module>:<testTask>` timed out after 10 minutes; regression test green |
+
+For a suite failure, the "Gradle:" line names the failing classes.
+
 Then the failure question.
 
 - `Revert`: run `fix-snapshot.js restore`, then print "Reverted: restored <paths>; removed <paths>." When `failed` is not empty, print "Revert failed for <paths>; the snapshot is kept in `.crashpilot/snapshots/<safe-id>/`." instead.
@@ -167,7 +183,7 @@ Then the failure question.
 
 ## RCA-only screen
 
-Shown when the crash is not reproducible, or when the red run was not a red (`green`, or `red` with `expectMatched: false`).
+Shown when the crash is not reproducible, or when the red run was not a red (`green`, or `red` for another reason: `testing-guide.md`, "Judging the verdict").
 
 ```
 <issue title> - <subtitle>

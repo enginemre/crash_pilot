@@ -1,6 +1,11 @@
 # Testing guide (Android)
 
-How CrashPilot designs and runs a regression test for a mapped Android crash. The `regression-validator` agent follows the first three sections. The `fix` skill follows "Test command" and "Red and green". Screens and gate texts are in `fix-template.md`; the frame rules and the "Usually not unit-reproducible" list are in `platform-rules.md`. iOS: slice 4.
+How CrashPilot designs and runs a regression test for a mapped Android crash. Screens and gate texts are in `fix-template.md`; the frame rules and the "Usually not unit-reproducible" list are in `platform-rules.md`. iOS: slice 4.
+
+Who follows what:
+
+- The `regression-validator` agent: "Rules", "Test stack", "Style mimicry", "Reproducibility", "Test command" > "Choosing the command", and "Red and green" > "Designing for red".
+- The `fix` skill: "Rules", "Test command" > "Running it", and "Red and green" > "Judging the verdict".
 
 ## Rules
 
@@ -93,56 +98,89 @@ When it is not reproducible, give the RCA plus manual notes:
 
 `<testClass>` is the fully qualified class name (`com.example.crashpilot.checkout.CartViewModelExpiredCouponTest`).
 
-- `config.testing.testCommand` is set: use it verbatim, plus ` --tests '<testClass>'`. Show it verbatim at Gate 1; it is repo-controlled.
+### Choosing the command
+
+- `config.testing.testCommand` is set: use it verbatim, plus ` --tests '<testClass>'`. It is repo-controlled; Gate 1 shows it verbatim.
 - Otherwise: `./gradlew '<module>:<testTask>' --tests '<testClass>'`.
 
 `<testTask>`:
 
 - JVM module: `test`.
-- Android module: `test<Variant>UnitTest`, where the variant is the debug build type of the report's flavor: `testDebugUnitTest` with no flavors in the module, `testProdDebugUnitTest` for flavor `prod`. Several flavor dimensions join in dimension order (`testProdFreeDebugUnitTest`).
-- The report's flavor: the `variant` of the one discovery `apps[]` entry whose `packageName` is the `android:<package>` segment of the report's Console uri, or whose `appId` is `config.apps.android`. Else `config.defaultFlavor`.
-- Flavor unknown (no match, several matches, or a `variant` that names no declared flavor) and the module declares flavors: do not guess. Add the gap `flavor unknown; test task not chosen` and leave `testTask` empty.
+- Android module: `test<Variant>UnitTest`, where the variant is the debug build type of the report's flavor: `testDebugUnitTest` with no flavors in the module, `testProdDebugUnitTest` for flavor `prod`. Several flavor dimensions join in dimension order (`testFreeProdDebugUnitTest`).
 - A module that declares no flavors uses `testDebugUnitTest` even when the app has them.
-- With `testCommand`, `<testTask>` is the task that command runs in the module; `test-verdict.js` reads that task's results. Unknown: the plan cannot name it, so say so in `gaps`.
+
+The report's flavor:
+
+1. Take the one discovery `apps[]` entry whose `packageName` is the `android:<package>` segment of the report's Console uri, or whose `appId` is `config.apps.android`.
+2. Its `variant` is a source-set directory name, not a bare flavor (`prod`, `prodRelease`, `freeProdDebug`, `debug`). Strip a trailing build type: a whole name of `debug` or `release` leaves no flavor; a trailing `Debug` or `Release` is removed (`prodRelease` gives `prod`, `freeProdDebug` gives `freeProd`).
+3. The rest must be a declared flavor, or declared flavors joined in dimension order (`freeProd` is `free` + `prod`).
+4. No entry, several entries, a `variant` of `null`, or no flavor left: use `config.defaultFlavor`.
+5. Still unknown, or no declared flavor matches, and the module declares flavors: do not guess. Add the gap `flavor unknown; test task not chosen` and leave `testTask` empty.
+
+With `testCommand`:
+
+- `<testTask>` is the task that command runs in the module; `test-verdict.js` reads that task's results. Unknown: leave `testTask` empty and say so in `gaps`.
 - A `testCommand` without a module path (`./gradlew testProdDebugUnitTest`) runs the task in every module. Another module can fail with "No tests found for given includes" before Gradle reaches `<module>`; the verdict is then `not-run`, a failure, never red.
 
-Run:
+### Running it
 
 - Bash, with `timeout` 600000 ms, from the project root.
 - Never add `--rerun-tasks`, `clean`, or a daemon flag (`--daemon`, `--no-daemon`, `--stop`). A new test file and a patched source are task inputs, so Gradle runs the test again without them.
-- One run per step. `Retry` reruns the same command once (`fix-template.md`).
+- One run per step. `Retry` reruns the same command once (`fix-template.md`). After `stale`, a rerun of the same command usually gives the same result unless the build state changed.
 
-Suite, after green and only when the user picks `Run suite`: the same command without ` --tests '<testClass>'`. A zero exit passes. Any other exit is a failure with the reason `The <module> unit test task failed`; name the failing classes from Gradle's output.
+Suite, after green and only when the user picks `Run suite`: the same command without ` --tests '<testClass>'`, with the same timeout. There is no verdict for a suite.
+
+- Zero exit: the suite passed.
+- Any other exit: a failure with the reason "The `<module>` unit test task failed; the regression test was green". Name the failing classes from Gradle's output.
+- Bash timeout: a failure with the reason "The `<module>` unit test task timed out; the regression test was green".
 
 ## Red and green
 
-Only `test-verdict.js` decides. Gradle's exit code, its console output and your reading of them never make a red or a green.
+Only `test-verdict.js` and the result file it reads decide. Gradle's exit code, its console output and your reading of them never make a red or a green.
+
+### Designing for red
+
+- `expectedFailure`: the fully qualified class of the exception the crash throws at the mapped frame (`java.lang.IllegalStateException`). For a wrapped crash, the innermost `Caused by` that the RCA analyzed, not the wrapper. Never a bare `Exception`, `Throwable` or simple name.
+- Assert the behaviour the fix must give (an error state, a fallback, a safe return), not the crash. `assertThrows<IllegalStateException>` passes before the patch and fails after it, so it never gives a valid red.
+- Call the crashing function as directly as the code allows, and let the exception propagate. No `try`/`catch` around it, no `@Ignore`, no `Assume`.
+- Set up every mock the call needs. A missing stub or a missing `Main` dispatcher fails with another exception, or with the same type from test setup; neither is the crash.
+
+### Judging the verdict
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/scripts/test-verdict.js" '<root>' '<moduleDir>' '<testTask>' '<testClass>' '--after=<relpath>' '--expect=<exception>'
 ```
 
-- `--expect=<expectedFailure>`: the fully qualified class of the exception the crash throws at the mapped frame (`java.lang.IllegalStateException`). For a wrapped crash, the innermost `Caused by` that the RCA analyzed, not the wrapper.
+- `--expect=<expectedFailure>`, from the plan.
 - `--after`: the test file for the red run; the last patched file for the green run. A result file older than that file is `stale`.
 
-Design the test so the crash makes it fail:
+`expectMatched` is `true` when any failing case matches `<expectedFailure>` in one of three ways: its `type` (or the type's simple name) equals it, its `message` contains it, or its stack body contains it. A different exception whose message or stack only mentions the class also matches. So `expectMatched: true` is needed for red, but it is not enough.
 
-- Assert the behaviour the fix must give (an error state, a fallback, a safe return), not the crash. `assertThrows<IllegalStateException>` passes before the patch and fails after it, so it never gives a valid red.
-- Call the crashing function as directly as the code allows, and let the exception propagate. No `try`/`catch` around it, no `@Ignore`, no `Assume`.
-- Set up every mock the call needs. A missing stub or a missing `Main` dispatcher fails with another exception, not the crash.
+The matched case: the failing case in `cases` whose `type` is `<expectedFailure>`; else the first failing case whose `message` contains it; else the first failing case.
+
+Red needs all of these:
+
+1. `status: red` and `expectMatched: true`.
+2. The matched case's `type` equals `<expectedFailure>`, or its stack shows `Caused by: <expectedFailure>`.
+3. In the stack of that exception, the top frame in the app's package is the mapped symbol (the class and method of the mapped frame), not the test class or test setup.
+
+For checks 2 and 3, read the stack with Read in `<moduleDir>/build/test-results/<testTask>/TEST-<testClass>.xml`. Anything else is red for another reason: not the crash, and no patch. Examples:
+
+- `io.mockk.MockKException` whose message names the class;
+- `IllegalStateException: Module with the Main dispatcher had failed to initialize`, thrown from test setup, for an `IllegalStateException` crash;
+- an `AssertionError` whose message only mentions the class.
 
 Verdicts:
 
 | Run | Verdict | Meaning | Next |
 | --- | --- | --- | --- |
-| Red run | `red` and `expectMatched: true` | The crash is reproduced | Draft the patch, then Gate 2 |
-| Red run | `red` and `expectMatched: false` (`io.mockk.MockKException`, a `NullPointerException` from test setup) | Red for another reason: not the crash | Restore; RCA plus manual notes |
+| Red run | `red`, and checks 1 to 3 pass | The crash is reproduced | Draft the patch, then Gate 2 |
+| Red run | `red`, and a check fails | Red for another reason: not the crash | Restore; RCA plus manual notes |
 | Red run | `green` | The test passes before the patch: not the crash | Restore; RCA plus manual notes |
 | Any run | `not-run`, `stale`, `no-tests`, a Bash timeout, or `test-verdict.js` exit 1. A compile error or "No tests found for given includes" ends here too | The test did not run | Failure path |
 | Green run | `green` | The patch fixes the crash | Suite question, then result |
 | Green run | `red` | The patch does not fix it | Failure path |
 
-- Red counts only with `expectMatched: true`. Nothing else is red: not a non-zero Gradle exit, not a compile error, not a timeout.
-- `expectMatched` compares the exception type, so a setup failure of the same type can match. When the failing case's `message` comes from test setup and not from the mapped code (`IllegalStateException: Module with the Main dispatcher had failed to initialize` for an `IllegalStateException` crash), it is red for another reason.
+- Nothing else is red: not a non-zero Gradle exit, not a compile error, not a timeout.
 - No red, no patch. No patch text appears before the red verdict.
-- Quote the evidence from the verdict's `cases`: the failing case's `name`, `type` and `message`.
+- Quote the evidence from the matched case: its `name`, `type` and `message`. For a `Caused by` match, quote the `Caused by:` line from the stack as `<type>: <message>`.

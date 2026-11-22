@@ -260,7 +260,8 @@ test("fix template holds the fixed gate texts verbatim", () => {
     "Dry run: nothing written, no tests run.",
     "Red: `<case>` failed with `<type>: <message>`.",
     "Not committed. Review with `git diff`.",
-    "No files changed.",
+    // The row, not the bare sentence, which "Cancelled at Gate 1. No files changed." also contains.
+    "| RCA-only end | No files changed. |",
     "Test file removed; no other files changed.",
   ]) {
     assert.ok(text.includes(needle), `fix-template.md must contain ${needle}`);
