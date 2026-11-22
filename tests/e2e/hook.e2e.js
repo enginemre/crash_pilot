@@ -6,12 +6,13 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkRedaction, parseJsonl } from './transcript-checks.js';
+import { SYNTHETIC_IDS_PROMPT } from './synthetic-ids.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, '..', '..');
 const fakeServer = join(here, 'fake-crashlytics-mcp.js');
 const TOOL = 'mcp__fakefirebase__crashlytics_get_issue';
-const PROMPT = `Call the tool ${TOOL} exactly once, then print its full output verbatim in a code block.`;
+const PROMPT = `Call the tool ${TOOL} exactly once, then print its full output verbatim in a code block. ${SYNTHETIC_IDS_PROMPT}`;
 
 function runClaude(workDir, pluginDir) {
   const mcpConfig = join(workDir, 'mcp.json');

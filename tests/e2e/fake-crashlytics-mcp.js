@@ -21,10 +21,86 @@ const DIR_FIXTURES = {
   crashlytics_batch_get_events: 'batch_get_events.yaml.txt',
 };
 
+const OVERSIZE_ENV = 'CRASHPILOT_FAKE_OVERSIZE';
+// A real list_events reply of about 85,000 characters already overflowed Claude Code's MCP output cap, so this
+// is well past it and forces the spill-to-file path.
+const OVERSIZE_MIN_CHARS = 150_000;
+const OVERSIZE_TOOL = 'crashlytics_list_events';
+
+const STRING = { type: 'string' };
+const objectSchema = (properties, required) => ({ type: 'object', properties, required, additionalProperties: false });
+const closedObject = (properties) => ({ type: 'object', properties, additionalProperties: false });
+
+// The input schemas the real Firebase MCP server advertises. An empty schema let a model send `{}` or a string
+// where an integer belongs without any run ever noticing, so the fake enforces these too.
+const SCHEMAS = {
+  crashlytics_get_issue: objectSchema({ appId: STRING, issueId: STRING }, ['appId', 'issueId']),
+  crashlytics_list_events: objectSchema({
+    appId: STRING,
+    filter: closedObject({ issueId: STRING, issueVariantId: STRING, intervalStartTime: STRING, intervalEndTime: STRING }),
+    pageSize: { type: 'integer' },
+    filterExpression: STRING,
+  }, ['appId', 'filter']),
+  crashlytics_batch_get_events: objectSchema({ appId: STRING, names: { type: 'array', items: STRING } }, ['appId', 'names']),
+};
+
 const describeTool = (name, description, text) => ({
-  definition: { name, description, inputSchema: { type: 'object', properties: {} } },
+  definition: { name, description, inputSchema: SCHEMAS[name] },
   text,
 });
+
+// Field names come from the model, so only a plain identifier is echoed back; the value never is.
+const SAFE_FIELD = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/;
+const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const hasType = {
+  string: (value) => typeof value === 'string',
+  integer: Number.isInteger,
+  object: isPlainObject,
+  array: Array.isArray,
+};
+
+function joinPath(path, key) {
+  if (!path) return key;
+  return `${path}.${key}`;
+}
+
+function firstUndeclaredField(schema, value, path) {
+  const key = Object.keys(value).find((name) => !Object.hasOwn(schema.properties, name));
+  return key === undefined ? undefined : `${joinPath(path, SAFE_FIELD.test(key) ? key : 'an unknown field')} is not allowed`;
+}
+
+function firstObjectProblem(schema, value, path) {
+  for (const [key, propertySchema] of Object.entries(schema.properties)) {
+    const at = joinPath(path, key);
+    if (value[key] === undefined) {
+      if (schema.required?.includes(key)) return `${at} is required`;
+      continue;
+    }
+    const problem = firstProblem(propertySchema, value[key], at);
+    if (problem) return problem;
+  }
+  return schema.additionalProperties === false ? firstUndeclaredField(schema, value, path) : undefined;
+}
+
+function firstItemProblem(schema, items, path) {
+  for (let index = 0; index < items.length; index++) {
+    const problem = firstProblem(schema.items, items[index], `${path}[${index}]`);
+    if (problem) return problem;
+  }
+  return undefined;
+}
+
+// Returns the first mismatch in a fixed vocabulary, or undefined when the value fits. Zero dependencies on purpose.
+function firstProblem(schema, value, path) {
+  if (!hasType[schema.type](value)) return `${path} must be ${schema.type}`;
+  if (schema.type === 'object') return firstObjectProblem(schema, value, path === 'arguments' ? '' : path);
+  if (schema.type === 'array' && schema.items) return firstItemProblem(schema, value, path);
+  return undefined;
+}
+
+function validateArguments(toolName, args) {
+  return firstProblem(SCHEMAS[toolName], args ?? {}, 'arguments');
+}
 
 function loadDefaultTools() {
   const path = join(dirname(fileURLToPath(import.meta.url)), '..', 'fixtures', 'redaction', 'crashlytics-event.yaml.txt');
@@ -48,7 +124,15 @@ function loadDirectoryTools(dir) {
   return tools;
 }
 
-const loadTools = () => (process.env[FIXTURES_ENV] ? loadDirectoryTools(process.env[FIXTURES_ENV]) : loadDefaultTools());
+// Oversize needs the list_events fixture, so a run without a fixtures dir would silently serve a normal reply.
+function assertOversizeHasFixtures() {
+  if (process.env[OVERSIZE_ENV] === '1' && !process.env[FIXTURES_ENV]) exitWithStartupError(`${OVERSIZE_ENV} needs ${FIXTURES_ENV}`);
+}
+
+function loadTools() {
+  assertOversizeHasFixtures();
+  return process.env[FIXTURES_ENV] ? loadDirectoryTools(process.env[FIXTURES_ENV]) : loadDefaultTools();
+}
 const TOOLS = new Map(loadTools().map((tool) => [tool.definition.name, tool]));
 
 function nestDeeply(depth) {
@@ -68,6 +152,18 @@ function malformedResult(text) {
 
 const callResult = (text) => (process.env[MALFORMED_ENV] === '1' ? malformedResult(text) : { content: [{ type: 'text', text }] });
 
+// A client rejects a call it can see is wrong; the fake answers the same way so a model that sends bad types
+// learns it in the transcript. The reply never repeats the offending value.
+const invalidArgumentsResult = (problem) => ({ isError: true, content: [{ type: 'text', text: `Invalid arguments: ${problem}` }] });
+
+function repeatUntilOversize(text) {
+  let repeated = text;
+  for (let copy = 2; repeated.length < OVERSIZE_MIN_CHARS; copy++) repeated += `\n# copy ${copy}\n${text}`;
+  return repeated;
+}
+
+const servedText = (tool) => (process.env[OVERSIZE_ENV] === '1' && tool.definition.name === OVERSIZE_TOOL ? repeatUntilOversize(tool.text) : tool.text);
+
 const handlers = {
   initialize: (params) => ({
     protocolVersion: params?.protocolVersion,
@@ -79,7 +175,8 @@ const handlers = {
   'tools/call': (params) => {
     const tool = TOOLS.get(params?.name);
     if (!tool) throw new Error(`Unknown tool: ${params?.name}`);
-    return callResult(tool.text);
+    const problem = validateArguments(params.name, params.arguments);
+    return problem ? invalidArgumentsResult(problem) : callResult(servedText(tool));
   },
 };
 

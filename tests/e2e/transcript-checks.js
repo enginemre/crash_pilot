@@ -32,12 +32,16 @@ function crashlyticsToolName(name) {
   return at < 0 ? undefined : String(name).slice(at);
 }
 
-function toolUseNames(events) {
+function toolUses(events) {
   return new Map(
     events.filter((e) => e.type === 'assistant').flatMap(contentBlocks)
       .filter((b) => b.type === 'tool_use')
-      .map((b) => [b.id, b.name]),
+      .map((b) => [b.id, { name: b.name, input: b.input }]),
   );
+}
+
+function toolUseNames(events) {
+  return new Map([...toolUses(events)].map(([id, use]) => [id, use.name]));
 }
 
 function toolResultBlocks(events) {
@@ -67,6 +71,42 @@ export function findCrashlyticsResults(events) {
   });
 }
 
+// Claude Code saves a reply that overflows its MCP output cap, raw, to `<session>/tool-results/<name>.txt`, and the
+// model can then read that file with any tool. The verifier must be wider than the PreToolUse guard, because
+// over-matching only adds a check: any tool_use whose input holds `tool-results` counts, which covers a directory
+// Grep, `grep -r`, `cat mcp-*` and `cd <dir>/tool-results && cat ...` as well as a Read of the exact file.
+const SPILL_DIR = 'tool-results';
+const SPILL_SAVED_NOTICE = /Output has been saved to/;
+export const SPILL_DENIAL_PREFIX = 'CrashPilot: this file holds unredacted Crashlytics output';
+
+export function isSpillRead(input) {
+  return collectStrings(input).some((text) => text.includes(SPILL_DIR));
+}
+
+function resultText(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content.filter((b) => b?.type === 'text' && typeof b.text === 'string').map((b) => b.text).join('\n');
+}
+
+// The guard answers with an error result; a transcript can also show its text without the error flag.
+const isHookDenial = ({ isError, content }) => isError || resultText(content).trimStart().startsWith(SPILL_DENIAL_PREFIX);
+
+/**
+ * Results of tools that read a spill file, whatever the tool is (Read, Bash, Grep ...). A Crashlytics tool is left
+ * out because `findCrashlyticsResults` already holds its result. A denied read stays in the list, flagged, because
+ * its result is still scanned: an error result may carry output.
+ */
+export function findSpillReads(events) {
+  const uses = toolUses(events);
+  return toolResultBlocks(events).flatMap((block) => {
+    const use = uses.get(block.tool_use_id);
+    if (!use || crashlyticsToolName(use.name) || !isSpillRead(use.input)) return [];
+    const read = toResult(block, String(use.name));
+    return [{ ...read, denied: isHookDenial(read) }];
+  });
+}
+
 // A string the redactor would still change holds PII. Text equality, not the hit count, decides: a `[REDACTED]`
 // body line of a `|2-` block scalar is re-masked to the same text and is not a leak.
 function countStringHits(content) {
@@ -83,12 +123,13 @@ function countStructuredHits(content) {
 }
 
 /**
- * Re-runs the redactor over every model-visible string and structure of every Crashlytics tool_result. `count`
+ * Re-runs the redactor over every model-visible string and structure of every Crashlytics tool_result and every
+ * spill read. Other tools stay out of scope: a redaction diff over git output would flag author emails. `count`
  * is the number of redactor hits and is only meaningful as `>= 1` meaning leaked. Matched values are never
  * returned, so the report is safe to print.
  */
 export function findUnredactedPii(events) {
-  return findCrashlyticsResults(events)
+  return [...findCrashlyticsResults(events), ...findSpillReads(events)]
     .map(({ toolUseId, tool, content }) => ({
       toolUseId, tool, count: countStringHits(content) + countStructuredHits(content),
     }))
@@ -100,19 +141,59 @@ export function parseForbidList(text) {
   return text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
 }
 
+// Every tool_result of any tool. The label is the Crashlytics tool name when there is one, else the tool's own name.
+function findAllToolResults(events) {
+  const names = toolUseNames(events);
+  return toolResultBlocks(events).map((block) => {
+    const name = names.get(block.tool_use_id);
+    return toResult(block, crashlyticsToolName(name) ?? (name === undefined ? UNKNOWN_TOOL : String(name)));
+  });
+}
+
+// Every tool call the model made: an Agent prompt or a Bash command can carry a raw value as well as a result can.
+function findAllToolInputs(events) {
+  return [...toolUses(events)].map(([toolUseId, { name, input }]) => ({
+    toolUseId, tool: crashlyticsToolName(name) ?? String(name), input,
+  }));
+}
+
+const ASSISTANT_TEXT_TOOL = 'assistant_text';
+const ASSISTANT_THINKING_TOOL = 'assistant_thinking';
+
 /**
- * Independent of the redactor: reports results that still hold any of the listed raw values. `count` is how many
- * of the listed values were found, never which.
+ * Independent of the redactor: reports every tool_result of any tool, and every assistant text block, that still
+ * holds any of the listed raw values. The list holds only synthetic fixture values, so a tool whose output has
+ * nothing to do with Crashlytics (git author emails) does not match. `count` is how many of the listed values were
+ * found, never which.
  */
 export function findForbiddenValues(events, values) {
   // A blank value would match every string, and a stray `\r` or space would make a real hit pass silently.
   const wanted = values.map((v) => v.trim()).filter(Boolean);
-  return findCrashlyticsResults(events)
-    .map(({ toolUseId, tool, content }) => {
-      const strings = collectStrings(content);
-      return { toolUseId, tool, count: wanted.filter((v) => strings.some((s) => s.includes(v))).length };
-    })
-    .filter((entry) => entry.count > 0);
+  const countHits = (content) => {
+    const strings = collectStrings(content);
+    return wanted.filter((v) => strings.some((s) => s.includes(v))).length;
+  };
+  const inResults = findAllToolResults(events).map(({ toolUseId, tool, content }) => ({ toolUseId, tool, count: countHits(content) }));
+  const inInputs = findAllToolInputs(events).map(({ toolUseId, tool, input }) => ({ toolUseId, tool, count: countHits(input) }));
+  const inTexts = assistantTexts(events).map((text, i) => ({ toolUseId: `text[${i}]`, tool: ASSISTANT_TEXT_TOOL, count: countHits(text) }));
+  const inThinking = assistantThinking(events).map((text, i) => ({ toolUseId: `thinking[${i}]`, tool: ASSISTANT_THINKING_TOOL, count: countHits(text) }));
+  return [...inResults, ...inInputs, ...inTexts, ...inThinking].filter((entry) => entry.count > 0);
+}
+
+/**
+ * What a verifier run covered: Crashlytics results, spill reads, how many of those spill reads were denied, and how
+ * many Crashlytics results said they were saved to a file. A denial is a spill read, so `spillReads === 0` also
+ * means no denial.
+ */
+export function countChecked(events) {
+  const spillReads = findSpillReads(events);
+  const crashlytics = findCrashlyticsResults(events);
+  return {
+    crashlytics: crashlytics.length,
+    spillReads: spillReads.length,
+    denied: spillReads.filter((read) => read.denied).length,
+    saved: crashlytics.filter((result) => SPILL_SAVED_NOTICE.test(resultText(result.content))).length,
+  };
 }
 
 export function localRecordLeaks(events) {
@@ -141,6 +222,11 @@ function missingProblems(text, label) {
 function assistantTexts(events) {
   return events.filter((e) => e.type === 'assistant').flatMap(contentBlocks)
     .filter((b) => b.type === 'text' && typeof b.text === 'string').map((b) => b.text);
+}
+
+function assistantThinking(events) {
+  return events.filter((e) => e.type === 'assistant').flatMap(contentBlocks)
+    .filter((b) => b.type === 'thinking' && typeof b.thinking === 'string').map((b) => b.thinking);
 }
 
 // An errored result (for example a retried call) carries no data, so it cannot be required to; it must still not leak.
