@@ -100,7 +100,9 @@ When it is not reproducible, give the RCA plus manual notes:
 
 - JVM module: `test`.
 - Android module: `test<Variant>UnitTest`, where the variant is the debug build type of the report's flavor: `testDebugUnitTest` with no flavors in the module, `testProdDebugUnitTest` for flavor `prod`. Several flavor dimensions join in dimension order (`testProdFreeDebugUnitTest`).
-- The report's flavor: the discovery `apps[]` entry whose `appId` is the report's app, else `config.defaultFlavor`. A module that declares no flavors uses `testDebugUnitTest` even when the app has them.
+- The report's flavor: the `variant` of the one discovery `apps[]` entry whose `packageName` is the `android:<package>` segment of the report's Console uri, or whose `appId` is `config.apps.android`. Else `config.defaultFlavor`.
+- Flavor unknown (no match, several matches, or a `variant` that names no declared flavor) and the module declares flavors: do not guess. Add the gap `flavor unknown; test task not chosen` and leave `testTask` empty.
+- A module that declares no flavors uses `testDebugUnitTest` even when the app has them.
 - With `testCommand`, `<testTask>` is the task that command runs in the module; `test-verdict.js` reads that task's results. Unknown: the plan cannot name it, so say so in `gaps`.
 - A `testCommand` without a module path (`./gradlew testProdDebugUnitTest`) runs the task in every module. Another module can fail with "No tests found for given includes" before Gradle reaches `<module>`; the verdict is then `not-run`, a failure, never red.
 

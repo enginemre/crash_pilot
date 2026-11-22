@@ -52,7 +52,7 @@ Failure reasons:
 
 ## Dry-run screen
 
-Shown by `--dry-run`. Nothing is written and nothing runs. Non-interactive runs show the same screen without the patch label and the `diff` block, and end with the non-interactive line instead of the dry-run line.
+Shown by `--dry-run`, interactive or not. Nothing is written and nothing runs.
 
 ````
 <issue title> - <subtitle>
@@ -102,6 +102,8 @@ Regression test
 
 Then the Gate 1 question. `<command>` is the exact command, `testCommand` verbatim when the config sets it.
 
+Non-interactive run without `--dry-run`: the same screen, then the line "Pending: Gate 1 (no dialog in this run). Nothing written." in place of the question. End. No patch is drafted or shown.
+
 ## Red evidence line
 
 After the red run, when the verdict is `red` with `expectMatched: true`:
@@ -129,7 +131,12 @@ Then the Gate 2 question, with one dirty-target sentence per dirty file before i
 <issue title> - fixed, not committed
 Red: `<case>` failed with `<type>: <message>`.
 Green: `<case>` passed after the patch.
-Suite: `<module>:<testTask>` <passed (<n> tests)|skipped>
+Suite: `<module>:<testTask>` <passed|skipped>
+
+Patch
+```diff
+<unified diff of the patch, as applied>
+```
 
 Changed files
 | File | Change |
