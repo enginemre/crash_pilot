@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.crashpilot.checkout.CartViewModelTest" tests="2" skipped="2" failures="0" errors="0" timestamp="2026-11-22T10:00:00" hostname="localhost" time="0.000">
+  <properties/>
+  <testcase name="ignoredOne" classname="com.example.crashpilot.checkout.CartViewModelTest" time="0.000">
+    <skipped/>
+  </testcase>
+  <testcase name="ignoredTwo" classname="com.example.crashpilot.checkout.CartViewModelTest" time="0.000">
+    <skipped message="not today"></skipped>
+  </testcase>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
