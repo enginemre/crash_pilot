@@ -16,7 +16,7 @@ How the `crash-investigator` agent finds the commits that most likely introduced
 | Input | Source |
 | --- | --- |
 | `<repo>` | The project root. Never read outside it. |
-| `<fromVersion>` | Issue `firstSeenVersion`, for example `4.11.0 (4110)`. The candidate range ends at this build. |
+| `<fromVersion>` | Issue `firstSeenVersion`, for example `4.11.0 (4110)`. The candidate range ends at this build. Its `release-boundary` run can fail while the `<toVersion>` run succeeds (step 1). |
 | `<toVersion>` | The sampled event's `version.displayVersion`. The blamed line number belongs to this build. |
 | `<signals>` | Issue `signals`. `SIGNAL_REGRESSED` switches off only the after-first-seen −2 (step 5); step 2 still lists those commits. |
 | `<file>` | `candidates[].path` of a `found` locate result. For `ambiguous`, the first 3 candidates in locate order (score, then path), with the gap `ambiguous mapping: <n> more candidate paths not investigated` when there are more. |
@@ -38,6 +38,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/release-boundary.js" <repo> "<toVersion>"
 - The `<fromVersion>` run is a second run of the script for `<fromVersion>`. When `<fromVersion>` and `<toVersion>` share the name part, it is the `<toVersion>` run. The skill passes it; run it only when the skill did not.
 - `<firstSeenBoundary>` = `boundary.commit` of the `<fromVersion>` run: the build where the crash was first seen. It equals `<to>` when the name parts match.
 - `<from>` = `previous.commit` of the `<fromVersion>` run: the release before the first-seen build. Unknown when that run's `boundary` or `previous.commit` is null.
+- A failed `<fromVersion>` run (non-zero exit) does not stop forensics. The gap is `first-seen boundary unavailable: <stderr line>`, and `<from>` and `<firstSeenBoundary>` are unknown: take the unbounded rows of the table below, as for a `<fromVersion>` run with a null `boundary`. Skip the not-an-ancestor check and the after-first-seen rule, which need `<firstSeenBoundary>`.
 - Candidates lie between the previous release and the first-seen build, so `<range>` ends at `<firstSeenBoundary>`, not at `<to>`. `<range>` and `<cap>` depend on both runs' `boundary.source` and on `<from>`:
 
 | Case | `<range>` | `<cap>` | Label |
@@ -49,13 +50,15 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/release-boundary.js" <repo> "<toVersion>"
 
 `<previous>` is the `<fromVersion>` run's `previous.version`; versions in a label are name parts (`4.11.0`).
 
+- **Range gap.** Any of `approximate range (version-literal boundary)`, `range unbounded`, `boundary unknown`, `first-seen boundary unavailable`. A range gap caps Confidence at Medium. The skill, the agent and `rca-template.md` use this exact list. `first-seen boundary unavailable` always comes with `range unbounded` or `boundary unknown` (the unbounded row, or no range at all when the `toVersion` boundary is null), so a label never needs it.
+
 - **After first seen.** Only in the exact row, and only when `<firstSeenBoundary>` differs from `<to>`: the commits in `<firstSeenBoundary>..<to>` shipped after the crash was first seen. Step 2 always lists them, and step 5 scores them −2 unless `<signals>` holds `SIGNAL_REGRESSED`. The other rows have no after-first-seen rule.
 - **Not an ancestor.** Before that rule, run `git rev-list -n 1 <to>..<firstSeenBoundary>`. Any output means the first-seen build is not an ancestor of `<to>` (a release branch, for example), so the ranges do not nest: use `<from>..<to>` as `<range>` with no after-first-seen rule, label it "tag range `<previous>`..`<toVersion>`", and add the gap `first-seen build is not an ancestor of the sampled build; range ends at the sampled build`.
 - Why `HEAD` for `version-literal`: the literal may be bumped at the start of a release cycle, so a range that ends at the bump commit would miss the commits that shipped. This holds for either run, so the range stays `<from>..HEAD` and has no after-first-seen rule. Label every result "approximate range (version-literal boundary)" in the candidate list and in the limits. Confidence cannot be High on range evidence alone: only a read diff that shows the fault can support High.
 - Unbounded: say "range unbounded", Confidence is Medium at best, and neither −2 rule applies. A bare `..<to>` means `HEAD..<to>`, so never write one. The literal form is `git log --no-merges --format='%h %cI %an %s' -n 20 <to> -- "<file>"` (`HEAD` instead of `<to>` for `version-literal`).
 - `<file>` absent at `<to>` (`git cat-file -e "<to>:<file>"` fails): say "no history at <to>: file absent at the shipped build", skip steps 3 and 4, make no line claim, and Confidence is Low.
 - `boundary` null: go to "Boundary unknown" below.
-- Non-zero exit: the script prints one stderr line. Report it as "git forensics unavailable: <line>" and stop. Do not retry with other arguments.
+- Non-zero exit of the `<toVersion>` run: the script prints one stderr line. Report it as "git forensics unavailable: <line>" and stop. Do not retry with other arguments. A failed `<fromVersion>` run is different: only a failed `toVersion` run stops forensics (first-seen gap above).
 - Copy relevant `notes` into the report.
 
 ### 2. Candidate commits

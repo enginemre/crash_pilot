@@ -27,8 +27,8 @@ Several citations may follow one sentence. A sentence about a sample of events c
 High, Medium or Low, always with reasons.
 
 - High needs all of: mapped frame (`found`), a known boundary, and a read diff (`git show`) whose cited lines show the fault. `found` plus a known boundary with no diff read is Medium. With a `version-literal` boundary the range is approximate: only the diff can support High, never range membership.
-- Medium at best: `ambiguous` mapping, boundary unknown or range unbounded, no commit in range touches the file, or the gap `line may differ in the shipped build (version-literal boundary)`.
-- Low: obfuscation stop, `weak-match`, `not-found`, `not-in-app`, a locate or boundary failure; for `found`, a stale line (`line beyond end of file` at `<to>`) or a file absent at `<to>` (`no history at …`).
+- Medium at best: `ambiguous` mapping, a range gap (`approximate range (version-literal boundary)`, `range unbounded`, `boundary unknown`, `first-seen boundary unavailable`), no commit in range touches the file, or the gap `line may differ in the shipped build (version-literal boundary)`.
+- Low: obfuscation stop, `weak-match`, `not-found`, `not-in-app`, a locate failure or a failed `toVersion` boundary run (`git forensics unavailable`); for `found`, a stale line (`line beyond end of file` at `<to>`) or a file absent at `<to>` (`no history at …`).
 - The caps in `git-forensics.md` and `platform-rules.md` always win.
 
 ## Screen template
@@ -59,9 +59,9 @@ Next: <one line>
 
 - Root cause: 2 to 3 sentences, each ending in a citation.
 - Evidence: one row per distinct claim, at most 6 rows. Include the frame choice (and why, when `blameFrame` was a library frame) and the source mapping status.
-- Candidate commits: top 3 from the rubric, hash and why. Fewer when fewer exist. With several candidate paths, rank per path and group the lines by path. Label the range: "tag range `<previous>`..`<firstSeenVersion>`" ("tag range `<previous>`..`<toVersion>`" when the first-seen build is not an ancestor of the sampled build), "boundary unknown", "range unbounded" or "approximate range (version-literal boundary)" (`git-forensics.md` step 1).
+- Candidate commits: top 3 from the rubric, hash and why. Fewer when fewer exist. With several candidate paths, rank per path and group the lines by path. Label the range: "tag range `<previous>`..`<firstSeenVersion>`" ("tag range `<previous>`..`<toVersion>`" when the first-seen build is not an ancestor of the sampled build), or the range gap phrase that applies (`approximate range (version-literal boundary)`, `range unbounded`, `boundary unknown`, `first-seen boundary unavailable`; `first-seen boundary unavailable` comes with `range unbounded` or `boundary unknown`, which labels it). `git-forensics.md` step 1 defines the list and the cap.
 - Breadcrumbs: the last 8 or fewer steps, oldest first, with timestamps, from the sampled event.
-- Next: one line. A blocker comes first (for example, which module ships an ambiguous class, or the symbol-upload fix). `/crashpilot:fix <issue>` only when that command exists in this plugin version.
+- Next: one line. A blocker comes first (for example, which module ships an ambiguous class, or the symbol-upload fix). Only when the locate status is `found`, no blocker is left, and Confidence is High or Medium, the line is: Save the report, then run `/crashpilot:fix <issueId>`. (Fix reads the saved report.) Otherwise the line never mentions fix: with no blocker left, it names the gap that would raise Confidence.
 
 ## Saved report template
 
