@@ -136,7 +136,7 @@ test("rca skill body runs each script in the pre-approved form and pins its key 
     "uploadCrashlyticsMappingFile<Variant>",
     "Never pick an app",
     "Usage: /crashpilot:rca <issue-id or Console URL> [--app <appId>]",
-    "Never `/crashpilot:fix`",
+    "Save the report, then run `/crashpilot:fix <issueId>`.",
     "crashlytics_update_issue",
     "Work silently",
     "skills/doctor/SKILL.md",
@@ -216,10 +216,44 @@ test("forensics docs pin the first-seen range and the version-literal line check
   assert.doesNotMatch(agent + forensics, /log -L <L>,<L>/);
 });
 
-test("rca template never tells the user to run a command this version lacks", () => {
+const RANGE_GAPS = "`approximate range (version-literal boundary)`, `range unbounded`, `boundary unknown`, `first-seen boundary unavailable`";
+
+test("rca points at fix only after Save, for a found, unblocked, High or Medium result", () => {
+  const skill = readRcaSkill();
   const template = readFileSync(new URL("../references/rca-template.md", import.meta.url), "utf8");
-  assert.doesNotMatch(template, /^Next: .*\/crashpilot:fix/m);
-  assert.ok(template.includes("Next: tell me which module ships CartViewModel (app or feature/cart)."));
+  const nextLine = "Save the report, then run `/crashpilot:fix <issueId>`.";
+  assert.ok(skill.includes(nextLine));
+  assert.ok(template.includes(nextLine));
+  for (const text of [skill, template]) {
+    assert.ok(text.includes("`found`, no blocker is left, and Confidence is High or Medium"), "the fix pointer needs all three conditions");
+  }
+  assert.doesNotMatch(skill, /does not exist/, "fix exists in this version");
+  assert.ok(template.includes("Next: tell me which module ships CartViewModel (app or feature/cart)."), "a blocker still comes first");
+});
+
+test("range gap is defined once in git-forensics and reused by the skill, agent and template", () => {
+  const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+  const forensics = read("references/git-forensics.md");
+  const agent = investigatorText();
+  const skill = readRcaSkill();
+  const template = read("references/rca-template.md");
+  for (const [name, text] of [["git-forensics.md", forensics], ["crash-investigator.md", agent], ["rca skill", skill], ["rca-template.md", template]]) {
+    assert.ok(text.includes(RANGE_GAPS), `${name} must list the range gap phrases verbatim`);
+  }
+  assert.ok(forensics.includes("A range gap caps Confidence at Medium"));
+  // Only a failed toVersion run stops forensics; a failed fromVersion run leaves the range unbounded.
+  for (const [name, text] of [["git-forensics.md", forensics], ["crash-investigator.md", agent], ["rca skill", skill]]) {
+    assert.ok(text.includes("first-seen boundary unavailable: <stderr line>"), `${name} must give the failed fromVersion gap`);
+    assert.ok(text.includes("only a failed `toVersion` run"), `${name} must stop forensics only for a failed toVersion run`);
+  }
+});
+
+test("README lists fix and says what it writes", () => {
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  assert.ok(readme.includes("`/crashpilot:fix <issue-id or Console URL> [--dry-run]`"));
+  for (const needle of ["byte-exact snapshots", ".crashpilot/snapshots/<issue>/", "Never commits", "`--dry-run` writes nothing"]) {
+    assert.ok(readme.includes(needle), `README must mention ${needle}`);
+  }
 });
 
 test("crash-investigator keeps its read-only command safety rules", () => {
