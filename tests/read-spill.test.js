@@ -134,6 +134,36 @@ test('a rejection names no path', (t) => {
   assert.ok(!result.stderr.includes('crashpilot-spill-'), 'the temp directory name stays out too');
 });
 
+test('prints a JSON content-array spill as joined text even when nothing is masked', (t) => {
+  const result = run(spillFile(t, JSON.stringify([{ type: 'text', text: 'device: Pixel\ntier: gold' }])));
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, '1\tdevice: Pixel\n2\ttier: gold\n-- lines 1-2 of 2 --\n');
+});
+
+test('cuts a window at 60000 characters and says so in the footer', (t) => {
+  const lines = Array.from({ length: 200 }, (_, index) => `${String(index + 1).padStart(3, '0')} ${'x'.repeat(996)}`);
+  const result = run(spillFile(t, `${lines.join('\n')}\n`), '--limit=300');
+  assert.equal(result.status, 0);
+  const footer = /-- lines 1-(\d+) of 200 \(window truncated at 60000 chars\) --\n$/.exec(result.stdout);
+  assert.ok(footer, result.stdout.slice(-120));
+  const last = Number(footer[1]);
+  assert.ok(last > 1 && last < 200);
+  assert.ok(result.stdout.length <= 60_000 + footer[0].length);
+  assert.ok(result.stdout.includes(`${last}\t${String(last).padStart(3, '0')} `));
+  assert.ok(!result.stdout.includes(`\n${last + 1}\t`));
+});
+
+test('a window under the cap has the plain footer', (t) => {
+  assert.ok(run(spillFile(t), '--limit=300').stdout.endsWith('-- lines 1-8 of 8 --\n'));
+});
+
+test('a single line above the cap is cut to the cap instead of looping forever', (t) => {
+  const result = run(spillFile(t, `${'y'.repeat(70_000)}\nnext\n`));
+  assert.equal(result.status, 0);
+  assert.ok(result.stdout.endsWith('-- lines 1-1 of 2 (window truncated at 60000 chars) --\n'));
+  assert.ok(result.stdout.length < 60_200);
+});
+
 test('withholds everything when redaction fails', (t) => {
   const nested = `${'['.repeat(100_000)}${']'.repeat(100_000)}`;
   const result = run(spillFile(t, nested));

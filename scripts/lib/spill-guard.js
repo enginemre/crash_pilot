@@ -2,12 +2,21 @@ import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 // Claude Code saves an oversize tool result raw under `<session>/tool-results/`; a hook cannot change that file.
-// Case-sensitive on purpose: the saved names are `mcp-<server>-crashlytics_<tool>-<digits>-<rand>.txt`.
-// No leading slash is required, so a relative path from inside the session directory matches too.
-const SPILL_PATH = /tool-results\/[^\s"']*crashlytics_/;
+// The saved names are `mcp-<server>-crashlytics_<tool>-<digits>-<rand>.txt`. Matching is case-sensitive and linear:
+// every string is split once into shell-ish tokens, and each token is checked with indexOf and one-pass regexes.
 const GUARDED_TOOLS = new Set(['Read', 'Grep', 'Glob', 'NotebookRead', 'Edit', 'Write', 'Bash']);
-// The double-quoted part excludes `$`, a backtick and a backslash: they expand inside double quotes.
-const READER_CALL = /^node "([^"\n$`\\]*\/scripts\/read-spill\.js)" '[^'\n]+'( --offset=\d+)?( --limit=\d+)?$/;
+// Write and Edit carry file content; only the path says what they touch.
+const PATH_ONLY_TOOLS = new Set(['Edit', 'Write']);
+const TOKEN_SEPARATORS = /[\s"'`;|&<>()=]+/;
+const SPILL_DIR = 'tool-results';
+const SPILL_DIR_SLASH = 'tool-results/';
+const SPILL_MARKER = 'crashlytics_';
+const GLOB_CHARS = /[*?[{]/;
+const DIRECTORY_ONLY = /^[./]*$/;
+// The double-quoted root excludes `$`, a backtick and a backslash (they expand inside double quotes) unless it is the
+// literal plugin-root variable that the shell expands. Options are checked separately: each at most once, any order.
+const READER_CALL = /^node "(\$\{CLAUDE_PLUGIN_ROOT\}|[^"\n$`\\]*)\/scripts\/read-spill\.js" '[^'\n]+'((?: --(?:offset|limit)=\d+){0,2})$/;
+const LITERAL_ROOT = '${CLAUDE_PLUGIN_ROOT}';
 
 const pluginRoot = () => fileURLToPath(new URL('../..', import.meta.url)).replace(/\/$/, '');
 
@@ -26,6 +35,11 @@ function collectStrings(root) {
   return strings;
 }
 
+function inspectedStrings(toolName, toolInput) {
+  if (!PATH_ONLY_TOOLS.has(toolName)) return collectStrings(toolInput);
+  return typeof toolInput?.file_path === 'string' ? [toolInput.file_path] : [];
+}
+
 function realPathOrNull(path) {
   try {
     return realpathSync(path);
@@ -35,27 +49,43 @@ function realPathOrNull(path) {
 }
 
 // A copy of the script elsewhere (written with Write) would not be bound by the reader's checks.
-function isOwnReader(path) {
+function isOwnReader(root) {
+  if (root === LITERAL_ROOT) return true;
   const own = realPathOrNull(`${pluginRoot()}/scripts/read-spill.js`);
-  return own !== null && realPathOrNull(path) === own;
+  return own !== null && realPathOrNull(`${root}/scripts/read-spill.js`) === own;
+}
+
+function hasUniqueOptions(optionText) {
+  const names = optionText.trim().split(' ').filter(Boolean).map((option) => option.slice(0, option.indexOf('=')));
+  return new Set(names).size === names.length;
 }
 
 function isSanctionedReaderCall(command) {
   const match = READER_CALL.exec(command);
-  return match !== null && isOwnReader(match[1]);
+  return match !== null && hasUniqueOptions(match[2]) && isOwnReader(match[1]);
 }
 
-const mentionsSpill = (text) => text.includes('tool-results') && text.includes('crashlytics_');
+// A token that names a spill file, the directory itself, or a wildcard under it.
+function namesSpillOrDirectory(token) {
+  if (token.endsWith(SPILL_DIR)) return true;
+  const at = token.indexOf(SPILL_DIR_SLASH);
+  if (at < 0) return false;
+  const rest = token.slice(at + SPILL_DIR_SLASH.length);
+  return DIRECTORY_ONLY.test(rest) || GLOB_CHARS.test(rest) || rest.includes(SPILL_MARKER);
+}
 
-function opensSpill(toolName, toolInput) {
-  const strings = collectStrings(toolInput);
-  if (strings.some((text) => SPILL_PATH.test(text))) return true;
-  // `cd tool-results && cat *crashlytics_*` names no full path.
-  return toolName === 'Bash' && strings.some(mentionsSpill);
+// `grep -r x /s/tool-results --include='*crashlytics_*'` splits the two markers over several strings.
+function mentionsBothMarkers(strings) {
+  return strings.some((text) => text.includes(SPILL_DIR)) && strings.some((text) => text.includes(SPILL_MARKER));
+}
+
+function opensSpill(strings) {
+  if (mentionsBothMarkers(strings)) return true;
+  return strings.some((text) => text.split(TOKEN_SEPARATORS).some(namesSpillOrDirectory));
 }
 
 /**
- * Decides whether a tool call may touch a raw Crashlytics spill file.
+ * Decides whether a tool call may touch a raw Crashlytics spill file or the directory that holds it.
  * Never throws for a parsed hook input; the CLI treats any other input by the raw-text rule.
  */
 export function decideSpillAccess(hookInput) {
@@ -64,5 +94,5 @@ export function decideSpillAccess(hookInput) {
   if (toolName === 'Bash' && typeof toolInput?.command === 'string' && isSanctionedReaderCall(toolInput.command)) {
     return { deny: false };
   }
-  return opensSpill(toolName, toolInput) ? { deny: true, reason: denyReason() } : { deny: false };
+  return opensSpill(inspectedStrings(toolName, toolInput)) ? { deny: true, reason: denyReason() } : { deny: false };
 }

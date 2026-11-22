@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { realpathSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decideSpillAccess } from '../scripts/lib/spill-guard.js';
@@ -37,7 +37,7 @@ test('denies Bash that opens a spill file in any form', () => {
   assert.equal(call('Bash', { command: `cat '${SPILL}'` }).deny, true);
   assert.equal(call('Bash', { command: `sed -n 1,9p ${SPILL}` }).deny, true);
   assert.equal(call('Bash', { command: `cd /x/tool-results && cat ${OTHER_SPILL}` }).deny, true);
-  assert.equal(call('Bash', { command: 'cd /x/tool-results && cat *' }).deny, false, 'no crashlytics_ marker at all');
+  assert.equal(call('Bash', { command: 'cd /x/tool-results && cat *' }).deny, true, 'a wildcard under the directory');
   assert.equal(call('Bash', { command: 'cd /x/tool-results && cat *crashlytics_*' }).deny, true);
   assert.equal(call('Bash', { command: `${reader()}; cat '${SPILL}'` }).deny, true);
   assert.equal(call('Bash', { command: `${reader()} && echo` }).deny, true);
@@ -52,10 +52,87 @@ test('allows exactly one sanctioned reader call, with or without a window', () =
   assert.equal(call('Bash', { command: reader(' --offset=abc') }).deny, true);
 });
 
+test('accepts the two reader options in either order, each at most once', () => {
+  assert.equal(call('Bash', { command: reader(' --limit=300 --offset=250') }).deny, false);
+  assert.equal(call('Bash', { command: reader(' --offset=1 --limit=300') }).deny, false);
+  assert.equal(call('Bash', { command: reader(' --offset=1 --offset=2') }).deny, true);
+  assert.equal(call('Bash', { command: reader(' --limit=1 --limit=2') }).deny, true);
+  assert.equal(call('Bash', { command: reader(' --limit=1 --offset=2 --limit=3') }).deny, true);
+});
+
+test('accepts the literal plugin-root form that the skill prescribes, and nothing looser', () => {
+  const literal = (tail) => `node "\${CLAUDE_PLUGIN_ROOT}/scripts/read-spill.js" '${SPILL}'${tail}`;
+  assert.equal(call('Bash', { command: literal('') }).deny, false);
+  assert.equal(call('Bash', { command: literal(' --offset=1 --limit=300') }).deny, false);
+  assert.equal(call('Bash', { command: literal('; cat x') }).deny, true);
+  assert.equal(call('Bash', { command: `node "\${CLAUDE_PLUGIN_ROOT}x/scripts/read-spill.js" '${SPILL}'` }).deny, true);
+  assert.equal(call('Bash', { command: `node "\${HOME}/scripts/read-spill.js" '${SPILL}'` }).deny, true);
+});
+
+test('every reader command that SKILL.md shows is allowed', () => {
+  const skill = readFileSync(join(root, 'skills', 'rca', 'SKILL.md'), 'utf8');
+  const commands = skill.match(/node "\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/read-spill\.js" '<spill-file>'[^`\n]*/g) ?? [];
+  assert.ok(commands.length >= 2, 'the skill shows the command in its rule and in its Commands block');
+  for (const shown of commands) {
+    const command = shown.replace('<spill-file>', SPILL).replaceAll('<n>', '251');
+    assert.equal(call('Bash', { command }).deny, false, command);
+  }
+});
+
 test('rejects a reader command that expands or runs another script', () => {
   const evil = `node "$(cat '${SPILL}')/scripts/read-spill.js" '${SPILL}'`;
   assert.equal(call('Bash', { command: evil }).deny, true);
   assert.equal(call('Bash', { command: `node "/tmp/evil/scripts/read-spill.js" '${SPILL}'` }).deny, true);
+});
+
+test('denies the directory itself and wildcards under it, for every guarded tool', () => {
+  const dir = '/s/tool-results';
+  assert.equal(call('Bash', { command: `grep -rE x ${dir}` }).deny, true);
+  assert.equal(call('Bash', { command: `grep -rE x ${dir}/` }).deny, true);
+  assert.equal(call('Bash', { command: `cat ${dir}/mcp-*` }).deny, true);
+  assert.equal(call('Bash', { command: `cat ${dir}/mcp-{a,b}.txt` }).deny, true);
+  assert.equal(call('Bash', { command: `ls ${dir}/.` }).deny, true);
+  assert.equal(call('Grep', { pattern: 'ip', path: `${dir}/` }).deny, true);
+  assert.equal(call('Grep', { pattern: 'ip', path: dir }).deny, true);
+  assert.equal(call('Glob', { pattern: `${dir}/mcp-?irebase*` }).deny, true);
+  assert.equal(call('Read', { file_path: dir }).deny, true);
+});
+
+test('denies tool_input strings that name the directory and the marker only jointly', () => {
+  assert.equal(call('Grep', { pattern: 'ip', path: '/s/tool-results', glob: '*crashlytics_*' }).deny, true);
+  assert.equal(call('Bash', { command: "grep -r ip ~/.claude/projects --include='*crashlytics_*' -e tool-results" }).deny, true);
+  assert.equal(call('Grep', { pattern: 'crashlytics_', path: '/s/tool-results-notes' }).deny, true);
+  assert.equal(call('Grep', { pattern: 'crashlytics_', path: '/repo/src' }).deny, false);
+});
+
+test('allows a concrete non-Crashlytics file under tool-results', () => {
+  assert.equal(call('Read', { file_path: '/s/tool-results/bash-123.txt' }).deny, false);
+  assert.equal(call('Bash', { command: 'cat /s/tool-results/bash-123.txt' }).deny, false);
+});
+
+test('Write and Edit are judged by their path, not by their content', () => {
+  const content = `see ${SPILL} and tool-results/ and *crashlytics_*`;
+  assert.equal(call('Write', { file_path: '/x/notes.md', content }).deny, false);
+  assert.equal(call('Edit', { file_path: '/x/notes.md', old_string: SPILL, new_string: content }).deny, false);
+  assert.equal(call('Write', { file_path: SPILL, content: 'x' }).deny, true);
+  assert.equal(call('Edit', { file_path: '/s/tool-results/', old_string: 'a', new_string: 'b' }).deny, true);
+});
+
+test('matching is linear: 1 MB of pathological text decides in under a second', () => {
+  const inputs = [
+    'tool-results/'.repeat(Math.ceil(1_000_000 / 13)),
+    `/x/tool-results/${'a'.repeat(1_000_000)}`,
+    Array.from({ length: 125_000 }, (_, i) => `tool-results/${i}`).join(' '),
+    Array.from({ length: 1_000_000 }, (_, i) => String.fromCharCode(33 + ((i * 7919) % 90))).join('').replace(/["'`;|&<>()=]/g, 'x'),
+    `node "${'/scripts/read-spill.js'.repeat(45_000)}`,
+  ];
+  for (const text of inputs) {
+    for (const tool of ['Read', 'Bash']) {
+      const started = performance.now();
+      call(tool, { file_path: text, command: text });
+      assert.ok(performance.now() - started < 1000, `${tool} took ${performance.now() - started} ms`);
+    }
+  }
 });
 
 test('allows everything else', () => {

@@ -65,19 +65,23 @@ function parseJsonContainer(text) {
 const isTextBlock = (block) => block !== null && typeof block === 'object' && block.type === 'text' && typeof block.text === 'string';
 
 // A spill of an MCP result is a content array; its text is YAML, so line paging works on the text, not on one JSON line.
-function renderJson(value) {
+function joinTextBlocks(value) {
   const blocks = Array.isArray(value) ? value : value?.content;
-  if (Array.isArray(blocks) && blocks.length > 0 && blocks.every(isTextBlock)) return blocks.map((block) => block.text).join('\n');
-  return JSON.stringify(value, null, 2);
+  if (!Array.isArray(blocks) || blocks.length === 0 || !blocks.every(isTextBlock)) return null;
+  return blocks.map((block) => block.text).join('\n');
 }
+
+const renderJson = (value) => joinTextBlocks(value) ?? JSON.stringify(value, null, 2);
 
 /** Redacts the whole text, JSON-aware like the hook and under its time budget. Rejects on any failure. */
 export async function redactSpillText(text, { redact = redactInWorker, budgetMs = hookBudgetMs() } = {}) {
   const parsed = parseJsonContainer(text);
   const input = parsed ?? text;
   const { value, count } = await redactWithinBudget(input, { redact, budgetMs });
-  if (count === 0) return text;
-  return parsed === undefined ? value : renderJson(value);
+  if (parsed === undefined) return count === 0 ? text : value;
+  // The same view whether or not anything was masked, so a window does not change shape with the data.
+  if (count === 0) return joinTextBlocks(parsed) ?? text;
+  return renderJson(value);
 }
 
 function splitLines(text) {
@@ -86,14 +90,31 @@ function splitLines(text) {
   return lines;
 }
 
+export const MAX_WINDOW_CHARS = 60_000;
+
+// Stops before the row that would pass the cap; the first row is always shown, cut to the cap, so paging advances.
+function takeRows(lines, offset, last) {
+  const rows = [];
+  let size = 0;
+  for (let number = offset; number <= last; number++) {
+    const row = `${number}\t${lines[number - 1]}\n`;
+    if (rows.length === 0 && row.length > MAX_WINDOW_CHARS) {
+      return { rows: [`${row.slice(0, MAX_WINDOW_CHARS - 1)}\n`], last: number, truncated: true };
+    }
+    if (size + row.length > MAX_WINDOW_CHARS) return { rows, last: number - 1, truncated: true };
+    rows.push(row);
+    size += row.length;
+  }
+  return { rows, last, truncated: false };
+}
+
 /** `<lineNo>\t<line>` for the window, then the footer. */
 export function formatWindow(text, { offset, limit }) {
   const lines = splitLines(text);
   if (offset > lines.length) return `-- no lines at offset ${offset} of ${lines.length} --\n`;
-  const last = Math.min(lines.length, offset + limit - 1);
-  const rows = [];
-  for (let number = offset; number <= last; number++) rows.push(`${number}\t${lines[number - 1]}\n`);
-  return `${rows.join('')}-- lines ${offset}-${last} of ${lines.length} --\n`;
+  const { rows, last, truncated } = takeRows(lines, offset, Math.min(lines.length, offset + limit - 1));
+  const note = truncated ? ` (window truncated at ${MAX_WINDOW_CHARS} chars)` : '';
+  return `${rows.join('')}-- lines ${offset}-${last} of ${lines.length}${note} --\n`;
 }
 
 function fail(message, code) {

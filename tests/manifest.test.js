@@ -118,14 +118,14 @@ test("rca skill body runs each script in the pre-approved form and pins its key 
   assert.ok(text.split("\n").length < 300, "keep the rca skill under 300 lines");
   for (const name of RCA_SCRIPTS) {
     // Permission rules match the raw command text, so the body must use the frontmatter's exact quoted prefix.
-    const argument = name === "read-spill" ? "'<file>'" : "'<root>'";
+    const argument = name === "read-spill" ? "'<spill-file>'" : "'<root>'";
     assert.ok(body.includes(`node "\${CLAUDE_PLUGIN_ROOT}/scripts/${name}.js" ${argument}`), `body must run ${name}.js in the quoted form`);
   }
   for (const needle of [
     "`pageSize: 3` as the number 3",
     "**At most 3 events**",
     "A saved Crashlytics result is never opened",
-    "scripts/read-spill.js\" '<file>' --limit=300",
+    "scripts/read-spill.js\" '<spill-file>' --offset=1 --limit=300",
     "Investigating code and git history…",
     "Crashlytics output withheld (redaction failed). Re-run; if it persists, report a bug.",
     "<<'CRASHPILOT_REPORT_EOF'",
