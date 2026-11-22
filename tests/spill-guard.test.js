@@ -100,9 +100,59 @@ test('denies the directory itself and wildcards under it, for every guarded tool
 
 test('denies tool_input strings that name the directory and the marker only jointly', () => {
   assert.equal(call('Grep', { pattern: 'ip', path: '/s/tool-results', glob: '*crashlytics_*' }).deny, true);
-  assert.equal(call('Bash', { command: "grep -r ip ~/.claude/projects --include='*crashlytics_*' -e tool-results" }).deny, true);
+  assert.equal(call('Bash', { command: "grep -r ip ~/.claude/projects --include='*crashlytics_*'" }).deny, true);
   assert.equal(call('Grep', { pattern: 'crashlytics_', path: '/s/tool-results-notes' }).deny, true);
   assert.equal(call('Grep', { pattern: 'crashlytics_', path: '/repo/src' }).deny, false);
+});
+
+const bash = (command) => call('Bash', { command });
+
+test('denies every probe of the directory, in disguise or not', () => {
+  const probes = [
+    "grep -r ip ~/.claude/projects --include='*crashlytics_*'",
+    "find ~/.claude/projects -path '*tool-results*' -name 'mcp-*' -exec cat {} +",
+    'cat /s/tool-"results"/mcp-*',
+    "cat /s/tool-results/mcp-firebase-crash''lytics_list_events-1-a.txt",
+    'cat /s/tool-results/mcp-firebase-crash\\lytics_x.txt',
+    'cat /s/tool-results*/mcp-*',
+    'cat /s/tool-result?/mcp-*',
+    'cat {/s/tool-results,/y}/mcp-*',
+    'cat /s/tool-results/../tool-results/',
+    'ls /s/tool-results/x/..',
+    "find /s -name '*crashlytics_*'",
+    'cat /S/TOOL-RESULTS/MCP-FIREBASE-CRASHLYTICS_LIST_EVENTS-1-A.TXT',
+  ];
+  for (const command of probes) assert.equal(bash(command).deny, true, command);
+  assert.equal(call('Grep', { pattern: 'ip', path: '/s/tool-results/../tool-results/' }).deny, true);
+  assert.equal(call('Grep', { pattern: 'ip', path: '/s/tool-results/x/..' }).deny, true);
+  assert.equal(call('Read', { file_path: '/S/TOOL-RESULTS/MCP-FIREBASE-CRASHLYTICS_LIST_EVENTS-1-A.TXT' }).deny, true);
+  assert.equal(call('Glob', { pattern: '**/tool-results*/*' }).deny, true);
+  assert.equal(call('Glob', { pattern: '**/*crashlytics_*' }).deny, true);
+});
+
+test('still allows concrete single files, normal files and git', () => {
+  assert.equal(call('Read', { file_path: '/s/tool-results/bash-123.txt' }).deny, false);
+  assert.equal(bash('cat /s/tool-results/bash-123.txt').deny, false);
+  assert.equal(bash("cat '/s/tool-results/bash-123.txt'").deny, false);
+  assert.equal(bash('git log --oneline').deny, false);
+  assert.equal(bash("grep -rn 'TODO' src --include='*.kt'").deny, false);
+  assert.equal(call('Glob', { pattern: '**/*.kt' }).deny, false);
+});
+
+test('a path before the single file must not hold a wildcard or the stem', () => {
+  assert.equal(bash('cat /s/tool-resultsX/tool-results/f.txt').deny, true);
+  assert.equal(bash('cat /s/tool-results/a/b.txt').deny, true);
+  assert.equal(bash('cat /s/tool-results/').deny, true);
+  assert.equal(bash('cat /s/tool-results').deny, true);
+});
+
+test('collecting strings never throws, even for 300k values or 10k nesting', () => {
+  const wide = Array.from({ length: 300_000 }, (_, i) => `v${i}`);
+  assert.equal(call('Read', { values: wide }).deny, false);
+  assert.equal(call('Read', { values: [...wide, SPILL] }).deny, true);
+  let deep = SPILL;
+  for (let i = 0; i < 10_000; i++) deep = { next: deep };
+  assert.equal(call('Read', deep).deny, true);
 });
 
 test('allows a concrete non-Crashlytics file under tool-results', () => {
@@ -145,7 +195,7 @@ test('allows everything else', () => {
 test('the deny reason names the reader and the plugin root', () => {
   const { reason } = call('Read', { file_path: SPILL });
   assert.ok(reason.startsWith('CrashPilot: this file holds unredacted Crashlytics output. Do not open it. Read it only with: node "'));
-  assert.ok(reason.endsWith(`/scripts/read-spill.js" '<file>' [--offset=N] [--limit=N]`));
+  assert.ok(reason.endsWith(`/scripts/read-spill.js" '<spill-file>' [--offset=N] [--limit=N]`));
   assert.ok(reason.includes(`"${realpathSync(root)}/scripts/read-spill.js"`));
 });
 

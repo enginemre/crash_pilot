@@ -2,17 +2,20 @@ import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 // Claude Code saves an oversize tool result raw under `<session>/tool-results/`; a hook cannot change that file.
-// The saved names are `mcp-<server>-crashlytics_<tool>-<digits>-<rand>.txt`. Matching is case-sensitive and linear:
-// every string is split once into shell-ish tokens, and each token is checked with indexOf and one-pass regexes.
+// The saved names are `mcp-<server>-crashlytics_<tool>-<digits>-<rand>.txt`. Matching is linear: every string gets one
+// normalised copy (lower case, no quotes or backslashes, so `tool-"results"` and `crash''lytics` cannot hide a stem),
+// is split once into tokens, and each token is checked with indexOf and one-pass regexes.
 const GUARDED_TOOLS = new Set(['Read', 'Grep', 'Glob', 'NotebookRead', 'Edit', 'Write', 'Bash']);
 // Write and Edit carry file content; only the path says what they touch.
 const PATH_ONLY_TOOLS = new Set(['Edit', 'Write']);
-const TOKEN_SEPARATORS = /[\s"'`;|&<>()=]+/;
-const SPILL_DIR = 'tool-results';
+const QUOTES_AND_BACKSLASHES = /["'\\]/g;
+const TOKEN_SEPARATORS = /[\s;|&<>()=`]+/;
+const DIR_STEM = 'tool-result';
 const SPILL_DIR_SLASH = 'tool-results/';
+const NAME_STEM = 'crashlytic';
 const SPILL_MARKER = 'crashlytics_';
-const GLOB_CHARS = /[*?[{]/;
-const DIRECTORY_ONLY = /^[./]*$/;
+const GLOB_CHARS = /[*?[\]{}]/;
+const DOT_COMPONENT = /^\.{1,2}$/;
 // The double-quoted root excludes `$`, a backtick and a backslash (they expand inside double quotes) unless it is the
 // literal plugin-root variable that the shell expands. Options are checked separately: each at most once, any order.
 const READER_CALL = /^node "(\$\{CLAUDE_PLUGIN_ROOT\}|[^"\n$`\\]*)\/scripts\/read-spill\.js" '[^'\n]+'((?: --(?:offset|limit)=\d+){0,2})$/;
@@ -21,23 +24,31 @@ const LITERAL_ROOT = '${CLAUDE_PLUGIN_ROOT}';
 const pluginRoot = () => fileURLToPath(new URL('../..', import.meta.url)).replace(/\/$/, '');
 
 export function denyReason() {
-  return `CrashPilot: this file holds unredacted Crashlytics output. Do not open it. Read it only with: node "${pluginRoot()}/scripts/read-spill.js" '<file>' [--offset=N] [--limit=N]`;
+  return `CrashPilot: this file holds unredacted Crashlytics output. Do not open it. Read it only with: node "${pluginRoot()}/scripts/read-spill.js" '<spill-file>' [--offset=N] [--limit=N]`;
 }
 
+// Iterative, and pushes one value at a time: a spread of a huge array would overflow the call stack.
 function collectStrings(root) {
   const strings = [];
   const pending = [root];
   while (pending.length > 0) {
     const value = pending.pop();
-    if (typeof value === 'string') strings.push(value);
-    else if (value !== null && typeof value === 'object') pending.push(...Object.values(value));
+    if (typeof value === 'string') {
+      strings.push(value);
+    } else if (value !== null && typeof value === 'object') {
+      for (const child of Object.values(value)) pending.push(child);
+    }
   }
   return strings;
 }
 
+const normalise = (text) => text.toLowerCase().replace(QUOTES_AND_BACKSLASHES, '');
+
 function inspectedStrings(toolName, toolInput) {
-  if (!PATH_ONLY_TOOLS.has(toolName)) return collectStrings(toolInput);
-  return typeof toolInput?.file_path === 'string' ? [toolInput.file_path] : [];
+  const strings = PATH_ONLY_TOOLS.has(toolName)
+    ? [toolInput?.file_path].filter((value) => typeof value === 'string')
+    : collectStrings(toolInput);
+  return strings.map(normalise);
 }
 
 function realPathOrNull(path) {
@@ -65,23 +76,37 @@ function isSanctionedReaderCall(command) {
   return match !== null && hasUniqueOptions(match[2]) && isOwnReader(match[1]);
 }
 
-// A token that names a spill file, the directory itself, or a wildcard under it.
-function namesSpillOrDirectory(token) {
-  if (token.endsWith(SPILL_DIR)) return true;
+// Rule a: a spill path.
+function isSpillPath(token) {
   const at = token.indexOf(SPILL_DIR_SLASH);
-  if (at < 0) return false;
-  const rest = token.slice(at + SPILL_DIR_SLASH.length);
-  return DIRECTORY_ONLY.test(rest) || GLOB_CHARS.test(rest) || rest.includes(SPILL_MARKER);
+  return at >= 0 && token.indexOf(SPILL_MARKER, at + SPILL_DIR_SLASH.length) >= 0;
 }
 
-// `grep -r x /s/tool-results --include='*crashlytics_*'` splits the two markers over several strings.
-function mentionsBothMarkers(strings) {
-  return strings.some((text) => text.includes(SPILL_DIR)) && strings.some((text) => text.includes(SPILL_MARKER));
+// The only token with the directory stem that is allowed: `<prefix>/tool-results/<one plain component>`.
+function isConcreteSingleFile(token) {
+  const at = token.indexOf(SPILL_DIR_SLASH);
+  if (at < 0 || token.indexOf(SPILL_DIR_SLASH, at + 1) >= 0) return false;
+  const before = token.slice(0, at);
+  const name = token.slice(at + SPILL_DIR_SLASH.length);
+  if (before.includes(DIR_STEM) || GLOB_CHARS.test(before)) return false;
+  if (name === '' || name.includes('/') || DOT_COMPONENT.test(name)) return false;
+  return !GLOB_CHARS.test(name) && !name.includes(NAME_STEM);
+}
+
+// Rule c: any other use of the directory stem. Rule d: the Crashlytics stem next to a wildcard.
+function isRiskyToken(token) {
+  if (token.includes(DIR_STEM) && !isConcreteSingleFile(token)) return true;
+  return token.includes(NAME_STEM) && GLOB_CHARS.test(token);
+}
+
+// Rule b: `grep -r x ~/.claude/projects --include=*crashlytics_*` splits the stems over several strings.
+function mentionsBothStems(strings) {
+  return strings.some((text) => text.includes(DIR_STEM)) && strings.some((text) => text.includes(NAME_STEM));
 }
 
 function opensSpill(strings) {
-  if (mentionsBothMarkers(strings)) return true;
-  return strings.some((text) => text.split(TOKEN_SEPARATORS).some(namesSpillOrDirectory));
+  if (mentionsBothStems(strings)) return true;
+  return strings.some((text) => text.split(TOKEN_SEPARATORS).some((token) => isSpillPath(token) || isRiskyToken(token)));
 }
 
 /**

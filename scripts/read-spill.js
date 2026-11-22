@@ -7,7 +7,7 @@ import { readCapped } from './lib/read-capped.js';
 import { hookBudgetMs, redactInWorker, redactWithinBudget } from './lib/redact-budget.js';
 
 const PREFIX = 'crashpilot-read-spill:';
-const USAGE = `${PREFIX} usage: read-spill.js '<file>' [--offset=N] [--limit=N]`;
+const USAGE = `${PREFIX} usage: read-spill.js '<spill-file>' [--offset=N] [--limit=N]`;
 const REFUSED = `${PREFIX} not a Crashlytics spill file: expected a regular file named mcp-*crashlytics_*.txt or .json inside a tool-results directory`;
 const UNREADABLE = `${PREFIX} cannot read the file`;
 export const WITHHELD =
@@ -21,7 +21,7 @@ const OPTION = /^--(offset|limit)=(\d+)$/;
 
 class UsageError extends Error {}
 
-/** Parses `<file> [--offset=N] [--limit=N]`; a limit above the maximum is clamped. */
+/** Parses `<spill-file> [--offset=N] [--limit=N]`; a limit above the maximum is clamped. */
 export function parseArgs(args) {
   const [file, ...options] = args;
   if (!file || file.startsWith('--')) throw new UsageError();
