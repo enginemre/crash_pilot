@@ -22,7 +22,8 @@ The `fix` skill prints its screens and asks its questions with this template. Th
 | Gate 2 | Apply this patch to `<files>`? | translated | `Apply patch` / `Cancel` |
 | Gate 2, dirty target | `<file>` has uncommitted changes; the patch goes on top of them. Apply this patch to `<files>`? | translated | `Apply patch` / `Cancel` |
 | Failure | <reason>. What next? | translated | `Retry` / `Revert` / `Keep changes` |
-| Failure, after one `Retry` | <reason>. What next? | translated | `Revert` / `Keep changes` |
+| Gate 2, unknown target state | `<file>`: could not check for uncommitted changes. Apply this patch to `<files>`? | translated | `Apply patch` / `Cancel` |
+| Failure, after one `Retry`, a refused patch-file snapshot or a partial patch | <reason>. What next? | translated | `Revert` / `Keep changes` |
 | Failure, suite after green | <reason>. What next? | translated | `Keep changes` / `Revert` / `Retry` (`Retry` only when not used yet) |
 | Gate 2 cancelled | Patch not applied. What next? | translated | `Revert` / `Keep changes` |
 | Suite, after green | Run the whole `<module>` unit test task? | translated | `Run suite` / `Skip` |
@@ -33,9 +34,14 @@ The `fix` skill prints its screens and asks its questions with this template. Th
 | Result end | Not committed. Review with `git diff`. | translated | — |
 | RCA-only end | No files changed. | translated | — |
 | RCA-only end, after a not-red | Test file removed; no other files changed. | translated | — |
+| Revert failed | Revert failed for <paths>; the snapshot is kept in `.crashpilot/snapshots/<safe-id>/`. | translated | — |
+| Status failed | Status unavailable (<stderr line>); the snapshot is kept in `.crashpilot/snapshots/<safe-id>/`. | translated | — |
+| Plan refused | Fix plan refused: <reason>. Nothing written. | translated | — |
+| Path not chosen | No path chosen. Nothing written. | translated | — |
+| Test snapshot failed | Snapshot failed (<stderr line>). Nothing written. | translated | — |
 
 - `<files>`: the patched paths, comma-separated, each in backticks.
-- Dirty target: one sentence per dirty file (`dirty: true` in the `fix-snapshot.js save` output), in path order, before the Gate 2 question.
+- Dirty target: one sentence per dirty file (`dirty: true` in the `fix-snapshot.js save` output), in path order, before the Gate 2 question. `dirty: null` (no git, or git could not run) gives the unknown-target-state sentence instead.
 - `<reason>`: one sentence with no final period, from the table below.
 - `Retry` is offered once per run. After one `Retry`, the failure question has no `Retry`.
 - After a suite failure the regression test is green and the patch works, so `Keep changes` comes first. `Retry` there reruns the suite command, not the test command.
@@ -53,6 +59,9 @@ Failure reasons:
 | `red` after the patch | The test still fails after the patch |
 | Suite failed | The `<module>` unit test task failed; the regression test was green |
 | Suite timed out | The `<module>` unit test task timed out; the regression test was green |
+| Gradle run denied at its permission prompt | The test command was not approved |
+| An Edit denied or failed after Gate 2 | The patch was not fully applied |
+| `fix-snapshot.js save` of the patch files refused | The patch target could not be snapshotted (<stderr line>) |
 
 ## Dry-run screen
 
@@ -179,13 +188,14 @@ The second line depends on the cause:
 | `test-verdict.js` exit 1 | Verdict: none (<its stderr line>) |
 | Suite failed | Suite: `<module>:<testTask>` failed; regression test green |
 | Suite timed out | Suite: `<module>:<testTask>` timed out after 10 minutes; regression test green |
+| Gradle denied, Edit denied or failed, patch-file snapshot refused | Verdict: none (<reason>) |
 
 For a suite failure, the "Gradle:" line names the failing classes.
 
 Then the failure question.
 
-- `Revert`: run `fix-snapshot.js restore`, then print "Reverted: restored <paths>; removed <paths>." When `failed` is not empty, print "Revert failed for <paths>; the snapshot is kept in `.crashpilot/snapshots/<safe-id>/`." instead.
-- `Keep changes`: print the "Files touched so far" table from `fix-snapshot.js status`, then "Not committed. Review with `git diff`.".
+- `Revert`: run `fix-snapshot.js restore`, then print "Reverted: restored <paths>; removed <paths>." When `restore` exits non-zero or `failed` is not empty, print "Revert failed for <paths>; the snapshot is kept in `.crashpilot/snapshots/<safe-id>/`." instead. The same holds for every other `restore` (after a not-red, after a denied test Write).
+- `Keep changes`: print the "Files touched so far" table from `fix-snapshot.js status`, then "Not committed. Review with `git diff`.". When `status` exits non-zero, print "Status unavailable (<stderr line>); the snapshot is kept in `.crashpilot/snapshots/<safe-id>/`." in place of the table.
 
 ## RCA-only screen
 

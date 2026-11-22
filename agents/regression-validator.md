@@ -97,7 +97,7 @@ Did `<file>` change after the shipped build?
      git -C '<repo>' log -s --format=%h -n 1 '<to>..HEAD' -- '<file>'
      ```
      Non-zero exit: gap `drift check failed: <reason>`. No output: `changed: false`, `commit: null`. A hash: `changed: true`, `commit` is its first 7 hex characters.
-  5. `git -C '<repo>' show --no-ext-diff --no-textconv '<to>:<file>'`, and take line `<L>`, the crashing statement at the shipped build. Non-zero exit: `headLine: null` and the gap `drift check failed: <reason>`; `changed` keeps its step 4 value. Read line `<L>` of `<file>` in the working tree. The two differ (after trimming whitespace) while `changed` is `false`: the gap `working tree differs from the shipped build at line <L>` (uncommitted edits).
+  5. `git -C '<repo>' show --no-ext-diff --no-textconv '<to>:<file>'`, and take line `<L>`, the crashing statement at the shipped build. Non-zero exit: `headLine: null` and the gap `drift check failed: <reason>`; `changed` keeps its step 4 value; skip the rest of this step and the headLine search. Read line `<L>` of `<file>` in the working tree. The two differ (after trimming whitespace) while `changed` is `false`: the gap `working tree differs from the shipped build at line <L>` (uncommitted edits).
 - **headLine**, when `changed` is `true` or the two lines differ: Grep the mapped function's name in the working-tree `<file>`, read that function, and look for the statement from step 5.
   - Exactly one match: `headLine` is its line number.
   - No match: `headLine: null` and the gap `crashing line not found in the current <file>; the crash may already be fixed`. When the current code can no longer throw `expectedFailure` on the crash path, `reproducible` is `false` with that reason.

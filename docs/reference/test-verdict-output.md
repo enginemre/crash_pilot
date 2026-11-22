@@ -18,7 +18,7 @@ tags: [fix, android, gradle, junit, schema, json]
 | `moduleDir` | Gradle module directory relative to `root`, such as `app` or `feature/cart`. Matches `^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$`, at most 300 characters, and no `..` segment. `.` is the root module. |
 | `testTask` | Gradle test task name matching `^test[A-Za-z0-9]*$`, such as `testDebugUnitTest`. The `:app:` project prefix is not part of it. |
 | `testClass` | Fully qualified Java class name: dot-separated identifiers (`[A-Za-z_$][A-Za-z0-9_$]*`), at most 300 characters. |
-| `--after=<relpath>` | Required. A marker file relative to `root`: not absolute, no `..` segment, no backslash, not a symlink that leaves `root`. Its mtime is the freshness bar. The caller touches it before the Gradle run. |
+| `--after=<relpath>` | Required. A marker file relative to `root`: not absolute, no `..` segment, no backslash, not a symlink that leaves `root`. Its mtime is the freshness bar. `/crashpilot:fix` passes the file it just wrote: the new test file for the red run, the last patched file for the green run. |
 | `--expect=<exception>` | Optional, 1 to 200 characters. The exception the crash produced: a fully qualified type, a simple name, or text that appears in the failure message or body. |
 
 ## Result-file location

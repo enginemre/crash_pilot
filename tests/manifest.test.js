@@ -439,11 +439,43 @@ test("fix skill pins its entry stops, agent and red rules", () => {
     "the crash line changed since the shipped build and could not be found at HEAD",
     "no polling, no wakeup, no second Agent call",
     "Work silently",
-    "Never auto-pick",
     "No red, no patch",
+    // A patch target the snapshot refused could be edited with nothing to revert it to.
+    "The patch target could not be snapshotted (<stderr line>)",
+    "No Gate 2 without a successful patch-file snapshot",
+    "could not check for uncommitted changes",
+    "Revert failed for",
+    "`None of these`",
   ]) {
     assert.ok(body.includes(needle), `fix skill must mention ${needle}`);
   }
+  assert.match(body, /never auto-pick/i);
+});
+
+test("fix template is the single source of the fix skill's reasons and stop texts", () => {
+  const template = readFixReference("fix-template.md");
+  for (const needle of [
+    "The test command was not approved",
+    "The patch was not fully applied",
+    "The patch target could not be snapshotted (<stderr line>)",
+    "Fix plan refused: <reason>. Nothing written.",
+    "No path chosen. Nothing written.",
+    "Snapshot failed (<stderr line>). Nothing written.",
+    "could not check for uncommitted changes",
+  ]) {
+    assert.ok(template.includes(needle), `fix-template.md must hold ${needle}`);
+  }
+});
+
+test("fix inputs: the saved report's boundary rows are parseable and the verdict marker is never touched", () => {
+  // The fix skill takes `<to>` from the toVersion release-boundary row of the saved report.
+  const rcaTemplate = readFixReference("rca-template.md");
+  assert.ok(rcaTemplate.includes("`boundary <hash>`"), "rca-template.md must fix the boundary row result format");
+  assert.ok(rcaTemplate.includes("`boundary unknown`"));
+  const verdictDoc = readFileSync(new URL("../docs/reference/test-verdict-output.md", import.meta.url), "utf8");
+  assert.doesNotMatch(verdictDoc, /touches it/, "the caller never touches the --after marker");
+  const agent = readFileSync(new URL("regression-validator.md", agentsDir), "utf8");
+  assert.ok(agent.includes("skip the rest of this step"), "a failed git show ends the headLine search");
 });
 
 test("fix skill runs each script in the pre-approved quoted form, with the three snapshot forms", () => {
