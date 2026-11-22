@@ -373,6 +373,35 @@ test('a property the schema does not declare is rejected, and arguments must be 
   assert.equal(invalidText(list), 'Invalid arguments: arguments must be object');
 });
 
+test('an argument named like an Object.prototype member is not allowed, not silently accepted', () => {
+  const args = { ...VALID_ARGS.crashlytics_get_issue, constructor: 1 };
+  assert.equal(invalidText(exchange([callTool(1, 'crashlytics_get_issue', args)])[0]), 'Invalid arguments: constructor is not allowed');
+  const nested = { appId: APP_ID, filter: { toString: 'x' } };
+  assert.equal(invalidText(exchange([callTool(2, 'crashlytics_list_events', nested)], fixturesEnv)[0]), 'Invalid arguments: filter.toString is not allowed');
+});
+
+test('make-manual-config rejects --malformed together with --oversize', (t) => {
+  assert.equal(makeConfig(t, ['--fixtures', rcaFixtures, '--malformed', '--oversize']).run.status, 2);
+});
+
+test('make-manual-config --oversize expects a spill read or a guard denial and mentions the NOTE line', (t) => {
+  const { run } = makeConfig(t, ['--fixtures', rcaFixtures, '--oversize']);
+  assert.match(run.stdout, /at least 1 spill read or guard denial/);
+  assert.match(run.stdout, /NOTE/);
+});
+
+test('the real-model prompts of make-manual-config and hook.e2e share the synthetic ids from one module', (t) => {
+  const ids = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'e2e', 'synthetic-ids.js'), 'utf8');
+  assert.ok(ids.includes(APP_ID) && ids.includes(ISSUE_ID));
+  const { run } = makeConfig(t, []);
+  assert.ok(run.stdout.includes(APP_ID) && run.stdout.includes(ISSUE_ID));
+  for (const file of ['hook.e2e.js', 'make-manual-config.js']) {
+    const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'e2e', file), 'utf8');
+    assert.match(source, /from '\.\/synthetic-ids\.js'/, file);
+    assert.ok(!source.includes(APP_ID), `${file} must not repeat the id`);
+  }
+});
+
 test('a valid call of every tool returns its fixture text and no error flag', () => {
   const replies = exchange(Object.keys(FILE_OF).map((name, i) => callTool(i + 1, name)), fixturesEnv);
   Object.values(FILE_OF).forEach((file, i) => {

@@ -65,7 +65,7 @@ function joinPath(path, key) {
 }
 
 function firstUndeclaredField(schema, value, path) {
-  const key = Object.keys(value).find((name) => !(name in schema.properties));
+  const key = Object.keys(value).find((name) => !Object.hasOwn(schema.properties, name));
   return key === undefined ? undefined : `${joinPath(path, SAFE_FIELD.test(key) ? key : 'an unknown field')} is not allowed`;
 }
 

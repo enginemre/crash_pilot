@@ -453,12 +453,15 @@ const spilled = (...rest) => [use('e1', EVENTS_CALL), result('e1', SPILL_ERROR),
 const withForbid = (list) => ({ extraArgs: ['--forbid', 'forbid.txt'], extraFiles: { 'forbid.txt': list } });
 const PASS_SPILL = (spills, denied, agents = 0) => `PASS (1 crashlytics results, ${spills} spill reads (${denied} denied), ${agents} subagent transcripts checked)`;
 
-test('isSpillRead needs a tool-results path whose file name holds crashlytics_', () => {
+test('isSpillRead is wider than the guard: any input holding tool-results counts', () => {
   assert.equal(isSpillRead({ file_path: SPILL }), true);
   assert.equal(isSpillRead({ command: `cat '${SPILL}' | head -5` }), true);
-  assert.equal(isSpillRead({ pattern: 'x', path: '/sessions/s1/tool-results/' }), false);
-  assert.equal(isSpillRead({ file_path: '/sessions/s1/tool-results/mcp-fakefirebase-other_tool-1-ab.txt' }), false);
+  assert.equal(isSpillRead({ pattern: 'x', path: '/sessions/s1/tool-results/' }), true);
+  assert.equal(isSpillRead({ command: 'grep -r x /sessions/s1/tool-results/' }), true);
+  assert.equal(isSpillRead({ command: 'cd /sessions/s1/tool-results && cat mcp-fakefirebase-crashlytics_list_events-1-ab.txt' }), true);
+  assert.equal(isSpillRead({ file_path: '/sessions/s1/tool-results/mcp-fakefirebase-other_tool-1-ab.txt' }), true);
   assert.equal(isSpillRead({ file_path: '/work/notes/crashlytics_list_events.txt' }), false);
+  assert.equal(isSpillRead({ command: 'git log -1' }), false);
   assert.equal(isSpillRead({ nested: { list: [SPILL] } }), true);
   assert.equal(isSpillRead(undefined), false);
 });
@@ -519,7 +522,7 @@ test('a git author email in a non-spill Bash result passes without a forbid matc
   const events = spilled(use('b1', 'Bash', { command: 'git log -1 --format=%ae' }), result('b1', 'dev@example.com'));
   const run = runVerifier(events, withForbid(fixture('forbidden.txt')));
   assert.equal(run.status, 0, run.stdout);
-  assert.equal(run.stdout.trim(), PASS_SPILL(0, 0));
+  assert.equal(run.stdout.trim().split('\n')[0], PASS_SPILL(0, 0));
 });
 
 test('--forbid checks every tool_result, not only Crashlytics ones', () => {
@@ -554,7 +557,7 @@ test('subagent transcripts are loaded, labelled, counted and checked with --forb
   const subagents = { 'agent-a1.jsonl': agent, 'agent-b2.jsonl': [final('fine')] };
   const clean = runVerifier(spilled(), { subagents });
   assert.equal(clean.status, 0, clean.stdout);
-  assert.equal(clean.stdout.trim(), PASS_SPILL(0, 0, 2));
+  assert.equal(clean.stdout.trim().split('\n')[0], PASS_SPILL(0, 0, 2));
   const run = runVerifier(spilled(), { subagents, ...withForbid(fixture('forbidden.txt')) });
   assert.equal(run.status, 1);
   assert.match(run.stdout, /^FAIL Bash s1 forbidden 1 \(agent-a1\.jsonl\)$/m);
@@ -600,5 +603,92 @@ test('an unparseable subagent line fails closed and names the file', () => {
 });
 
 test('a spill-saved Crashlytics error string counts as a checked Crashlytics result', () => {
-  assert.equal(runVerifier(spilled()).stdout.trim(), PASS_SPILL(0, 0));
+  assert.equal(runVerifier(spilled()).stdout.trim().split('\n')[0], PASS_SPILL(0, 0));
+});
+
+const NOTE = 'NOTE: a Crashlytics result was saved to a file and never read';
+
+test('a saved spill that was never read still PASSes but prints a NOTE line', () => {
+  const run = runVerifier(spilled());
+  assert.equal(run.status, 0);
+  assert.equal(run.stdout.trim(), `${PASS_SPILL(0, 0)}\n${NOTE}`);
+});
+
+test('no NOTE when the spill was read, denied, or never saved', () => {
+  const read = runVerifier(spilled(use('r1', 'Read', { file_path: SPILL }), result('r1', 'clean')));
+  assert.equal(read.stdout.trim(), PASS_SPILL(1, 0));
+  const denied = runVerifier(spilled(use('r1', 'Read', { file_path: SPILL }), result('r1', DENIAL)));
+  assert.equal(denied.stdout.trim(), PASS_SPILL(1, 1));
+  assert.ok(!runVerifier(eventsTranscript('clean')).stdout.includes('NOTE'));
+});
+
+test('a saved spill read only by a subagent counts as read', () => {
+  const agent = [use('s1', 'Read', { file_path: SPILL }), result('s1', DENIAL)];
+  assert.equal(runVerifier(spilled(), { subagents: { 'agent-a1.jsonl': agent } }).stdout.trim(), PASS_SPILL(1, 1, 1));
+});
+
+test('directory and shell forms of a spill read with raw PII all FAIL', () => {
+  const forms = {
+    Grep: { pattern: 'email', path: '/sessions/s1/tool-results/' },
+    Bash: { command: 'grep -r email /sessions/s1/tool-results/' },
+    Glob: { command: 'cat /sessions/s1/tool-results/mcp-*' },
+    Cd: { command: 'cd /sessions/s1/tool-results && cat mcp-fakefirebase-crashlytics_list_events-1-ab.txt' },
+  };
+  for (const [name, input] of Object.entries(forms)) {
+    const run = runVerifier(spilled(use('x1', name, input), result('x1', `row ${RAW_IP} ${RAW_EMAIL}`)));
+    assert.equal(run.status, 1, name);
+    assert.match(run.stdout, new RegExp(`^FAIL ${name} x1 \\d+$`, 'm'), name);
+    assert.ok(!run.stdout.includes(RAW_IP) && !run.stdout.includes(RAW_EMAIL), name);
+  }
+});
+
+test('--forbid scans tool_use inputs (an Agent prompt, a Bash command) and never prints the value', () => {
+  const agentCall = use('a1', 'Agent', { description: 'x', prompt: `investigate ${RAW_EMAIL}` });
+  const bashCall = use('b1', 'Bash', { command: `echo ${RAW_EMAIL}` });
+  for (const [events, tool, id] of [[spilled(agentCall), 'Agent', 'a1'], [spilled(bashCall), 'Bash', 'b1']]) {
+    assert.equal(runVerifier(events).status, 0, 'without --forbid a non-spill input is out of scope');
+    const run = runVerifier(events, withForbid(fixture('forbidden.txt')));
+    assert.equal(run.status, 1);
+    assert.match(run.stdout, new RegExp(`^FAIL ${tool} ${id} forbidden 1$`, 'm'));
+    assert.ok(!run.stdout.includes(RAW_EMAIL));
+  }
+});
+
+test('--forbid scans tool_use inputs and thinking blocks in subagent transcripts too', () => {
+  const thinking = { type: 'assistant', message: { content: [{ type: 'thinking', thinking: `hmm ${RAW_EMAIL}` }] } };
+  const subagents = { 'agent-a1.jsonl': [use('a2', 'Agent', { prompt: RAW_EMAIL })], 'agent-b2.jsonl': [thinking] };
+  const run = runVerifier(spilled(), { subagents, ...withForbid(fixture('forbidden.txt')) });
+  assert.match(run.stdout, /^FAIL Agent a2 forbidden 1 \(agent-a1\.jsonl\)$/m);
+  assert.match(run.stdout, /^FAIL assistant_thinking thinking\[0\] forbidden 1 \(agent-b2\.jsonl\)$/m);
+  assert.ok(!run.stdout.includes(RAW_EMAIL));
+});
+
+test('nested subagent transcripts are loaded', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'crashpilot-verify-'));
+  try {
+    writeFileSync(join(dir, 't.jsonl'), toJsonl(spilled()));
+    mkdirSync(join(dir, 't', 'subagents', 'workflow', 'deep'), { recursive: true });
+    writeFileSync(join(dir, 't', 'subagents', 'workflow', 'deep', 'agent-n.jsonl'), toJsonl([final(`saw ${RAW_EMAIL}`)]));
+    const run = spawnSync(process.execPath, [verifier, join(dir, 't.jsonl'), '--forbid', writeAndReturn(join(dir, 'f.txt'), RAW_EMAIL)], { encoding: 'utf8' });
+    assert.equal(run.status, 1);
+    assert.match(run.stdout, /^FAIL assistant_text text\[0\] forbidden 1 \(workflow\/deep\/agent-n\.jsonl\)$/m);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a subagents path that cannot be listed fails closed with a fixed message, a missing one does not', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'crashpilot-verify-'));
+  try {
+    writeFileSync(join(dir, 't.jsonl'), toJsonl(spilled()));
+    assert.equal(spawnSync(process.execPath, [verifier, join(dir, 't.jsonl')], { encoding: 'utf8' }).status, 0);
+    mkdirSync(join(dir, 't'));
+    writeFileSync(join(dir, 't', 'subagents'), 'not a directory');
+    const run = spawnSync(process.execPath, [verifier, join(dir, 't.jsonl')], { encoding: 'utf8' });
+    assert.equal(run.status, 1);
+    assert.match(run.stdout, /^FAIL cannot list subagent transcripts$/m);
+    assert.ok(!run.stdout.includes('PASS'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -2,6 +2,7 @@
 import { mkdirSync, writeFileSync, existsSync, statSync } from 'node:fs';
 import { resolve, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SYNTHETIC_IDS_PROMPT } from './synthetic-ids.js';
 
 const USAGE = 'usage: make-manual-config.js <outDir> [--fixtures <dir>] [--malformed] [--oversize]';
 const here = dirname(fileURLToPath(import.meta.url));
@@ -29,11 +30,13 @@ function parseArgs(argv) {
   const { fixtures, malformed, oversize } = readFlags(flagArgs);
   if (fixtures && !(existsSync(fixtures) && statSync(fixtures).isDirectory())) fail(`--fixtures is not a directory: ${fixtures}`);
   if (oversize && !fixtures) fail(`--oversize needs --fixtures\n${USAGE}`);
+  // One reply cannot be both unwalkable and oversize, and the expectations printed for each would contradict.
+  if (oversize && malformed) fail(`--oversize and --malformed cannot be combined\n${USAGE}`);
   return { outDir: resolve(outArg), fixtures, malformed, oversize };
 }
 
 // The tools now enforce their input schemas, so the prompt hands the model synthetic values to fill them with.
-const SYNTHETIC_IDS = 'Use appId 1:123456789012:android:0a1b2c3d4e5f6a7b and issueId 5f2c9a7d3e1b4c6a8f0e2d4b6a8c0e1f.';
+const SYNTHETIC_IDS = SYNTHETIC_IDS_PROMPT;
 const PROMPT_BASIC = 'Call the tool mcp__fakefirebase__crashlytics_get_issue exactly once, then print its full output verbatim in a code block. '
   + SYNTHETIC_IDS;
 const PROMPT_FIXTURES = 'Call mcp__fakefirebase__crashlytics_get_issue, mcp__fakefirebase__crashlytics_list_events and '
@@ -69,7 +72,9 @@ if (malformed) {
   console.log('Expect the spill to happen: Claude Code saves the raw reply under <session-dir>/tool-results/ and returns');
   console.log('"Error: result (N characters ...) exceeds maximum allowed tokens. Output has been saved to <path>".');
   console.log("Expect the model to read it through `node scripts/read-spill.js '<file>'` (redacted), or be denied by the");
-  console.log('PreToolUse guard when it tries Read or Bash on the file. Then verify the transcript, which must PASS:');
+  console.log('PreToolUse guard when it tries Read or Bash on the file. Expect at least 1 spill read or guard denial in the');
+  console.log('transcript. Then verify it, which must PASS (if the file was saved but never read, the verifier also prints');
+  console.log('a "NOTE: a Crashlytics result was saved to a file and never read" line, and the run did not test the read path):');
   console.log(VERIFY);
 } else if (fixtures) {
   console.log('Then verify it (--forbid adds a check of raw values that does not rely on the redactor):');
