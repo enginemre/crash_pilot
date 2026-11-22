@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeCatalogEntries, parseFlavorDimensions, parseProductFlavors, removeDebugBlocks } from '../scripts/lib/gradle-text.js';
+import { assertLinearTime } from './helpers/linear-time.js';
 
 test('brace matching ignores braces inside string literals (flavors)', () => {
   const text = `productFlavors {
@@ -36,27 +37,16 @@ test('named("debug") and getByName("debug").apply are debug blocks', () => {
   assert.equal(removeDebugBlocks(kts).trim(), 'named("release") { x }');
 });
 
-function bestOf(runs, work) {
-  return Math.min(...Array.from({ length: runs }, () => {
-    const started = process.hrtime.bigint();
-    work();
-    return Number(process.hrtime.bigint() - started);
-  }));
-}
-
 test('removing debug blocks scales linearly with the input size', () => {
-  const small = 'debug { a }\n'.repeat(20000);
-  const large = 'debug { a }\n'.repeat(80000);
-  assert.equal(removeDebugBlocks(large).trim(), '');
-  const ratio = bestOf(3, () => removeDebugBlocks(large)) / bestOf(3, () => removeDebugBlocks(small));
-  assert.ok(ratio < 9, `4x input took ${ratio.toFixed(1)}x`);
+  const makeInput = (count) => 'debug { a }\n'.repeat(count);
+  assert.equal(removeDebugBlocks(makeInput(80000)).trim(), '');
+  assertLinearTime({ label: 'debug blocks', size: 80_000, makeInput, run: removeDebugBlocks });
 });
 
 test('unclosed flavorDimensions parentheses stay linear and do not throw', () => {
-  const text = 'flavorDimensions("a"\n'.repeat(40000);
-  const started = Date.now();
-  assert.deepEqual(parseFlavorDimensions(text), ['a']);
-  assert.ok(Date.now() - started < 1500, `took ${Date.now() - started} ms`);
+  const makeInput = (count) => 'flavorDimensions("a"\n'.repeat(count);
+  assert.deepEqual(parseFlavorDimensions(makeInput(40000)), ['a']);
+  assertLinearTime({ label: 'unclosed parentheses', size: 80_000, makeInput, run: parseFlavorDimensions });
 });
 
 test('flavorDimensions spread over several lines is parsed completely', () => {

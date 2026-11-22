@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decideSpillAccess } from '../scripts/lib/spill-guard.js';
+import { assertLinearTime } from './helpers/linear-time.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const guardCli = join(root, 'scripts', 'spill-guard.js');
@@ -203,19 +204,18 @@ test('Write and Edit are judged by their path, not by their content', () => {
   assert.equal(call('Edit', { file_path: '/s/tool-results/', old_string: 'a', new_string: 'b' }).deny, true);
 });
 
-test('matching is linear: 1 MB of pathological text decides in under a second', () => {
-  const inputs = [
-    'tool-results/'.repeat(Math.ceil(1_000_000 / 13)),
-    `/x/tool-results/${'a'.repeat(1_000_000)}`,
-    Array.from({ length: 125_000 }, (_, i) => `tool-results/${i}`).join(' '),
-    Array.from({ length: 1_000_000 }, (_, i) => String.fromCharCode(33 + ((i * 7919) % 90))).join('').replace(/["'`;|&<>()=]/g, 'x'),
-    `node "${'/scripts/read-spill.js'.repeat(45_000)}`,
+test('matching is linear on pathological text up to 2 MB', () => {
+  const shapes = [
+    ['directory run', (n) => 'tool-results/'.repeat(Math.ceil(n / 13))],
+    ['long name', (n) => `/x/tool-results/${'a'.repeat(n)}`],
+    ['many paths', (n) => Array.from({ length: Math.ceil(n / 8) }, (_, i) => `tool-results/${i}`).join(' ')],
+    ['mixed characters', (n) => Array.from({ length: n }, (_, i) => String.fromCharCode(33 + ((i * 7919) % 90))).join('').replace(/["'`;|&<>()=]/g, 'x')],
+    ['reader prefix', (n) => `node "${'/scripts/read-spill.js'.repeat(Math.ceil(n / 22))}`],
   ];
-  for (const text of inputs) {
+  for (const [label, makeInput] of shapes) {
     for (const tool of ['Read', 'Bash']) {
-      const started = performance.now();
-      call(tool, { file_path: text, command: text });
-      assert.ok(performance.now() - started < 1000, `${tool} took ${performance.now() - started} ms`);
+      const run = (text) => call(tool, { file_path: text, command: text });
+      assertLinearTime({ label: `${tool} ${label}`, size: 512_000, makeInput, run });
     }
   }
 });
@@ -341,17 +341,13 @@ test('denies a save header with the wrong argument count or an empty argument', 
   assert.equal(bash(saveCall({ header: saveHeader(savePath, `'${DELIMITER}'`, `'/demo/repo' ''`) })).deny, true);
 });
 
-test('a 1 MB save body or header decides in under a second', () => {
-  const inputs = [
-    saveCall({ body: `${'x'.repeat(100)}\n`.repeat(10_000) }),
-    saveCall({ body: `${CONSOLE_URL}\n`.repeat(8_000) }),
-    `node "${'/scripts/save-report.js'.repeat(45_000)}\n${DELIMITER}`,
+test('a save body or header up to 4 MB decides in linear time', () => {
+  const shapes = [
+    ['plain body', (n) => saveCall({ body: `${'x'.repeat(100)}\n`.repeat(Math.ceil(n / 101)) })],
+    ['URL body', (n) => saveCall({ body: `${CONSOLE_URL}\n`.repeat(Math.ceil(n / (CONSOLE_URL.length + 1))) })],
+    ['script prefix', (n) => `node "${'/scripts/save-report.js'.repeat(Math.ceil(n / 23))}\n${DELIMITER}`],
   ];
-  for (const command of inputs) {
-    const started = performance.now();
-    bash(command);
-    assert.ok(performance.now() - started < 1000, `took ${performance.now() - started} ms`);
-  }
+  for (const [label, makeInput] of shapes) assertLinearTime({ label, size: 1_000_000, makeInput, run: bash });
 });
 
 test('every save command that SKILL.md shows is allowed', () => {
