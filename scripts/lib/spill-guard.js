@@ -15,6 +15,8 @@ const SPILL_DIR_SLASH = 'tool-results/';
 const NAME_STEM = 'crashlytic';
 const SPILL_MARKER = 'crashlytics_';
 const GLOB_CHARS = /[*?[\]{}]/;
+// A spill file is `.txt` or `.json`, so a glob that ends in one concrete source or build file name cannot open one.
+const CONCRETE_SOURCE_NAME = /^[^*?[\]{}]+\.(?:kt|java|kts|gradle|xml|toml)$/;
 const DOT_COMPONENT = /^\.{1,2}$/;
 // The double-quoted root excludes `$`, a backtick and a backslash (they expand inside double quotes) unless it is the
 // literal plugin-root variable that the shell expands. Options are checked separately: each at most once, any order.
@@ -48,11 +50,17 @@ function collectStrings(root) {
 
 const normalise = (text) => text.toLowerCase().replace(QUOTES_AND_BACKSLASHES, '');
 
+// Grep's `pattern` is a content regex, not a path: `crashlytics.*log` searches code and opens no file.
+const isGrepPattern = (toolName, toolInput) => toolName === 'Grep' && typeof toolInput?.pattern === 'string';
+
+// Returns { paths, contentPatterns }: contentPatterns skip only the Crashlytics-wildcard rule.
 function inspectedStrings(toolName, toolInput) {
-  const strings = PATH_ONLY_TOOLS.has(toolName)
-    ? [toolInput?.file_path].filter((value) => typeof value === 'string')
-    : collectStrings(toolInput);
-  return strings.map(normalise);
+  if (PATH_ONLY_TOOLS.has(toolName)) {
+    return { paths: [toolInput?.file_path].filter((value) => typeof value === 'string').map(normalise), contentPatterns: [] };
+  }
+  if (!isGrepPattern(toolName, toolInput)) return { paths: collectStrings(toolInput).map(normalise), contentPatterns: [] };
+  const { pattern, ...rest } = toolInput;
+  return { paths: collectStrings(rest).map(normalise), contentPatterns: [normalise(pattern)] };
 }
 
 function realPathOrNull(path) {
@@ -102,7 +110,7 @@ function sanctionedSaveHeader(command) {
 // The body is data (save-report redacts it again), so only the header goes through the rules.
 function isSanctionedSaveCall(command) {
   const header = sanctionedSaveHeader(command);
-  return header !== null && !opensSpill([normalise(header)]);
+  return header !== null && !opensSpill({ paths: [normalise(header)], contentPatterns: [] });
 }
 
 const isSanctionedCall = (command) => isSanctionedReaderCall(command) || isSanctionedSaveCall(command);
@@ -124,20 +132,29 @@ function isConcreteSingleFile(token) {
   return !GLOB_CHARS.test(name) && !name.includes(NAME_STEM);
 }
 
-// Rule c: any other use of the directory stem. Rule d: the Crashlytics stem next to a wildcard.
-function isRiskyToken(token) {
-  if (token.includes(DIR_STEM) && !isConcreteSingleFile(token)) return true;
-  return token.includes(NAME_STEM) && GLOB_CHARS.test(token);
+// Rule c: any other use of the directory stem.
+const isDirectoryProbe = (token) => token.includes(DIR_STEM) && !isConcreteSingleFile(token);
+
+const lastComponent = (token) => token.slice(token.lastIndexOf('/') + 1);
+
+// Rule d: the Crashlytics stem next to a wildcard, unless the glob ends in one concrete source file name.
+function isCrashlyticsWildcard(token) {
+  if (!token.includes(NAME_STEM) || !GLOB_CHARS.test(token)) return false;
+  return !CONCRETE_SOURCE_NAME.test(lastComponent(token));
 }
 
-// Rule b: `grep -r x ~/.claude/projects --include=*crashlytics_*` splits the stems over several strings.
-function mentionsBothStems(strings) {
-  return strings.some((text) => text.includes(DIR_STEM)) && strings.some((text) => text.includes(NAME_STEM));
+// Rule b: `grep -r x ~/.claude/projects --include=*crashlytics_*` splits the names over several strings. It keys on
+// the spill marker, not the stem, so a project or session path such as `-Users-x-crashlytics-demo` does not trip it.
+function mentionsDirAndMarker(strings) {
+  return strings.some((text) => text.includes(DIR_STEM)) && strings.some((text) => text.includes(SPILL_MARKER));
 }
 
-function opensSpill(strings) {
-  if (mentionsBothStems(strings)) return true;
-  return strings.some((text) => text.split(TOKEN_SEPARATORS).some((token) => isSpillPath(token) || isRiskyToken(token)));
+const anyToken = (strings, isRisky) => strings.some((text) => text.split(TOKEN_SEPARATORS).some(isRisky));
+
+function opensSpill({ paths, contentPatterns }) {
+  if (mentionsDirAndMarker([...paths, ...contentPatterns])) return true;
+  if (anyToken(paths, (token) => isSpillPath(token) || isDirectoryProbe(token) || isCrashlyticsWildcard(token))) return true;
+  return anyToken(contentPatterns, (token) => isSpillPath(token) || isDirectoryProbe(token));
 }
 
 /**
