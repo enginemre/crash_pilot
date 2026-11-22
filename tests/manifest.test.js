@@ -248,6 +248,15 @@ test("range gap is defined once in git-forensics and reused by the skill, agent 
   }
 });
 
+test("a failed fromVersion boundary run is not a Low-cap boundary failure", () => {
+  const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+  const phrase = "a locate failure or a failed `toVersion` boundary run (`git forensics unavailable`)";
+  for (const [name, text] of [["rca skill", readRcaSkill()], ["crash-investigator.md", investigatorText()], ["rca-template.md", read("references/rca-template.md")]]) {
+    assert.ok(text.includes(phrase), `${name} must limit the Low cap to a locate failure or a failed toVersion run`);
+    assert.doesNotMatch(text, /a locate or boundary failure/, `${name} must not call any boundary failure Low`);
+  }
+});
+
 test("README lists fix and says what it writes", () => {
   const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
   assert.ok(readme.includes("`/crashpilot:fix <issue-id or Console URL> [--dry-run]`"));

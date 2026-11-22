@@ -36,9 +36,9 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/release-boundary.js" <repo> "<toVersion>"
 
 - `<to>` = `boundary.commit` of the `<toVersion>` run. Line numbers, blame and `git show '<to>:<file>'` use this revision, not the working tree, which may have drifted.
 - The `<fromVersion>` run is a second run of the script for `<fromVersion>`. When `<fromVersion>` and `<toVersion>` share the name part, it is the `<toVersion>` run. The skill passes it; run it only when the skill did not.
-- A failed `<fromVersion>` run (non-zero exit) does not stop forensics. The gap is `first-seen boundary unavailable: <stderr line>`, and `<from>` and `<firstSeenBoundary>` are unknown: take the unbounded rows of the table below, as for a `<fromVersion>` run with a null `boundary`. Skip the not-an-ancestor check and the after-first-seen rule, which need `<firstSeenBoundary>`.
 - `<firstSeenBoundary>` = `boundary.commit` of the `<fromVersion>` run: the build where the crash was first seen. It equals `<to>` when the name parts match.
 - `<from>` = `previous.commit` of the `<fromVersion>` run: the release before the first-seen build. Unknown when that run's `boundary` or `previous.commit` is null.
+- A failed `<fromVersion>` run (non-zero exit) does not stop forensics. The gap is `first-seen boundary unavailable: <stderr line>`, and `<from>` and `<firstSeenBoundary>` are unknown: take the unbounded rows of the table below, as for a `<fromVersion>` run with a null `boundary`. Skip the not-an-ancestor check and the after-first-seen rule, which need `<firstSeenBoundary>`.
 - Candidates lie between the previous release and the first-seen build, so `<range>` ends at `<firstSeenBoundary>`, not at `<to>`. `<range>` and `<cap>` depend on both runs' `boundary.source` and on `<from>`:
 
 | Case | `<range>` | `<cap>` | Label |
@@ -50,7 +50,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/release-boundary.js" <repo> "<toVersion>"
 
 `<previous>` is the `<fromVersion>` run's `previous.version`; versions in a label are name parts (`4.11.0`).
 
-- **Range gap.** Any of `approximate range (version-literal boundary)`, `range unbounded`, `boundary unknown`, `first-seen boundary unavailable`. A range gap caps Confidence at Medium. The skill, the agent and `rca-template.md` use this exact list. `first-seen boundary unavailable` always comes with `range unbounded` (its range is the unbounded row), so a label never needs it.
+- **Range gap.** Any of `approximate range (version-literal boundary)`, `range unbounded`, `boundary unknown`, `first-seen boundary unavailable`. A range gap caps Confidence at Medium. The skill, the agent and `rca-template.md` use this exact list. `first-seen boundary unavailable` always comes with `range unbounded` or `boundary unknown` (the unbounded row, or no range at all when the `toVersion` boundary is null), so a label never needs it.
 
 - **After first seen.** Only in the exact row, and only when `<firstSeenBoundary>` differs from `<to>`: the commits in `<firstSeenBoundary>..<to>` shipped after the crash was first seen. Step 2 always lists them, and step 5 scores them −2 unless `<signals>` holds `SIGNAL_REGRESSED`. The other rows have no after-first-seen rule.
 - **Not an ancestor.** Before that rule, run `git rev-list -n 1 <to>..<firstSeenBoundary>`. Any output means the first-seen build is not an ancestor of `<to>` (a release branch, for example), so the ranges do not nest: use `<from>..<to>` as `<range>` with no after-first-seen rule, label it "tag range `<previous>`..`<toVersion>`", and add the gap `first-seen build is not an ancestor of the sampled build; range ends at the sampled build`.
