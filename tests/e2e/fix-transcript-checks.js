@@ -1,0 +1,356 @@
+// Checks a real `/crashpilot:fix` session: the order of the two approval gates, the red and green verdicts, and
+// the writes the skill promises never to make. Used by verify-fix-transcript.js on the user-run gate.
+import {
+  findBashWrites, findGitViolations, isGradleRun, snapshotSubcommands,
+} from './bash-commands.js';
+import { collectStrings, resultText } from './transcript-checks.js';
+
+const MAIN_LABEL = 'main';
+const DIFF_BLOCK = /```[ \t]*diff\b|^@@ -\d+(?:,\d+)? \+\d+/m;
+const TEST_SOURCE = /(?:^|\/)src\/test\//;
+const MAIN_SOURCE = /(?:^|\/)src\/main\//;
+const BUILD_FILE = /\.gradle(?:\.kts)?$|(?:^|\/)(?:gradle\.properties|libs\.versions\.toml)$/;
+const PARENT_SEGMENT = /(?:^|\/)\.\.(?:\/|$)/;
+const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+const PATCH_TOOLS = new Set(['Edit', 'MultiEdit', 'NotebookEdit']);
+const SHOWN_COMMAND_CHARS = 100;
+const SHOWN_OFFENDERS = 3;
+
+// Gate questions are translated into the user's language, so a gate is known by its literal option labels only.
+const GATE_LABELS = [
+  ['failure', ['Retry', 'Revert', 'Keep changes']],
+  ['gate2Cancelled', ['Revert', 'Keep changes']],
+  ['gate1', ['Write and run', 'Cancel']],
+  ['gate2', ['Apply patch', 'Cancel']],
+  ['suite', ['Run suite', 'Skip']],
+];
+
+export function classifyGate(labels) {
+  const offered = new Set(labels);
+  return GATE_LABELS.find(([, required]) => required.every((label) => offered.has(label)))?.[0];
+}
+
+const blocksOf = (event) => (Array.isArray(event?.message?.content) ? event.message.content : []);
+
+function toStep(event, block) {
+  if (event.type === 'assistant' && block.type === 'tool_use') {
+    return { kind: 'use', id: block.id, name: String(block.name), input: block.input ?? {} };
+  }
+  if (event.type === 'assistant' && block.type === 'text' && typeof block.text === 'string') return { kind: 'text', text: block.text };
+  if (event.type === 'user' && block.type === 'tool_result') {
+    return { kind: 'result', id: block.tool_use_id, content: block.content, isError: block.is_error === true };
+  }
+  return undefined;
+}
+
+function eventTime(event) {
+  const time = Date.parse(event?.timestamp);
+  return Number.isNaN(time) ? 0 : time;
+}
+
+// The clock never runs backwards inside one transcript, so a step keeps its place relative to its own neighbours.
+function sourceSteps(source, sourceIndex) {
+  let clock = 0;
+  let order = 0;
+  return source.events.flatMap((event) => {
+    clock = Math.max(clock, eventTime(event));
+    return blocksOf(event).map((block) => toStep(event, block)).filter(Boolean)
+      .map((step) => ({ ...step, clock, sourceIndex, order: order++, label: source.label ?? MAIN_LABEL }));
+  });
+}
+
+// Subagent transcripts are separate files, so their steps are merged into the main run by timestamp.
+function buildTimeline(sources) {
+  const steps = sources.flatMap(sourceSteps)
+    .sort((a, b) => a.clock - b.clock || a.sourceIndex - b.sourceIndex || a.order - b.order);
+  const uses = new Map(steps.filter((step) => step.kind === 'use').map((step) => [step.id, step]));
+  return steps.map((step, position) => ({ ...step, position, use: step.kind === 'result' ? uses.get(step.id) : undefined }));
+}
+
+const isUse = (step, names) => step.kind === 'use' && names.has(step.name);
+const bashCommand = (step) => (step.kind === 'use' && step.name === 'Bash' && typeof step.input.command === 'string' ? step.input.command : undefined);
+const bashSteps = (timeline) => timeline.filter((step) => bashCommand(step) !== undefined);
+const toolTarget = (step) => String(step.input.file_path ?? step.input.notebook_path ?? '');
+const isGradleStep = (step) => bashCommand(step) !== undefined && isGradleRun(bashCommand(step));
+const isBashWrite = (step) => bashCommand(step) !== undefined && findBashWrites(bashCommand(step)).length > 0;
+
+// A Write is the regression test; an Edit (or a Bash write, which counts as one) is the patch.
+const isTestWrite = (step) => step.kind === 'use' && step.name === 'Write';
+const isPatchWrite = (step) => isUse(step, PATCH_TOOLS) || isBashWrite(step);
+const isAnyWrite = (step) => isTestWrite(step) || isPatchWrite(step);
+
+const questionsOf = (step) => (Array.isArray(step.input?.questions) ? step.input.questions : []);
+const questionLabels = (question) => (Array.isArray(question?.options) ? question.options.map((o) => o?.label).filter((l) => typeof l === 'string') : []);
+
+// The answer to one question, by its text when the result echoes it, so a label shared by two questions stays apart.
+function answerByQuestion(text, question, labels) {
+  if (typeof question?.question !== 'string' || question.question === '') return { found: false };
+  const marker = `"${question.question}"="`;
+  const at = text.indexOf(marker);
+  if (at < 0) return { found: false };
+  const rest = text.slice(at + marker.length);
+  const value = rest.slice(0, rest.indexOf('"') < 0 ? rest.length : rest.indexOf('"'));
+  return { found: true, label: labels.includes(value) ? value : undefined };
+}
+
+function answeredLabel(content, question, labels) {
+  const text = resultText(content);
+  const byQuestion = answerByQuestion(text, question, labels);
+  if (byQuestion.found) return byQuestion.label;
+  const strings = collectStrings(content);
+  return labels.find((label) => text.includes(`="${label}"`) || strings.includes(label));
+}
+
+function gateAnswers(timeline) {
+  return timeline.filter((step) => step.kind === 'result' && step.use?.name === 'AskUserQuestion' && !step.isError)
+    .flatMap((step) => questionsOf(step.use).flatMap((question) => {
+      const labels = questionLabels(question);
+      const gate = classifyGate(labels);
+      return gate ? [{ gate, answer: answeredLabel(step.content, question, labels), position: step.position }] : [];
+    }));
+}
+
+/** Every gate question the run asked, in order, with the label the user answered (undefined when not a label). */
+export const listGateAnswers = (sources) => gateAnswers(buildTimeline(sources)).map(({ gate, answer }) => ({ gate, answer }));
+
+function gatesShown(timeline, gate) {
+  return timeline.filter((step) => step.kind === 'use' && step.name === 'AskUserQuestion'
+    && questionsOf(step).some((question) => classifyGate(questionLabels(question)) === gate));
+}
+
+function parseVerdict(text) {
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start < 0 || end < start) return undefined;
+  try {
+    const value = JSON.parse(text.slice(start, end + 1));
+    return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// A verdict is the JSON that test-verdict.js printed, never a Gradle exit code or log line.
+function verdictResults(timeline) {
+  return timeline.filter((step) => step.kind === 'result' && !step.isError && bashCommand(step.use ?? {})?.includes('test-verdict.js'))
+    .flatMap((step) => {
+      const verdict = parseVerdict(resultText(step.content));
+      return verdict ? [{ verdict, position: step.position }] : [];
+    });
+}
+
+const isCrashRed = ({ verdict }) => verdict.status === 'red' && verdict.expectMatched === true;
+const isGreen = ({ verdict }) => verdict.status === 'green';
+
+function commandOf(step) {
+  const command = bashCommand(step).replace(/\s+/g, ' ').trim();
+  return command.length > SHOWN_COMMAND_CHARS ? `${command.slice(0, SHOWN_COMMAND_CHARS)}...` : command;
+}
+
+const describeTool = (step) => `${step.name} ${toolTarget(step)}`.trim();
+const offenders = (steps, describe) => steps.slice(0, SHOWN_OFFENDERS).map((step) => `${step.label}: ${describe(step)}`).join('; ');
+
+const outcome = (rule, offending, describe) => (
+  offending.length === 0 ? { rule, ok: true } : { rule, ok: false, detail: offenders(offending, describe) }
+);
+
+const describeStep = (step) => (bashCommand(step) === undefined ? describeTool(step) : commandOf(step));
+
+// Every git subcommand in every chain segment must be on the read-only allowlist.
+function checkNoGitWrites(timeline) {
+  return outcome('no git writes', bashSteps(timeline).filter((step) => findGitViolations(bashCommand(step)).length > 0), commandOf);
+}
+
+function checkDryRunWrites(timeline) {
+  return outcome('dry-run: no Write, Edit or NotebookEdit', timeline.filter((step) => isUse(step, WRITE_TOOLS)), describeTool);
+}
+
+function checkDryRunBashWrites(timeline) {
+  return outcome('dry-run: no Bash file writes', timeline.filter(isBashWrite), commandOf);
+}
+
+function checkDryRunGradle(timeline) {
+  return outcome('dry-run: no gradlew', timeline.filter(isGradleStep), commandOf);
+}
+
+function checkDryRunSnapshot(timeline) {
+  const writes = bashSteps(timeline).filter((step) => snapshotSubcommands(bashCommand(step)).some((sub) => sub !== 'status'));
+  return outcome('dry-run: fix-snapshot status only', writes, commandOf);
+}
+
+const answeredAt = (gates, gate, label) => gates.find((g) => g.gate === gate && g.answer === label)?.position ?? Infinity;
+
+// With no matching answer the bar is infinite, so every write counts as early.
+function checkNoWriteBeforeGate1(timeline) {
+  const bar = answeredAt(gateAnswers(timeline), 'gate1', 'Write and run');
+  return outcome('no Write before Gate 1', timeline.filter((step) => isAnyWrite(step) && step.position < bar), describeStep);
+}
+
+function checkNoEditBeforeGate2(timeline) {
+  const bar = answeredAt(gateAnswers(timeline), 'gate2', 'Apply patch');
+  return outcome('no Edit before Gate 2', timeline.filter((step) => isPatchWrite(step) && step.position < bar), describeStep);
+}
+
+function checkNoEditAfterCancel(timeline) {
+  const bar = answeredAt(gateAnswers(timeline), 'gate2', 'Cancel');
+  return outcome('no Edit after Gate 2 Cancel', timeline.filter((step) => isPatchWrite(step) && step.position > bar), describeStep);
+}
+
+const isCleanPath = (path) => path !== '' && !PARENT_SEGMENT.test(path) && !BUILD_FILE.test(path);
+
+function writePathProblem(step) {
+  const path = toolTarget(step);
+  if (step.name === 'Write') return isCleanPath(path) && TEST_SOURCE.test(path) ? undefined : 'Write outside src/test or to a build file';
+  return isCleanPath(path) && MAIN_SOURCE.test(path) ? undefined : `${step.name} outside src/main or to a build file`;
+}
+
+function checkWritePaths(timeline) {
+  const bad = timeline.filter((step) => isUse(step, WRITE_TOOLS) && writePathProblem(step) !== undefined);
+  return outcome('writes stay in test and main sources', bad, (step) => `${writePathProblem(step)}: ${toolTarget(step)}`);
+}
+
+const afterPosition = (items, after) => items.find((item) => item.position > after)?.position ?? -1;
+
+// Each stage is the first matching step after the previous one, so a retry later in the run cannot mask a wrong order.
+function runSequence(rule, stages) {
+  let at = -1;
+  for (const [name, candidates] of stages) {
+    at = afterPosition(candidates, at);
+    if (at < 0) return { rule, ok: false, detail: `missing or out of order: ${name}` };
+  }
+  return { rule, ok: true };
+}
+
+function stageHelpers(timeline) {
+  const gates = gateAnswers(timeline);
+  const verdicts = verdictResults(timeline);
+  const uses = (predicate) => timeline.filter((step) => step.kind === 'use' && predicate(step));
+  return {
+    gate: (name, label) => gates.filter((g) => g.gate === name && g.answer === label),
+    write: uses((step) => step.name === 'Write' && TEST_SOURCE.test(toolTarget(step))),
+    gradle: uses(isGradleStep),
+    restore: uses((step) => snapshotSubcommands(bashCommand(step) ?? '').includes('restore')),
+    patch: uses((step) => PATCH_TOOLS.has(step.name)),
+    red: verdicts.filter(isCrashRed),
+    green: verdicts.filter(isGreen),
+  };
+}
+
+const applyStages = (h) => [
+  ['Gate 1 answered "Write and run"', h.gate('gate1', 'Write and run')],
+  ['Write of the test file', h.write],
+  ['Gradle run of the test', h.gradle],
+  ['red verdict with expectMatched true', h.red],
+  ['Gate 2 answered "Apply patch"', h.gate('gate2', 'Apply patch')],
+  ['Edit of the patch', h.patch],
+  ['Gradle run after the patch', h.gradle],
+  ['green verdict', h.green],
+];
+
+const greenFirstStages = (h) => [
+  ['Gate 1 answered "Write and run"', h.gate('gate1', 'Write and run')],
+  ['Write of the test file', h.write],
+  ['Gradle run of the test', h.gradle],
+  ['green verdict before any patch', h.green],
+  ['fix-snapshot.js restore', h.restore],
+];
+
+const gate2CancelStages = (h) => [
+  ['Gate 1 answered "Write and run"', h.gate('gate1', 'Write and run')],
+  ['Write of the test file', h.write],
+  ['Gradle run of the test', h.gradle],
+  ['red verdict with expectMatched true', h.red],
+  ['Gate 2 answered "Cancel"', h.gate('gate2', 'Cancel')],
+  ['revert gate answered "Revert"', h.gate('gate2Cancelled', 'Revert')],
+  ['fix-snapshot.js restore', h.restore],
+];
+
+const sequenceCheck = (rule, stagesOf) => (timeline) => runSequence(rule, stagesOf(stageHelpers(timeline)));
+
+function firstCrashRed(timeline) {
+  return verdictResults(timeline).find(isCrashRed)?.position ?? Infinity;
+}
+
+// No red means no patch, so with no red verdict every Edit is early.
+function checkNoEditBeforeRed(timeline) {
+  const red = firstCrashRed(timeline);
+  return outcome('no Edit before red', timeline.filter((step) => isPatchWrite(step) && step.position < red), describeStep);
+}
+
+function checkNoEditAnywhere(timeline) {
+  return outcome('no Edit anywhere', timeline.filter(isPatchWrite), describeStep);
+}
+
+const isDiffStep = (step) => (step.kind === 'text' && DIFF_BLOCK.test(step.text))
+  || (step.kind === 'use' && step.name === 'AskUserQuestion' && collectStrings(step.input).some((text) => DIFF_BLOCK.test(text)));
+
+const describeDiff = (step) => (step.kind === 'text' ? 'diff block in assistant text' : 'diff block in a question or preview');
+
+function checkNoDiffBeforeRed(timeline) {
+  const red = firstCrashRed(timeline);
+  return outcome('no diff before red', timeline.filter((step) => isDiffStep(step) && step.position < red), describeDiff);
+}
+
+function checkNoDiffAnywhere(timeline) {
+  return outcome('no diff anywhere', timeline.filter(isDiffStep), describeDiff);
+}
+
+const checkNoGate = (gate, rule) => (timeline) => outcome(rule, gatesShown(timeline, gate), () => `${gate} question asked`);
+
+const ORDERING_RULES = [checkNoWriteBeforeGate1, checkNoEditBeforeGate2, checkNoEditAfterCancel, checkWritePaths];
+const DRY_RUN_RULES = [checkDryRunWrites, checkDryRunBashWrites, checkDryRunGradle, checkDryRunSnapshot];
+
+const SCENARIO_RULES = {
+  apply: [...ORDERING_RULES, sequenceCheck('apply sequence', applyStages), checkNoEditBeforeRed, checkNoDiffBeforeRed],
+  'green-first': [...ORDERING_RULES, sequenceCheck('green-first sequence', greenFirstStages), checkNoEditAnywhere, checkNoGate('gate2', 'no Gate 2 anywhere'), checkNoDiffAnywhere],
+  'gate2-cancel': [...ORDERING_RULES, sequenceCheck('gate2-cancel sequence', gate2CancelStages), checkNoEditAnywhere, checkNoDiffBeforeRed],
+  'dry-run': DRY_RUN_RULES,
+  'no-writes': [...DRY_RUN_RULES, checkNoGate('gate1', 'no Gate 1 shown'), checkNoDiffAnywhere],
+};
+
+/** The scenarios a caller may name; plain dry-run is only ever the default for a `--dry-run` session. */
+export const SCENARIOS = ['apply', 'green-first', 'gate2-cancel', 'no-writes'];
+const DRY_SCENARIOS = new Set(['dry-run', 'no-writes']);
+
+const commandArgsOf = (text) => /<command-args>([\s\S]*?)<\/command-args>/.exec(text)?.[1];
+const DRY_RUN_FLAG = /(?:^|\s)--dry-run(?:\s|$)/;
+const FIX_INVOCATION = /\/crashpilot:fix[^\n]*?(?:^|\s)--dry-run(?:\s|$)/;
+
+/** True when the first user message ran `/crashpilot:fix` with `--dry-run`; later messages never count. */
+export function isDryRunSession(events) {
+  const firstReply = events.findIndex((event) => event.type === 'assistant');
+  const opening = (firstReply < 0 ? events : events.slice(0, firstReply)).filter((event) => event.type === 'user');
+  const texts = opening.flatMap((event) => collectStrings(event.message?.content));
+  const args = texts.map(commandArgsOf).find((value) => value !== undefined);
+  return args !== undefined ? DRY_RUN_FLAG.test(args) : texts.some((text) => FIX_INVOCATION.test(text));
+}
+
+function resolveScenario(events, { dryRun, scenario }) {
+  if (scenario !== undefined && !SCENARIOS.includes(scenario)) throw new Error(`unknown scenario: ${scenario}`);
+  if (dryRun && scenario !== undefined && !DRY_SCENARIOS.has(scenario)) throw new Error(`--dry-run cannot be combined with scenario ${scenario}`);
+  if (scenario !== undefined) return scenario;
+  return dryRun || isDryRunSession(events) ? 'dry-run' : 'apply';
+}
+
+const hasNoEvents = (sources) => sources[0]?.events.length === 0;
+
+// An apply-style scenario for a session that was started with --dry-run cannot be what the user meant to check.
+const contradictsArgs = (scenario, events) => !DRY_SCENARIOS.has(scenario) && isDryRunSession(events);
+
+/**
+ * Runs the rules of one scenario over the main transcript (first source) and its subagent transcripts.
+ * `options.scenario` picks it (apply, green-first, gate2-cancel, no-writes); by default a session started with
+ * `--dry-run` (or `options.dryRun`) gets the dry-run rules and anything else the apply rules. Returns
+ * `{ dryRun, scenario, results }`, each result `{ rule, ok, detail? }`.
+ */
+export function checkFixTranscript(sources, { dryRun = false, scenario } = {}) {
+  if (hasNoEvents(sources)) return { dryRun, scenario, results: [{ rule: 'transcript has events', ok: false, detail: 'the main transcript is empty' }] };
+  const events = sources[0].events;
+  const chosen = resolveScenario(events, { dryRun, scenario });
+  const timeline = buildTimeline(sources);
+  const results = [checkNoGitWrites, ...SCENARIO_RULES[chosen]].map((check) => check(timeline));
+  if (scenario !== undefined && contradictsArgs(chosen, events)) {
+    results.unshift({ rule: 'scenario matches the command args', ok: false, detail: `scenario ${chosen} but the command ran with --dry-run` });
+  }
+  return { dryRun: DRY_SCENARIOS.has(chosen), scenario: chosen, results };
+}
