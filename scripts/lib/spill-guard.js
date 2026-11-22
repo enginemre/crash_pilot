@@ -20,6 +20,10 @@ const DOT_COMPONENT = /^\.{1,2}$/;
 // literal plugin-root variable that the shell expands. Options are checked separately: each at most once, any order.
 const READER_CALL = /^node "(\$\{CLAUDE_PLUGIN_ROOT\}|[^"\n$`\\]*)\/scripts\/read-spill\.js" '[^'\n]+'((?: --(?:offset|limit)=\d+){0,2})$/;
 const LITERAL_ROOT = '${CLAUDE_PLUGIN_ROOT}';
+// The save call is a heredoc: only the header line is a command, the body is data. The single-quoted delimiter keeps the
+// shell from expanding the body.
+const SAVE_DELIMITER = 'CRASHPILOT_REPORT_EOF';
+const SAVE_HEADER = /^node "(\$\{CLAUDE_PLUGIN_ROOT\}|[^"\n$`\\]*)\/scripts\/save-report\.js" '[^'\n]+' '[^'\n]+' <<'CRASHPILOT_REPORT_EOF'$/;
 
 const pluginRoot = () => fileURLToPath(new URL('../..', import.meta.url)).replace(/\/$/, '');
 
@@ -59,11 +63,11 @@ function realPathOrNull(path) {
   }
 }
 
-// A copy of the script elsewhere (written with Write) would not be bound by the reader's checks.
-function isOwnReader(root) {
+// A copy of the script elsewhere (written with Write) would not be bound by the script's own checks.
+function isOwnScript(root, scriptName) {
   if (root === LITERAL_ROOT) return true;
-  const own = realPathOrNull(`${pluginRoot()}/scripts/read-spill.js`);
-  return own !== null && realPathOrNull(`${root}/scripts/read-spill.js`) === own;
+  const own = realPathOrNull(`${pluginRoot()}/scripts/${scriptName}`);
+  return own !== null && realPathOrNull(`${root}/scripts/${scriptName}`) === own;
 }
 
 function hasUniqueOptions(optionText) {
@@ -73,8 +77,35 @@ function hasUniqueOptions(optionText) {
 
 function isSanctionedReaderCall(command) {
   const match = READER_CALL.exec(command);
-  return match !== null && hasUniqueOptions(match[2]) && isOwnReader(match[1]);
+  return match !== null && hasUniqueOptions(match[2]) && isOwnScript(match[1], 'read-spill.js');
 }
+
+// The first delimiter line must end the command (one trailing newline allowed): any later line would run as a command.
+function endsAtFirstDelimiter(afterHeader) {
+  const lines = afterHeader.split('\n');
+  const delimiterAt = lines.indexOf(SAVE_DELIMITER);
+  if (delimiterAt < 0) return false;
+  const tail = lines.slice(delimiterAt + 1);
+  return tail.length === 0 || (tail.length === 1 && tail[0] === '');
+}
+
+// Returns the header line of a sanctioned save call, or null when the command is anything else.
+function sanctionedSaveHeader(command) {
+  const headerEnd = command.indexOf('\n');
+  if (headerEnd < 0) return null;
+  const header = command.slice(0, headerEnd);
+  const match = SAVE_HEADER.exec(header);
+  if (match === null || !isOwnScript(match[1], 'save-report.js')) return null;
+  return endsAtFirstDelimiter(command.slice(headerEnd + 1)) ? header : null;
+}
+
+// The body is data (save-report redacts it again), so only the header goes through the rules.
+function isSanctionedSaveCall(command) {
+  const header = sanctionedSaveHeader(command);
+  return header !== null && !opensSpill([normalise(header)]);
+}
+
+const isSanctionedCall = (command) => isSanctionedReaderCall(command) || isSanctionedSaveCall(command);
 
 // Rule a: a spill path.
 function isSpillPath(token) {
@@ -116,7 +147,7 @@ function opensSpill(strings) {
 export function decideSpillAccess(hookInput) {
   const { tool_name: toolName, tool_input: toolInput } = hookInput;
   if (!GUARDED_TOOLS.has(toolName)) return { deny: false };
-  if (toolName === 'Bash' && typeof toolInput?.command === 'string' && isSanctionedReaderCall(toolInput.command)) {
+  if (toolName === 'Bash' && typeof toolInput?.command === 'string' && isSanctionedCall(toolInput.command)) {
     return { deny: false };
   }
   return opensSpill(inspectedStrings(toolName, toolInput)) ? { deny: true, reason: denyReason() } : { deny: false };

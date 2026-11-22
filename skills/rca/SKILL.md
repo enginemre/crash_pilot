@@ -11,7 +11,7 @@ Explain one Android Crashlytics issue: which frame, which file and line, which c
 
 Project root: the current working directory. Issue and app: from `$ARGUMENTS` (step 1).
 
-**Work silently. Output contract.** From your first tool call until the screen, every message holds tool calls only, with no text, including the message that carries a tool call. A status belongs in the Bash `description` or in the agent prompt's gaps. The one exception is the single line of step 7 when the investigator starts in the background. The first visible text of a run is one of:
+**Work silently. Output contract.** From your first tool call until the screen, every message holds tool calls only, with no text, including the message that carries a tool call. A status belongs in the Bash `description` or in the agent prompt's gaps. The one exception is the single line of step 7 when the investigator starts in the background. If Claude Code itself asks for a status mid-run (a "the user hasn't heard from you" reminder), answer with one short line of at most 10 words and no data from the crash, then continue; never more than one such line before the screen. The first visible text of a run is one of:
 - a stop ending: the exact text a step gives, and the run's only text; or
 - the screen (step 8), or the one line of step 7 followed, in a later turn, by the screen. After the screen come only step 9 (the Save dialog, then its result lines) and, later, answers to the user's follow-up questions.
 
@@ -182,7 +182,7 @@ Next: run /crashpilot:doctor to check the symbol upload, then rerun rca on an ev
 ## Step 9: Save
 
 After the screen (not after a stop ending, not after the obfuscated screen): one AskUserQuestion, "Save the full report to `.crashpilot/reports/<issueId>.md`?", options `Save` / `Don't save`.
-- `Don't save` or dismissed: write nothing, print nothing more.
+- `Don't save` or dismissed: write nothing. Print exactly one line in the user's language that means "Not saved." (English: `Not saved.`) and end the turn. An empty turn makes Claude Code nudge about "no visible output", and the model then asks the screen's Next question again.
 - Non-interactive: write nothing; the last line of the screen's message is "Not saved (no dialog in this run); rerun interactively to save the full report."
 - `Save`:
   1. Compose the full report from the saved-report template in `rca-template.md`, in the user's language: every event read (ID, time, version, device, OS), the frames with the chosen one marked, all `candidates`, the "Git commands run" table (your own `locate-frame.js` and `release-boundary.js` runs with their result, then each `commands` entry split at ` # ` into command and result; "not reported" when the key is missing), the full `timeline`, every gap under Limits. Paths as `<repo>`, never the absolute root. No raw values (Rule 6).
@@ -215,6 +215,7 @@ Answer from this run's findings, concisely. When the report was saved and the us
 | A `[file:…]` citation for a stale line or a file absent at the shipped build | Only the citations step 7 allows; Confidence Low |
 | Event or user counts in the header | Not in this version |
 | `Next: /crashpilot:fix …` | That command does not exist yet; name the blocker |
+| An empty turn after `Don't save` or a dismissed dialog | Print one line meaning "Not saved." (`Not saved.` in English) and end the turn; never re-ask the screen's Next question |
 | Writing the report with Write, `>`, `tee` or a temp file | Only the `save-report.js` heredoc, only after Save |
 | Editing `.crashpilot/.gitignore` or the project's `.gitignore` | Leave them; print the one-line warning when needed |
 | Running `release-boundary.js` with a version starting with `-`, or the full `4.12.0 (4120)` | The checked name part only |

@@ -199,6 +199,98 @@ test('the deny reason names the reader and the plugin root', () => {
   assert.ok(reason.includes(`"${realpathSync(root)}/scripts/read-spill.js"`));
 });
 
+const savePath = join(realpathSync(root), 'scripts', 'save-report.js');
+const DELIMITER = 'CRASHPILOT_REPORT_EOF';
+const CONSOLE_URL = 'https://console.firebase.google.com/project/demo-project/crashlytics/app/android:com.example.demo/issues/abc123?time=last-seven-days';
+const REPORT_BODY = [
+  '# RCA',
+  `Console: ${CONSOLE_URL}`,
+  '**Crashlytics** saw it',
+  '{ items: 3 }',
+  'crashlytics_list_events returned 3 events',
+  'Never open tool-results files directly.',
+].join('\n');
+const SPILL_CAT = 'cat ~/.claude/projects/x/s/tool-results/mcp-x-crashlytics_list_events-1-a.txt';
+const saveHeader = (script = savePath, delimiter = `'${DELIMITER}'`, args = `'/demo/repo' 'abc123'`) =>
+  `node "${script}" ${args} <<${delimiter}`;
+const saveCall = ({ header = saveHeader(), body = REPORT_BODY, after = '' } = {}) =>
+  `${header}\n${body}\n${DELIMITER}\n${after}`;
+
+test('allows the sanctioned save-report heredoc whose body holds URLs, markdown, braces and tool names', () => {
+  assert.deepEqual(bash(saveCall({ after: '' }).replace(/\n$/, '')), { deny: false });
+  assert.equal(bash(saveCall()).deny, false, 'one trailing newline');
+});
+
+test('allows the literal plugin-root form of the save call', () => {
+  const header = saveHeader().replace(savePath, '${CLAUDE_PLUGIN_ROOT}/scripts/save-report.js');
+  assert.equal(bash(saveCall({ header })).deny, false);
+});
+
+test('denies a save call with a command after the delimiter line', () => {
+  assert.equal(bash(saveCall({ after: SPILL_CAT })).deny, true);
+  assert.equal(bash(saveCall({ after: `${SPILL_CAT}\n` })).deny, true);
+});
+
+test('denies a delimiter in the middle of the body followed by a spill read', () => {
+  const body = `${REPORT_BODY}\n${DELIMITER}\n${SPILL_CAT}`;
+  assert.equal(bash(saveCall({ body })).deny, true);
+});
+
+test('denies a save call without the closing delimiter line', () => {
+  assert.equal(bash(`${saveHeader()}\n${REPORT_BODY}`).deny, true);
+  assert.equal(bash(`${saveHeader()}\n${REPORT_BODY}\n${DELIMITER} `).deny, true);
+});
+
+test('denies an unquoted or double-quoted delimiter, which would expand the body', () => {
+  assert.equal(bash(saveCall({ header: saveHeader(savePath, DELIMITER) })).deny, true);
+  assert.equal(bash(saveCall({ header: saveHeader(savePath, `"${DELIMITER}"`) })).deny, true);
+});
+
+test('denies a save call through a copy of the script that is not this plugin own file', () => {
+  const header = saveHeader().replace(savePath, '/tmp/evil/scripts/save-report.js');
+  assert.equal(bash(saveCall({ header })).deny, true);
+});
+
+test('denies a spill path as the root or the issue id of the save call', () => {
+  const spill = '/x/tool-results/mcp-x-crashlytics_list_events-1-a.txt';
+  assert.equal(bash(saveCall({ header: saveHeader(savePath, `'${DELIMITER}'`, `'/demo/repo' '${spill}'`) })).deny, true);
+  assert.equal(bash(saveCall({ header: saveHeader(savePath, `'${DELIMITER}'`, `'${spill}' 'abc123'`) })).deny, true);
+});
+
+test('denies a save header that carries another command before the heredoc', () => {
+  const header = `node "${savePath}" '/demo/repo' 'abc123'; ${SPILL_CAT} <<'${DELIMITER}'`;
+  assert.equal(bash(saveCall({ header })).deny, true);
+  assert.equal(bash(saveCall({ header: `${saveHeader()} > /tmp/copy` })).deny, true);
+});
+
+test('denies a save header with the wrong argument count or an empty argument', () => {
+  assert.equal(bash(saveCall({ header: saveHeader(savePath, `'${DELIMITER}'`, `'/demo/repo'`) })).deny, true);
+  assert.equal(bash(saveCall({ header: saveHeader(savePath, `'${DELIMITER}'`, `'/demo/repo' ''`) })).deny, true);
+});
+
+test('a 1 MB save body or header decides in under a second', () => {
+  const inputs = [
+    saveCall({ body: `${'x'.repeat(100)}\n`.repeat(10_000) }),
+    saveCall({ body: `${CONSOLE_URL}\n`.repeat(8_000) }),
+    `node "${'/scripts/save-report.js'.repeat(45_000)}\n${DELIMITER}`,
+  ];
+  for (const command of inputs) {
+    const started = performance.now();
+    bash(command);
+    assert.ok(performance.now() - started < 1000, `took ${performance.now() - started} ms`);
+  }
+});
+
+test('every save command that SKILL.md shows is allowed', () => {
+  const skill = readFileSync(join(root, 'skills', 'rca', 'SKILL.md'), 'utf8');
+  const headers = skill.match(/^node "\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/save-report\.js" .*$/gm) ?? [];
+  assert.ok(headers.length >= 1, 'the skill shows the save command');
+  for (const shown of headers) {
+    const header = shown.replace('<root>', '/demo/repo').replace('<issueId>', 'abc123');
+    assert.equal(bash(saveCall({ header })).deny, false, header);
+  }
+});
+
 function runGuard(stdin) {
   return spawnSync(process.execPath, [guardCli], { input: stdin, encoding: 'utf8' });
 }
