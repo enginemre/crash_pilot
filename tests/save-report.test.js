@@ -213,6 +213,16 @@ test('CLI exits 1 on stdin over the read cap and creates nothing', (t) => {
   assert.deepEqual(readdirSync(root), []);
 });
 
+test('a symlinked reports directory is refused and leaves no .gitignore behind', (t) => {
+  const root = makeRoot(t);
+  const outside = makeRoot(t);
+  mkdirSync(join(root, '.crashpilot'));
+  symlinkSync(outside, join(root, '.crashpilot', 'reports'));
+  assert.throws(() => saveReport(root, 'abc123', 'x'), /reports is not a plain directory/);
+  assert.equal(existsSync(join(root, '.crashpilot', '.gitignore')), false);
+  assert.deepEqual(readdirSync(outside), []);
+});
+
 test('CLI exits 1 on missing arguments', () => {
   assert.equal(runCli([], 'body').status, 1);
 });
