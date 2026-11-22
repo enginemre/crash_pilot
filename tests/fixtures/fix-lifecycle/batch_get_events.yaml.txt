@@ -1,0 +1,131 @@
+- name: projects/123456789012/apps/1:123456789012:android:0a1b2c3d4e5f6a7b/events/81b4c3d2000000021c3d4e5f60718293
+  eventId: 81b4c3d2000000021c3d4e5f60718293
+  platform: ANDROID
+  eventTime: '2025-10-30T06:56:43.147Z'
+  issue:
+    id: 7c3e1a9b5d2f4e6a8b0c2d4e6f8a1b3c
+    errorType: FATAL
+  version:
+    displayVersion: 4.12.0 (4120)
+    buildVersion: '4120'
+  device:
+    manufacturer: Google
+    model: Pixel 8
+  operatingSystem:
+    displayVersion: Android 14
+  user: |
+    id: synthetic-user-4711
+  installationUuid: 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed
+  customKeys: |
+    auth_token: tok_synth_9f8e7d6c5b4a
+    contact_email: jane.example@example.com
+    contact_phone: +1 555 010 0199
+    user_tier: gold
+    screen: checkout
+  breadcrumbs: |-
+    [2025-10-30T06:56:38.000Z] cart_opened { items: 3 }
+    [2025-10-30T06:56:40.500Z] payment_selected { method: card, email: jane.example@example.com }
+    [2025-10-30T06:56:43.100Z] checkout_resumed { screen: checkout }
+  logs: |-
+    [2025-10-30T06:56:41.000Z] CartRepository: restored cart for jane.example@example.com
+    [2025-10-30T06:56:42.000Z] PaymentService: preparing session for phone +1 555 010 0199
+    [2025-10-30T06:56:43.100Z] CheckoutActivity: onResume called
+  blameFrame:
+    file: CheckoutActivity.kt
+    line: 57
+    symbol: com.example.crashpilot.checkout.CheckoutActivity.onResume
+    library: com.example.crashpilot
+    owner: DEVELOPER
+    blamed: true
+  exceptions: |-
+    java.lang.IllegalStateException: Can not perform this action after onSaveInstanceState
+    at com.example.crashpilot.checkout.CheckoutActivity.onResume (CheckoutActivity.kt:57)
+    at android.app.Instrumentation.callActivityOnResume (Instrumentation.java:1456)
+    at android.app.Activity.performResume (Activity.java:8510)
+- name: projects/123456789012/apps/1:123456789012:android:0a1b2c3d4e5f6a7b/events/ad21e3f4a5b6c7d8e9f0a1b2c3d4e5f6
+  eventId: ad21e3f4a5b6c7d8e9f0a1b2c3d4e5f6
+  platform: ANDROID
+  eventTime: '2025-10-30T05:12:09.420Z'
+  issue:
+    id: 7c3e1a9b5d2f4e6a8b0c2d4e6f8a1b3c
+    errorType: FATAL
+  version:
+    displayVersion: 4.12.0 (4120)
+    buildVersion: '4120'
+  device:
+    manufacturer: Samsung
+    model: SM-S911B
+  operatingSystem:
+    displayVersion: Android 13
+  user: |
+    id: |2-
+        synthetic-user-5120
+      second-user-line
+  installationUuid: 6c0f1e2d-3a4b-4c5d-8e6f-7a8b9c0d1e2f
+  customKeys: |
+    auth_token: |2-
+        tok-synth-first-line
+      secret-synth-two
+    user_tier: silver
+    screen: checkout
+  breadcrumbs: |-
+    [2025-10-30T05:12:03.000Z] cart_opened { items: 1 }
+    [2025-10-30T05:12:07.250Z] payment_selected { method: card, email: sam.sample@example.org }
+    [2025-10-30T05:12:09.400Z] checkout_resumed { screen: checkout }
+  logs: |-
+    [2025-10-30T05:12:08.000Z] PaymentService: preparing session for sam.sample@example.org
+    [2025-10-30T05:12:09.400Z] CheckoutActivity: onResume called
+  blameFrame:
+    file: CheckoutActivity.kt
+    line: 57
+    symbol: com.example.crashpilot.checkout.CheckoutActivity.onResume
+    library: com.example.crashpilot
+    owner: DEVELOPER
+    blamed: true
+  exceptions: |-
+    java.lang.IllegalStateException: Can not perform this action after onSaveInstanceState
+    at com.example.crashpilot.checkout.CheckoutActivity.onResume (CheckoutActivity.kt:57)
+    at android.app.Instrumentation.callActivityOnResume (Instrumentation.java:1456)
+    at android.app.Activity.performResume (Activity.java:8510)
+- name: projects/123456789012/apps/1:123456789012:android:0a1b2c3d4e5f6a7b/events/c8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3
+  eventId: c8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3
+  platform: ANDROID
+  eventTime: '2025-10-29T18:40:55.903Z'
+  issue:
+    id: 7c3e1a9b5d2f4e6a8b0c2d4e6f8a1b3c
+    errorType: FATAL
+  version:
+    displayVersion: 4.12.0 (4120)
+    buildVersion: '4120'
+  device:
+    manufacturer: OnePlus
+    model: CPH2449
+  operatingSystem:
+    displayVersion: Android 14
+  user: |
+    id: synthetic-user-6033
+  installationUuid: 0d1e2f3a-4b5c-4d6e-9f7a-8b9c0d1e2f3a
+  customKeys: |
+    auth_token: tok_synth_1a2b3c4d5e6f
+    contact_email: lee.placeholder@example.net
+    user_tier: gold
+    screen: checkout
+  breadcrumbs: |-
+    [2025-10-29T18:40:50.000Z] cart_opened { items: 2 }
+    [2025-10-29T18:40:53.700Z] payment_selected { method: wallet, email: lee.placeholder@example.net }
+    [2025-10-29T18:40:55.880Z] checkout_resumed { screen: checkout }
+  logs: |-
+    [2025-10-29T18:40:54.000Z] CartRepository: restored cart for lee.placeholder@example.net
+    [2025-10-29T18:40:55.880Z] CheckoutActivity: onResume called
+  blameFrame:
+    file: CheckoutActivity.kt
+    line: 57
+    symbol: com.example.crashpilot.checkout.CheckoutActivity.onResume
+    library: com.example.crashpilot
+    owner: DEVELOPER
+    blamed: true
+  exceptions: |-
+    java.lang.IllegalStateException: Can not perform this action after onSaveInstanceState
+    at com.example.crashpilot.checkout.CheckoutActivity.onResume (CheckoutActivity.kt:57)
+    at android.app.Instrumentation.callActivityOnResume (Instrumentation.java:1456)
+    at android.app.Activity.performResume (Activity.java:8510)

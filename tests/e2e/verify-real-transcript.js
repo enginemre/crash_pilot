@@ -4,11 +4,11 @@
 // The subagent transcripts next to the session file are checked the same way.
 // With --forbid, listed raw values must also be absent from every tool_result and assistant text, which does not
 // depend on the redactor's rules. Prints counts only, never the matched values, so the output is safe to paste.
-import { readFileSync, readdirSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { readFileSync } from 'node:fs';
 import {
-  countChecked, findForbiddenValues, findUnredactedPii, parseForbidList, parseJsonlReport,
+  countChecked, findForbiddenValues, findUnredactedPii, parseForbidList,
 } from './transcript-checks.js';
+import { loadTranscriptSources } from './transcript-files.js';
 
 const USAGE = 'usage: verify-real-transcript.js <transcript.jsonl> [--forbid <values.txt>]';
 
@@ -37,49 +37,9 @@ function loadForbiddenValues(forbidPath) {
   return values.length > 0 ? values : fail(`forbid list is empty: ${forbidPath}`);
 }
 
-const SUBAGENT_MAX_DEPTH = 4;
 const LIST_FAILURE = 'FAIL cannot list subagent transcripts';
 
-// A missing folder means the session had no subagents. Any other failure could hide a transcript, so it is a failure.
-function listDir(dir) {
-  try {
-    return readdirSync(dir, { withFileTypes: true });
-  } catch (error) {
-    if (error?.code === 'ENOENT') return [];
-    throw error;
-  }
-}
-
-function collectJsonl(dir, depth) {
-  return listDir(dir).sort((a, b) => a.name.localeCompare(b.name)).flatMap((entry) => {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) return depth < SUBAGENT_MAX_DEPTH ? collectJsonl(path, depth + 1) : [];
-    return entry.name.endsWith('.jsonl') ? [path] : [];
-  });
-}
-
-// Claude Code keeps a session's subagent transcripts in `<session-id>/subagents/`, next to `<session-id>.jsonl`.
-// Returns the paths, or undefined when the folder could not be listed.
-function subagentPaths(transcriptPath) {
-  const dir = join(transcriptPath.replace(/\.jsonl$/, ''), 'subagents');
-  try {
-    return collectJsonl(dir, 1);
-  } catch {
-    return undefined;
-  }
-}
-
-function loadSource(path, label) {
-  return { label, ...parseJsonlReport(readFileOrExit(path, 'transcript')) };
-}
-
-function loadSources(transcriptPath) {
-  const main = loadSource(transcriptPath, undefined);
-  const paths = subagentPaths(transcriptPath);
-  if (!paths) return { sources: [main], listFailed: true };
-  const dir = join(transcriptPath.replace(/\.jsonl$/, ''), 'subagents');
-  return { sources: [main, ...paths.map((path) => loadSource(path, relative(dir, path)))], listFailed: false };
-}
+const loadSources = (transcriptPath) => loadTranscriptSources(transcriptPath, (path) => readFileOrExit(path, 'transcript'));
 
 const suffixOf = (label) => (label ? ` (${label})` : '');
 

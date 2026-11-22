@@ -83,7 +83,7 @@ export function isSpillRead(input) {
   return collectStrings(input).some((text) => text.includes(SPILL_DIR));
 }
 
-function resultText(content) {
+export function resultText(content) {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
   return content.filter((b) => b?.type === 'text' && typeof b.text === 'string').map((b) => b.text).join('\n');
