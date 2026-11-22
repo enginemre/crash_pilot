@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.crashpilot.checkout.CartViewModelTest" tests="2" skipped="0" failures="1" errors="0" timestamp="2026-11-22T10:00:00" hostname="localhost" time="0.004">
+  <properties/>
+  <testcase name="expiredCouponIsRejectedNotThrown" classname="com.example.crashpilot.checkout.CartViewModelTest" time="0.002">
+    <failure message="java.lang.IllegalStateException: Coupon expired" type="java.lang.IllegalStateException">java.lang.IllegalStateException: Coupon expired
+	at com.example.crashpilot.checkout.CartViewModel.applyCoupon(CartViewModel.kt:142)
+	at com.example.crashpilot.checkout.com.example.crashpilot.checkout.CartViewModelTest.expiredCouponIsRejectedNotThrown(com.example.crashpilot.checkout.CartViewModelTest.kt:18)
+</failure>
+  </testcase>
+  <testcase name="validCouponIsApplied" classname="com.example.crashpilot.checkout.CartViewModelTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

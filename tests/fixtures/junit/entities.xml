@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.crashpilot.checkout.CartViewModelTest" tests="1" skipped="0" failures="1" errors="0" timestamp="2026-11-22T10:00:00" hostname="localhost" time="0.001">
+  <properties/>
+  <testcase name="a &lt; b &amp;&amp; c" classname="com.example.crashpilot.checkout.CartViewModelTest" time="0.001">
+    <failure message="&lt;a&gt; &amp; &quot;q&quot; &apos;s&apos; &#65;&#x42; &#x1F600; &amp;lt; &#9999999999;" type="java.lang.IllegalStateException">body</failure>
+  </testcase>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
