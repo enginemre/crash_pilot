@@ -8,6 +8,7 @@ Layer 1, in-context:
 
 - The plugin's PostToolUse hook (`hooks/hooks.json`, matcher `mcp__.*crashlytics_.*`) runs `scripts/redact-hook-cli.js`. It masks PII in Crashlytics tool output before you see it.
 - It is global while the plugin is enabled, including for calls made through Firebase's own plugin.
+- A PreToolUse spill guard (`scripts/spill-guard.js`) covers the one case this hook cannot: see "What the hook cannot do".
 
 Layer 2, persist-time:
 
@@ -25,6 +26,9 @@ Full rule list: `${CLAUDE_PLUGIN_ROOT}/docs/reference/redaction-rules.md`. Do no
 - Redaction runs under a 20 s time budget, and the whole hook, stdin read included, under a 25 s deadline, both below the 30 s hook timeout. When either runs out, the output is withheld, so slow redaction or a stalled read fails closed. Input above 16 MiB (less when `node`'s old generation is small) is not read further and is withheld as a short unknown-shape message. A read that ends with less than 3 s of the deadline left is withheld the same way without parsing. The redaction worker's heap is capped, so a worker that runs out of memory is withheld too.
 - These pass the ORIGINAL output: the hook process being killed or running out of memory itself (the read cap shrinks with `node`'s old generation; this was not seen at any tested heap size or semi-space flag, but the memory ratio behind the cap is measured on one Node version, so another Node version or input shape could still cause it), a start-up so slow that it still reaches the 30 s timeout, the hook being cancelled, and `node` missing from the hook's environment. Claude Code treats these as non-blocking hook errors.
 - PostToolUse hooks from several plugins run in parallel and the last rewrite wins. Another plugin's hook could override the redaction.
+- Oversize results are not redacted on disk. When Claude Code refuses a tool result as too large, it saves the RAW result to a file under the session's `tool-results/` directory and tells you so. A hook changes only what Claude sees, never that file, so reading it exposes unredacted PII.
+  - Mitigation: a PreToolUse guard (`scripts/spill-guard.js`) denies Read, Grep, Glob, NotebookRead, Edit, Write and Bash calls that name such a file, and `scripts/read-spill.js` is the one sanctioned way to read it: it redacts the whole file, then prints a line window. rca also keeps `pageSize` at 3 so a result stays under the cap.
+  - Residual risk: the raw file stays on disk like the transcript. A path form the guard does not match, or a tool it does not guard (an MCP file tool, for example), could bypass it. The remaining gaps are searches with neither stem nor a `crashlytic` wildcard (a `Glob` of `**/mcp-*` from a parent directory, `grep -r ip ~/.claude/projects` with no include), variable or indirection tricks (`d=tool-res; cat /s/${d}ults/…`), and tools outside the guarded list.
 
 If a Crashlytics result says CrashPilot withheld it, do not try to recover the original. Tell the user and re-run once.
 

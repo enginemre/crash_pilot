@@ -10,6 +10,7 @@ tags: [index, reference]
 
 - [redaction-rules.md](redaction-rules.md) — Exact PII masking rules, exemptions, replacement token and hook input/output shape used by the redaction core.
 - [discovery-output.md](discovery-output.md) — JSON schema of the output printed by `scripts/discovery.js`, with detection scope.
+- [spill-guard.md](spill-guard.md) — Matching rules of the PreToolUse spill guard, and the arguments, output and exit codes of `scripts/read-spill.js`, the redacted reader for oversize Crashlytics results saved to disk.
 - [locate-frame-output.md](locate-frame-output.md) — Arguments, JSON output, statuses and scoring of `scripts/locate-frame.js`, which maps a Crashlytics frame to local source files.
 - [release-boundary-output.md](release-boundary-output.md) — Command, exit codes, JSON fields and tag/version-literal lookup rules of `scripts/release-boundary.js`.
 - [crashpilot-config.md](crashpilot-config.md) — Keys, types and validation behavior of the optional `.crashpilot.json` file.
