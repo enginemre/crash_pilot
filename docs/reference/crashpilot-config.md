@@ -39,6 +39,15 @@ Only chosen apps are saved. A platform the user skipped has no `apps.<platform>`
 
 `<path>` is dot-separated, for example `testing.framework`. `<type>` is `a string`, `an array of strings` or `an object`. Valid keys are kept when others are dropped. Warnings are appended to `warnings` in the discovery output.
 
+## The `.crashpilot/` directory
+
+`.crashpilot/` is not configuration. It is the self-ignoring directory (its `.gitignore` holds `*`) where CrashPilot keeps what it writes. It is created on first write by `scripts/lib/crashpilot-dir.js`, which refuses a symlinked `.crashpilot` or a symlinked child.
+
+| Path | Written by | Holds |
+| --- | --- | --- |
+| `.crashpilot/reports/<safe-id>.md` | `scripts/save-report.js` | The redacted RCA report. |
+| `.crashpilot/snapshots/<safe-id>/` | `scripts/fix-snapshot.js` | The saved bytes of the files a fix touches. See [fix-snapshot-output.md](fix-snapshot-output.md). |
+
 ## Example
 
 ```json

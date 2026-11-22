@@ -1,0 +1,363 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import {
+  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { restoreSnapshot, saveSnapshot, snapshotStatus } from '../scripts/lib/fix-snapshot.js';
+
+const cliPath = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'fix-snapshot.js');
+const ID = 'issue-1';
+const EIGHT_MIB = 8 * 1024 * 1024;
+
+function makeDir(t, prefix = 'crashpilot-snap-') {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function git(root, ...args) {
+  return execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { encoding: 'utf8' });
+}
+
+function makeRepo(t, files = {}) {
+  const root = makeDir(t);
+  git(root, 'init', '-q');
+  for (const [rel, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, rel)), { recursive: true });
+    writeFileSync(join(root, rel), content);
+  }
+  git(root, 'add', '-A');
+  git(root, 'commit', '-q', '-m', 'init', '--no-gpg-sign');
+  return root;
+}
+
+function runCli(args) {
+  return spawnSync(process.execPath, [cliPath, ...args], { encoding: 'utf8' });
+}
+
+function assertRefusal(fn, pattern) {
+  assert.throws(fn, (error) => {
+    assert.match(error.message, pattern);
+    return true;
+  });
+}
+
+const SAMPLES = {
+  'crlf.kt': Buffer.from('line one\r\nline two\r\n'),
+  'no-newline.kt': Buffer.from('fun main() {}'),
+  'utf8.kt': Buffer.from('val s = "héllo wörld, 日本語, 🚀"\n', 'utf8'),
+  'empty.kt': Buffer.alloc(0),
+};
+
+test('save then restore is byte-exact for CRLF, no trailing newline, UTF-8 multibyte and an empty file', (t) => {
+  const root = makeRepo(t, SAMPLES);
+  saveSnapshot(root, ID, Object.keys(SAMPLES));
+  for (const name of Object.keys(SAMPLES)) writeFileSync(join(root, name), 'patched\n');
+  const result = restoreSnapshot(root, ID);
+  assert.deepEqual(result.failed, []);
+  assert.deepEqual([...result.restored].sort(), Object.keys(SAMPLES).sort());
+  for (const [name, bytes] of Object.entries(SAMPLES)) {
+    assert.ok(readFileSync(join(root, name)).equals(bytes), name);
+  }
+});
+
+test('restore keeps the file mode', (t) => {
+  const root = makeRepo(t, { 'run.sh': '#!/bin/sh\n' });
+  chmodSync(join(root, 'run.sh'), 0o755);
+  saveSnapshot(root, ID, ['run.sh']);
+  writeFileSync(join(root, 'run.sh'), 'changed\n');
+  chmodSync(join(root, 'run.sh'), 0o600);
+  restoreSnapshot(root, ID);
+  assert.equal(statSync(join(root, 'run.sh')).mode & 0o7777, 0o755);
+});
+
+test('save reports session, existed, sha256 and new for each file', (t) => {
+  const root = makeRepo(t, { 'a.kt': 'abc' });
+  const result = saveSnapshot(root, ID, ['a.kt', 'missing/b.kt']);
+  assert.equal(typeof result.session, 'string');
+  assert.deepEqual(result.files, [
+    { path: 'a.kt', existed: true, dirty: false, sha256: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad', new: true },
+    { path: 'missing/b.kt', existed: false, dirty: false, sha256: null, new: true },
+  ]);
+});
+
+test('a file that did not exist is removed on restore, with directories created after the snapshot', (t) => {
+  const root = makeRepo(t, { 'src/keep.kt': 'x' });
+  saveSnapshot(root, ID, ['src/new/deep/Test.kt']);
+  mkdirSync(join(root, 'src/new/deep'), { recursive: true });
+  writeFileSync(join(root, 'src/new/deep/Test.kt'), 'test');
+  const result = restoreSnapshot(root, ID);
+  assert.deepEqual(result.removed, ['src/new/deep/Test.kt']);
+  assert.deepEqual(result.removedDirs, ['src/new/deep', 'src/new']);
+  assert.equal(existsSync(join(root, 'src/new')), false);
+  assert.equal(existsSync(join(root, 'src/keep.kt')), true);
+});
+
+test('restore never removes a directory that was there at save or is not empty', (t) => {
+  const root = makeRepo(t, { 'src/keep.kt': 'x' });
+  saveSnapshot(root, ID, ['src/new/Test.kt', 'src/Other.kt']);
+  mkdirSync(join(root, 'src/new'));
+  writeFileSync(join(root, 'src/new/Test.kt'), 'test');
+  writeFileSync(join(root, 'src/new/user-note.txt'), 'mine');
+  const result = restoreSnapshot(root, ID);
+  assert.deepEqual(result.removed, ['src/new/Test.kt']);
+  assert.deepEqual(result.removedDirs, []);
+  assert.equal(readFileSync(join(root, 'src/new/user-note.txt'), 'utf8'), 'mine');
+  assert.equal(existsSync(join(root, 'src')), true);
+});
+
+test('the first snapshot of a path wins and --fresh replaces the session', (t) => {
+  const root = makeRepo(t, { 'a.kt': 'original\n' });
+  const first = saveSnapshot(root, ID, ['a.kt']);
+  writeFileSync(join(root, 'a.kt'), 'patched\n');
+  const second = saveSnapshot(root, ID, ['a.kt']);
+  assert.equal(second.files[0].new, false);
+  assert.equal(second.files[0].sha256, first.files[0].sha256);
+  assert.equal(second.session, first.session);
+  restoreSnapshot(root, ID);
+  assert.equal(readFileSync(join(root, 'a.kt'), 'utf8'), 'original\n');
+
+  writeFileSync(join(root, 'a.kt'), 'second state\n');
+  const fresh = saveSnapshot(root, ID, ['a.kt'], { fresh: true });
+  assert.equal(fresh.files[0].new, true);
+  assert.notEqual(fresh.session, first.session);
+  writeFileSync(join(root, 'a.kt'), 'patched again\n');
+  restoreSnapshot(root, ID);
+  assert.equal(readFileSync(join(root, 'a.kt'), 'utf8'), 'second state\n');
+});
+
+test('a later save adds a new path to the same session', (t) => {
+  const root = makeRepo(t, { 'a.kt': 'a', 'b.kt': 'b' });
+  const first = saveSnapshot(root, ID, ['a.kt']);
+  const second = saveSnapshot(root, ID, ['a.kt', 'b.kt']);
+  assert.deepEqual(second.files.map((f) => f.new), [false, true]);
+  assert.equal(second.session, first.session);
+  writeFileSync(join(root, 'b.kt'), 'patched');
+  restoreSnapshot(root, ID);
+  assert.equal(readFileSync(join(root, 'b.kt'), 'utf8'), 'b');
+});
+
+test('dirty is true for a modified tracked file, false for a clean one and null outside a git repo', (t) => {
+  const root = makeRepo(t, { 'clean.kt': 'c', 'dirty.kt': 'd' });
+  writeFileSync(join(root, 'dirty.kt'), 'd changed');
+  const { files } = saveSnapshot(root, ID, ['clean.kt', 'dirty.kt']);
+  assert.deepEqual(files.map((f) => f.dirty), [false, true]);
+
+  const plain = makeDir(t, 'crashpilot-nogit-');
+  writeFileSync(join(plain, 'a.kt'), 'a');
+  assert.equal(saveSnapshot(plain, ID, ['a.kt']).files[0].dirty, null);
+});
+
+test('dirty check does not touch the git index or create a lock', (t) => {
+  const root = makeRepo(t, { 'a.kt': 'a' });
+  const before = readFileSync(join(root, '.git', 'index'));
+  saveSnapshot(root, ID, ['a.kt']);
+  assert.ok(readFileSync(join(root, '.git', 'index')).equals(before));
+  assert.equal(existsSync(join(root, '.git', 'index.lock')), false);
+});
+
+test('status reports changed after an edit and unchanged after restore', (t) => {
+  const root = makeRepo(t, { 'a.kt': 'a', 'b.kt': 'b' });
+  saveSnapshot(root, ID, ['a.kt', 'b.kt', 'new.kt']);
+  assert.deepEqual(snapshotStatus(root, ID).files, [
+    { path: 'a.kt', changed: false }, { path: 'b.kt', changed: false }, { path: 'new.kt', changed: false },
+  ]);
+  writeFileSync(join(root, 'a.kt'), 'edited');
+  writeFileSync(join(root, 'new.kt'), 'created');
+  assert.deepEqual(snapshotStatus(root, ID).files.map((f) => f.changed), [true, false, true]);
+  restoreSnapshot(root, ID);
+  assert.deepEqual(snapshotStatus(root, ID).files.map((f) => f.changed), [false, false, false]);
+});
+
+test('snapshots are stored under .crashpilot/snapshots/<id> and the directory is self-ignoring', (t) => {
+  const root = makeRepo(t, { 'a.kt': 'a' });
+  saveSnapshot(root, 'abc/../x', ['a.kt']);
+  assert.equal(readFileSync(join(root, '.crashpilot', '.gitignore'), 'utf8'), '*\n');
+  const dir = join(root, '.crashpilot', 'snapshots', 'abc_.._x');
+  assert.deepEqual(readdirSync(dir).sort(), ['files', 'manifest.json']);
+  assert.equal(git(root, 'status', '--porcelain'), '');
+});
+
+test('refuses hostile paths and writes nothing', (t) => {
+  const root = makeRepo(t, { 'a.kt': 'a' });
+  const outside = makeDir(t, 'crashpilot-outside-');
+  writeFileSync(join(outside, 'secret.txt'), 'secret');
+  symlinkSync(join(outside, 'secret.txt'), join(root, 'link.txt'));
+  symlinkSync(outside, join(root, 'linkdir'));
+  const cases = [
+    [join(root, 'a.kt'), /absolute/],
+    ['/etc/passwd', /absolute/],
+    ['../outside.kt', /parent/],
+    ['src/../../x.kt', /parent/],
+    ['link.txt', /symlink/],
+    ['linkdir/secret.txt', /outside the root/],
+    ['linkdir/new/x.kt', /outside the root/],
+    ['.git/config', /\.git|\.crashpilot/],
+    ['.GIT/config', /\.git|\.crashpilot/],
+    ['sub/.git/config', /\.git|\.crashpilot/],
+    ['.crashpilot/x.md', /\.git|\.crashpilot/],
+    ['./.crashpilot/snapshots/y', /\.git|\.crashpilot/],
+    ['', /empty|invalid/],
+    ['a\0b', /invalid/],
+  ];
+  for (const [path, pattern] of cases) {
+    assertRefusal(() => saveSnapshot(root, ID, ['a.kt', path]), pattern);
+  }
+  assert.equal(existsSync(join(root, '.crashpilot')), false);
+  assert.equal(existsSync(join(root, 'outside.kt')), false);
+  assert.equal(readFileSync(join(outside, 'secret.txt'), 'utf8'), 'secret');
+});
+
+test('refuses a symlinked parent that points inside .git', (t) => {
+  const root = makeRepo(t, { 'a.kt': 'a' });
+  symlinkSync(join(root, '.git'), join(root, 'gitlink'));
+  assertRefusal(() => saveSnapshot(root, ID, ['gitlink/config']), /\.git|\.crashpilot/);
+});
+
+test('refuses a directory, and a file above 8 MiB, and writes nothing', (t) => {
+  const root = makeRepo(t, { 'src/a.kt': 'a' });
+  writeFileSync(join(root, 'big.bin'), Buffer.alloc(EIGHT_MIB + 1));
+  writeFileSync(join(root, 'limit.bin'), Buffer.alloc(EIGHT_MIB));
+  assertRefusal(() => saveSnapshot(root, ID, ['src']), /directory/);
+  assertRefusal(() => saveSnapshot(root, ID, ['big.bin']), /8 MiB/);
+  assert.equal(existsSync(join(root, '.crashpilot')), false);
+  assert.equal(saveSnapshot(root, ID, ['limit.bin']).files[0].existed, true);
+});
+
+test('refuses an empty path list and an unusable root or id', (t) => {
+  const root = makeRepo(t, { 'a.kt': 'a' });
+  assertRefusal(() => saveSnapshot(root, ID, []), /no paths/);
+  assertRefusal(() => saveSnapshot(join(root, 'nope'), ID, ['a.kt']), /root/);
+  assertRefusal(() => saveSnapshot(root, '...', ['a.kt']), /issue id/);
+});
+
+test('restore and status refuse without a manifest and create nothing', (t) => {
+  const root = makeRepo(t, { 'a.kt': 'a' });
+  assertRefusal(() => restoreSnapshot(root, ID), /no snapshot/);
+  assertRefusal(() => snapshotStatus(root, ID), /no snapshot/);
+  assert.equal(existsSync(join(root, '.crashpilot')), false);
+});
+
+test('a corrupt manifest is refused by restore, status and save', (t) => {
+  const root = makeRepo(t, { 'a.kt': 'a' });
+  saveSnapshot(root, ID, ['a.kt']);
+  const manifestPath = join(root, '.crashpilot', 'snapshots', ID, 'manifest.json');
+  const entry = { path: 'a.kt', existed: true, dirty: false, mode: 420, sha256: 'a'.repeat(64), blob: 'files/0', missingDir: null };
+  const manifest = (file) => JSON.stringify({ version: 1, session: 's', files: [{ ...entry, ...file }] });
+  const bad = [
+    '{not json',
+    '[]',
+    manifest({ path: '../x', existed: false, mode: null, sha256: null, blob: null }),
+    manifest({ sha256: 'zz' }),
+    manifest({ blob: '../../x' }),
+    manifest({ existed: false, mode: null, sha256: null, blob: null, missingDir: 'other' }),
+  ];
+  for (const text of bad) {
+    writeFileSync(manifestPath, text);
+    assertRefusal(() => restoreSnapshot(root, ID), /corrupt/);
+    assertRefusal(() => snapshotStatus(root, ID), /corrupt/);
+    assertRefusal(() => saveSnapshot(root, ID, ['a.kt']), /corrupt/);
+  }
+  writeFileSync(manifestPath, bad[0]);
+  assert.equal(saveSnapshot(root, ID, ['a.kt'], { fresh: true }).files[0].new, true);
+});
+
+test('restore verifies sha256 and lists mismatches in failed, leaving the file untouched', (t) => {
+  const root = makeRepo(t, { 'a.kt': 'a', 'b.kt': 'b' });
+  saveSnapshot(root, ID, ['a.kt', 'b.kt']);
+  const dir = join(root, '.crashpilot', 'snapshots', ID);
+  const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+  writeFileSync(join(dir, manifest.files[0].blob), 'tampered');
+  writeFileSync(join(root, 'a.kt'), 'patched a');
+  writeFileSync(join(root, 'b.kt'), 'patched b');
+  const result = restoreSnapshot(root, ID);
+  assert.deepEqual(result.restored, ['b.kt']);
+  assert.deepEqual(result.failed.map((f) => f.path), ['a.kt']);
+  assert.equal(readFileSync(join(root, 'a.kt'), 'utf8'), 'patched a');
+  assert.equal(readFileSync(join(root, 'b.kt'), 'utf8'), 'b');
+});
+
+test('restore refuses to write through a symlink put in place of a file', (t) => {
+  const root = makeRepo(t, { 'a.kt': 'a' });
+  const outside = makeDir(t, 'crashpilot-outside-');
+  writeFileSync(join(outside, 'target.txt'), 'untouched');
+  saveSnapshot(root, ID, ['a.kt']);
+  rmSync(join(root, 'a.kt'));
+  symlinkSync(join(outside, 'target.txt'), join(root, 'a.kt'));
+  const result = restoreSnapshot(root, ID);
+  assert.deepEqual(result.failed.map((f) => f.path), ['a.kt']);
+  assert.equal(readFileSync(join(outside, 'target.txt'), 'utf8'), 'untouched');
+});
+
+test('a symlinked .crashpilot is refused and nothing is written through it', (t) => {
+  const root = makeRepo(t, { 'a.kt': 'a' });
+  const outside = makeDir(t, 'crashpilot-outside-');
+  symlinkSync(outside, join(root, '.crashpilot'));
+  assertRefusal(() => saveSnapshot(root, ID, ['a.kt']), /\.crashpilot is not a plain directory/);
+  assertRefusal(() => restoreSnapshot(root, ID), /\.crashpilot is not a plain directory/);
+  assertRefusal(() => snapshotStatus(root, ID), /\.crashpilot is not a plain directory/);
+  assert.deepEqual(readdirSync(outside), []);
+  assert.ok(lstatSync(join(root, '.crashpilot')).isSymbolicLink());
+});
+
+test('a symlinked snapshots directory is refused', (t) => {
+  const root = makeRepo(t, { 'a.kt': 'a' });
+  const outside = makeDir(t, 'crashpilot-outside-');
+  mkdirSync(join(root, '.crashpilot'));
+  symlinkSync(outside, join(root, '.crashpilot', 'snapshots'));
+  assertRefusal(() => saveSnapshot(root, ID, ['a.kt']), /snapshots is not a plain directory/);
+  assert.deepEqual(readdirSync(outside), []);
+});
+
+test('CLI: save, status and restore print JSON and exit 0', (t) => {
+  const root = makeRepo(t, { 'a.kt': 'original' });
+  const saved = runCli(['save', root, ID, '--fresh', 'a.kt', 'new/b.kt']);
+  assert.equal(saved.status, 0, saved.stderr);
+  assert.equal(JSON.parse(saved.stdout).files.length, 2);
+  writeFileSync(join(root, 'a.kt'), 'patched');
+  const status = runCli(['status', root, ID]);
+  assert.equal(status.status, 0);
+  assert.deepEqual(JSON.parse(status.stdout).files.map((f) => f.changed), [true, false]);
+  const restored = runCli(['restore', root, ID]);
+  assert.equal(restored.status, 0);
+  assert.deepEqual(JSON.parse(restored.stdout).restored, ['a.kt']);
+  assert.equal(readFileSync(join(root, 'a.kt'), 'utf8'), 'original');
+});
+
+test('CLI: a refusal exits 1 with one stderr line and no stdout', (t) => {
+  const root = makeRepo(t, { 'a.kt': 'a' });
+  for (const args of [['save', root, ID, '../x'], ['restore', root, ID], ['status', root, ID]]) {
+    const result = runCli(args);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /^crashpilot-fix-snapshot: [^\n]+\n$/);
+    assert.ok(!result.stderr.includes(root));
+  }
+});
+
+test('CLI: a restore with failures exits 1 and still prints the result', (t) => {
+  const root = makeRepo(t, { 'a.kt': 'a' });
+  saveSnapshot(root, ID, ['a.kt']);
+  const dir = join(root, '.crashpilot', 'snapshots', ID);
+  const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+  writeFileSync(join(dir, manifest.files[0].blob), 'tampered');
+  writeFileSync(join(root, 'a.kt'), 'patched');
+  const result = runCli(['restore', root, ID]);
+  assert.equal(result.status, 1);
+  assert.equal(JSON.parse(result.stdout).failed.length, 1);
+  assert.match(result.stderr, /^crashpilot-fix-snapshot: [^\n]+\n$/);
+});
+
+test('CLI: usage errors exit 2', (t) => {
+  const root = makeRepo(t, { 'a.kt': 'a' });
+  const cases = [[], ['bogus', root, ID], ['save', root, ID], ['save', root, ID, '--fresh'], ['restore', root], ['status', root, ID, 'extra']];
+  for (const args of cases) {
+    const result = runCli(args);
+    assert.equal(result.status, 2, args.join(' '));
+    assert.match(result.stderr, /^crashpilot-fix-snapshot: usage: [^\n]+\n$/);
+  }
+});

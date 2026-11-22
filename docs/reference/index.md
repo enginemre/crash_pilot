@@ -13,4 +13,5 @@ tags: [index, reference]
 - [spill-guard.md](spill-guard.md) — Matching rules of the PreToolUse spill guard, and the arguments, output and exit codes of `scripts/read-spill.js`, the redacted reader for oversize Crashlytics results saved to disk.
 - [locate-frame-output.md](locate-frame-output.md) — Arguments, JSON output, statuses and scoring of `scripts/locate-frame.js`, which maps a Crashlytics frame to local source files.
 - [release-boundary-output.md](release-boundary-output.md) — Command, exit codes, JSON fields and tag/version-literal lookup rules of `scripts/release-boundary.js`.
+- [fix-snapshot-output.md](fix-snapshot-output.md) — Commands, JSON output, refusals, exit codes and storage layout of `scripts/fix-snapshot.js`, which saves and restores the exact bytes of the files a fix touches.
 - [crashpilot-config.md](crashpilot-config.md) — Keys, types and validation behavior of the optional `.crashpilot.json` file.
