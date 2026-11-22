@@ -6,6 +6,7 @@ Who follows what:
 
 - The `regression-validator` agent: "Rules", "Test stack", "Style mimicry", "Reproducibility", "Test command" > "Choosing the command", and "Red and green" > "Designing for red".
 - The `fix` skill: "Rules", "Test command" > "Running it", and "Red and green" > "Judging the verdict".
+- Both: the opening lines of "Test command" and "Red and green", above their first subsection.
 
 ## Rules
 
@@ -126,7 +127,8 @@ With `testCommand`:
 
 - Bash, with `timeout` 600000 ms, from the project root.
 - Never add `--rerun-tasks`, `clean`, or a daemon flag (`--daemon`, `--no-daemon`, `--stop`). A new test file and a patched source are task inputs, so Gradle runs the test again without them.
-- One run per step. `Retry` reruns the same command once (`fix-template.md`). After `stale`, a rerun of the same command usually gives the same result unless the build state changed.
+- Before Gate 1: an empty `testTask` in the plan (the agent's gap) refuses the plan. End with the failure ending and the agent's gap: no writes, no run.
+- One run per step. `Retry` reruns the command that failed, once (`fix-template.md`): the test command, or the suite command after a suite failure. After `stale`, a rerun of the same command usually gives the same result unless the build state changed.
 
 Suite, after green and only when the user picks `Run suite`: the same command without ` --tests '<testClass>'`, with the same timeout. There is no verdict for a suite.
 
@@ -162,19 +164,22 @@ Red needs all of these:
 
 1. `status: red` and `expectMatched: true`.
 2. The matched case's `type` equals `<expectedFailure>`, or its stack shows `Caused by: <expectedFailure>`.
-3. In the stack of that exception, the top frame in the app's package is the mapped symbol (the class and method of the mapped frame), not the test class or test setup.
+3. In the stack of that exception, the top frame in the app's package is the mapped symbol (the class and method of the mapped frame), not the test class or test setup. Library or platform frames above it are allowed.
+4. The failure matches the crash:
+   - The report has a message for the blamed exception: the matched failure's message equals it. Compare after you drop a leading `<type>: `, trim surrounding whitespace, and treat each `[REDACTED]` span and each run of digits as a wildcard.
+   - The report has no message: the frames of the failure above the mapped symbol match the report's "Frames" table for the blamed exception. Same symbols, in the same order, from the top down to the mapped symbol.
 
-For checks 2 and 3, read the stack with Read in `<moduleDir>/build/test-results/<testTask>/TEST-<testClass>.xml`. Anything else is red for another reason: not the crash, and no patch. Examples:
+For checks 2 to 4, read the stack with Read in `<moduleDir>/build/test-results/<testTask>/TEST-<testClass>.xml`. Anything else is red for another reason: not the crash, and no patch. Name the check that failed. Examples:
 
-- `io.mockk.MockKException` whose message names the class;
-- `IllegalStateException: Module with the Main dispatcher had failed to initialize`, thrown from test setup, for an `IllegalStateException` crash;
-- an `AssertionError` whose message only mentions the class.
+- `io.mockk.MockKException` whose message names the class (check 2);
+- a test without the siblings' `MainDispatcherRule`: `CartViewModel.applyCoupon` launches a coroutine and fails with `IllegalStateException: Module with the Main dispatcher had failed to initialize`. The type and the top app frame match the crash, but the message is not "Coupon expired" (check 4);
+- an `AssertionError` whose message only mentions the class (check 2).
 
 Verdicts:
 
 | Run | Verdict | Meaning | Next |
 | --- | --- | --- | --- |
-| Red run | `red`, and checks 1 to 3 pass | The crash is reproduced | Draft the patch, then Gate 2 |
+| Red run | `red`, and checks 1 to 4 pass | The crash is reproduced | Draft the patch, then Gate 2 |
 | Red run | `red`, and a check fails | Red for another reason: not the crash | Restore; RCA plus manual notes |
 | Red run | `green` | The test passes before the patch: not the crash | Restore; RCA plus manual notes |
 | Any run | `not-run`, `stale`, `no-tests`, a Bash timeout, or `test-verdict.js` exit 1. A compile error or "No tests found for given includes" ends here too | The test did not run | Failure path |

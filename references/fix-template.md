@@ -38,7 +38,7 @@ The `fix` skill prints its screens and asks its questions with this template. Th
 - Dirty target: one sentence per dirty file (`dirty: true` in the `fix-snapshot.js save` output), in path order, before the Gate 2 question.
 - `<reason>`: one sentence with no final period, from the table below.
 - `Retry` is offered once per run. After one `Retry`, the failure question has no `Retry`.
-- After a suite failure the regression test is green and the patch works, so `Keep changes` comes first.
+- After a suite failure the regression test is green and the patch works, so `Keep changes` comes first. `Retry` there reruns the suite command, not the test command.
 - Red evidence: `<case>`, `<type>` and `<message>` come from the matched case (`testing-guide.md`, "Judging the verdict"), not from any failing case. For a `Caused by` match, `<type>: <message>` is the `Caused by:` line. When `<message>` already starts with `<type>`, print it once: `<message>` alone after "failed with".
 
 Failure reasons:
@@ -206,7 +206,7 @@ What to watch
 No files changed.
 ```
 
-- After a not-red, "Why there is no fix" states the verdict (`green` before the patch, or the other exception), and the last line is "Test file removed; no other files changed.".
+- After a not-red, "Why there is no fix" states the verdict: `green` before the patch, or the red check that failed (`testing-guide.md`, "Judging the verdict", checks 1 to 4) with the matched failure's `<type>: <message>`. The last line is "Test file removed; no other files changed.".
 - What to watch: the issue's events on the next version, the breadcrumb or custom key before the crash, and the nearest check (instrumented test, StrictMode, manual repro).
 
 ## Example
