@@ -72,10 +72,10 @@ Fix plan (dry run) | <errorType> | Confidence <High|Medium> | [file:<path>:<line
 | Command | `<command>` |
 | Expected failure | `<expectedFailure>` |
 
-<drift line, only when the file changed since the shipped build>
+<drift line, only when the file changed since the shipped build or has uncommitted edits at the crash line>
 
 Regression test
-```kotlin
+```<kotlin|java>
 <whole test file>
 ```
 
@@ -87,7 +87,11 @@ PROVISIONAL — red not yet observed
 Dry run: nothing written, no tests run.
 ````
 
-- Drift line: "`<path>` changed after the shipped build [commit:<hash7>]; the line is now <headLine>."
+- The test file's fence is `kotlin` for a `.kt` test and `java` for a `.java` test.
+- Drift line, by the agent's `drift` and gaps:
+  - `changed: true` with a `headLine`: "`<path>` changed after the shipped build [commit:<hash7>]; the line is now <headLine>."
+  - `changed: true` with `headLine: null`: "`<path>` [commit:<hash7>]: the crash line changed since the shipped build and could not be found at HEAD."
+  - `changed: false` with the gap `working tree differs from the shipped build at line <L>`: "`<path>` has uncommitted edits at the crash line; the line is now <headLine>.", or, with `headLine: null`, "`<path>` has uncommitted edits at the crash line, and the crash line could not be found."
 - The patch touches only `<moduleDir>/src/main/`, at most 3 files.
 
 ## Gate 1 screen
@@ -98,8 +102,10 @@ Fix plan | <errorType> | Confidence <High|Medium> | [file:<path>:<line>]
 
 <plan table, as on the dry-run screen>
 
+<drift line, as on the dry-run screen>
+
 Regression test
-```kotlin
+```<kotlin|java>
 <whole test file>
 ```
 ````

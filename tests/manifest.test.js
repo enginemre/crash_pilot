@@ -377,3 +377,118 @@ test("regression-validator is read-only and pins its plan contract", () => {
   assert.ok(readFixReference("testing-guide.md").includes("crash is thrown inside a launched coroutine and is not callable directly"),
     "testing-guide.md Designing for red is the single source of the launched-coroutine rule");
 });
+
+const FIX_SCRIPTS = ["discovery", "fix-snapshot", "test-verdict"];
+const readFixSkill = () => readFileSync(new URL("fix/SKILL.md", skillsDir), "utf8");
+const fixBody = () => {
+  const text = readFixSkill();
+  return text.slice(text.indexOf("\n---\n", 4) + 5);
+};
+
+test("fix skill frontmatter pre-approves only its scripts and read tools, never Write, Edit or Gradle", () => {
+  const fields = parseFrontmatter(readFixSkill());
+  assert.equal(fields["argument-hint"], "<issue-id or Console URL> [--dry-run]");
+  const expected = [
+    ...FIX_SCRIPTS.map((name) => `Bash(node "\${CLAUDE_PLUGIN_ROOT}/scripts/${name}.js" *)`),
+    "Read", "Glob", "Grep", "Agent",
+  ];
+  // Each Write, Edit and Gradle run must also pass Claude Code's own permission prompt.
+  assert.deepEqual(fields["allowed-tools"].split(/, (?=[A-Z])/), expected);
+});
+
+test("fix skill quotes the gate texts and option labels verbatim", () => {
+  const body = fixBody();
+  assert.ok(readFixSkill().split("\n").length < 300, "keep the fix skill under 300 lines");
+  for (const needle of [
+    "Write `<testFile>` and run `<command>`?",
+    "`Write and run` / `Cancel`",
+    "Apply this patch to `<files>`?",
+    "`Apply patch` / `Cancel`",
+    "`<file>` has uncommitted changes; the patch goes on top of them.",
+    "<reason>. What next?",
+    "`Retry` / `Revert` / `Keep changes`",
+    "Run the whole `<module>` unit test task?",
+    "`Run suite` / `Skip`",
+    "PROVISIONAL — red not yet observed",
+    "Designing the regression test…",
+    "Pending: Gate 1 (no dialog in this run). Nothing written.",
+    "Test file removed; no other files changed.",
+    "Cancelled at Gate 1. No files changed.",
+    "Patch not applied. What next?",
+  ]) {
+    assert.ok(body.includes(needle), `fix skill must quote ${needle}`);
+  }
+});
+
+test("fix skill pins its entry stops, agent and red rules", () => {
+  const body = fixBody();
+  for (const needle of [
+    "Usage: /crashpilot:fix <issue-id or Console URL> [--dry-run]",
+    "No saved RCA for `<id>`. Run `/crashpilot:rca <id>`, choose Save, then rerun `/crashpilot:fix <id>`.",
+    "Fix needs an in-app frame mapped to a local file; the saved RCA has none (<status>).",
+    "Fix needs a Medium or High confidence RCA; this one is Low (<main reason>).",
+    "crashpilot:regression-validator",
+    "crashpilot-regression",
+    "crashpilot-test-file",
+    "**only the first**",
+    "`expectMatched: true`",
+    "\"Judging the verdict\"",
+    "\"Running it\"",
+    "`timeout` 600000",
+    "TEST-<testClass>.xml",
+    "the crash line changed since the shipped build and could not be found at HEAD",
+    "no polling, no wakeup, no second Agent call",
+    "Work silently",
+    "Never auto-pick",
+    "No red, no patch",
+  ]) {
+    assert.ok(body.includes(needle), `fix skill must mention ${needle}`);
+  }
+});
+
+test("fix skill runs each script in the pre-approved quoted form, with the three snapshot forms", () => {
+  const body = fixBody();
+  for (const needle of [
+    `node "\${CLAUDE_PLUGIN_ROOT}/scripts/discovery.js" '<root>'`,
+    `node "\${CLAUDE_PLUGIN_ROOT}/scripts/fix-snapshot.js" save '<root>' '<issueId>' --fresh '<testFile>'`,
+    `node "\${CLAUDE_PLUGIN_ROOT}/scripts/fix-snapshot.js" save '<root>' '<issueId>' '<path>'`,
+    `node "\${CLAUDE_PLUGIN_ROOT}/scripts/fix-snapshot.js" restore '<root>' '<issueId>'`,
+    `node "\${CLAUDE_PLUGIN_ROOT}/scripts/fix-snapshot.js" status '<root>' '<issueId>'`,
+    `node "\${CLAUDE_PLUGIN_ROOT}/scripts/test-verdict.js" '<root>' '<moduleDir>' '<testTask>' '<testClass>' '--after=<relpath>' '--expect=<expectedFailure>'`,
+    "./gradlew '<module>:<testTask>' --tests '<testClass>'",
+  ]) {
+    assert.ok(body.includes(needle), `fix skill must show ${needle}`);
+  }
+});
+
+test("fix skill never commits, never writes git, and calls no Crashlytics tool", () => {
+  const body = fixBody();
+  assert.ok(body.includes("Never `git commit`"));
+  // `git checkout` and `git stash` lose or hide the user's uncommitted work; they may only appear as prohibitions.
+  for (const write of ["`git checkout`", "`git stash`"]) {
+    const lines = body.split("\n").filter((line) => line.includes(write));
+    assert.ok(lines.length > 0, `fix skill must forbid ${write}`);
+    for (const line of lines) assert.match(line, /\bnever\b/i, `${write} only in a "never" sentence: ${line}`);
+  }
+  assert.ok(body.includes("no Crashlytics"), "fix skill must say it calls no Crashlytics tool");
+  assert.doesNotMatch(body, /mcp__|crashlytics_[a-z_]+/, "fix skill must not name a Crashlytics MCP tool");
+  // The written test file and the patched file are the freshness markers; a `touch` is a write the gates never approved.
+  assert.match(body, /[Nn]ever `touch`/);
+});
+
+test("fix references fence the test file in its own language and give the drift wording", () => {
+  const template = readFixReference("fix-template.md");
+  assert.ok(template.includes("```<kotlin|java>"), "fix-template.md must fence the test file with its language");
+  assert.ok(template.includes("the crash line changed since the shipped build and could not be found at HEAD"));
+  assert.ok(template.includes("working tree differs from the shipped build at line <L>"));
+  const guide = readFixReference("testing-guide.md");
+  assert.ok(guide.includes("A `.java` test always goes under `src/test/java/`"));
+  const agent = readFileSync(new URL("regression-validator.md", agentsDir), "utf8");
+  assert.ok(agent.includes("`apply false`"), "a root apply false is not Kotlin evidence");
+  assert.ok(agent.includes("`kotlin-android`"), "the legacy Kotlin plugin id counts");
+});
+
+test("README says fix asks permission for each write and run", () => {
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  assert.ok(readme.includes("Claude Code asks you to approve each test write, patch edit and Gradle run"));
+});
