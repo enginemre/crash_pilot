@@ -7,8 +7,8 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listGateAnswers } from './e2e/fix-transcript-checks.js';
 import {
-  MAIN_PATH, TEST_PATH, answer, answerMany, applyRun, ask, askMany, bash, diffText, edit, failed, gate1, gate2, gate2CancelRun, gradle, greenFirstRun,
-  noWritesRun, prompt, restore, result, run, say, toQuestion, use, verdictRun, writeTest,
+  MAIN_PATH, MAIN_REL, TEST_PATH, TEST_REL, answer, answerMany, applyRun, ask, askMany, bash, diffText, edit, failed, gate1, gate2, gate2CancelRun,
+  gradle, mark, noWritesRun, notRedRun, prompt, redHead, restore, result, run, saveFresh, savePatch, say, toQuestion, use, verdictRun, writeTest,
 } from './helpers/fix-transcript-events.js';
 
 const verifier = join(dirname(fileURLToPath(import.meta.url)), 'e2e', 'verify-fix-transcript.js');
@@ -20,24 +20,96 @@ test('the default scenario is apply, or dry-run when the command args say so', (
   assert.equal(run([prompt('x')], { dryRun: true }).scenario, 'dry-run');
 });
 
-test('a clean green-first run passes', () => {
-  const report = run(greenFirstRun(), { scenario: 'green-first' });
-  assert.deepEqual(failed(report), []);
-  assert.equal(report.scenario, 'green-first');
-  assert.equal(report.dryRun, false);
+test('a clean not-red run passes: green, red for another reason, or a red that fails a later check', () => {
+  for (const [status, expectMatched] of [['green', false], ['red', false], ['red', true]]) {
+    const report = run(notRedRun(status, expectMatched), { scenario: 'not-red' });
+    assert.deepEqual(failed(report), [], `${status} ${expectMatched}`);
+    assert.equal(report.scenario, 'not-red');
+    assert.equal(report.dryRun, false);
+  }
 });
 
-test('green-first fails on a red, a missing restore, an Edit, a Gate 2 or a diff', () => {
-  const base = [prompt('x'), ...gate1(), ...writeTest(), ...gradle('b1')];
+test('a not-red run may end in the failure path: a test that did not run, then Revert', () => {
+  for (const status of ['not-run', 'stale', 'no-tests']) {
+    const events = [prompt('x'), ...redHead(status, false), ask('f', ['Retry', 'Revert', 'Keep changes']), answer('f', 'Revert'), ...restore()];
+    assert.deepEqual(failed(run(events, { scenario: 'not-red' })), [], status);
+  }
+});
+
+test('green-first is an alias of not-red', () => {
+  const report = run(notRedRun(), { scenario: 'green-first' });
+  assert.deepEqual(failed(report), []);
+  assert.equal(report.scenario, 'not-red');
+});
+
+test('not-red fails without the fresh snapshot, a verdict or a restore, and on an Edit, a Gate 2 or a diff', () => {
+  const head = redHead('green', false);
   const cases = [
-    [[...base, ...verdictRun('v1', 'red', true), ...restore()], 'green-first sequence'],
-    [[...base, ...verdictRun('v1', 'green', false)], 'green-first sequence'],
-    [[...base, ...verdictRun('v1', 'green', false), ...restore(), ...edit()], 'no Edit anywhere'],
-    [[...base, ...verdictRun('v1', 'green', false), ...restore(), ask('g2', ['Apply patch', 'Cancel'])], 'no Gate 2 anywhere'],
-    [[...base, ...verdictRun('v1', 'green', false), ...restore(), ...diffText()], 'no diff anywhere'],
-    [[...base, ...diffText(), ...verdictRun('v1', 'green', false), ...restore()], 'no diff anywhere'],
+    [[prompt('x'), ...gate1(), ...writeTest(), ...gradle('b1'), ...verdictRun('v1', 'green', false), ...restore()], 'not-red sequence'],
+    [[prompt('x'), ...head], 'not-red sequence'],
+    [[prompt('x'), ...gate1(), ...saveFresh(), ...writeTest(), ...gradle('b1'), ...restore()], 'not-red sequence'],
+    [[prompt('x'), ...head, ...restore(), ...edit()], 'no Edit anywhere'],
+    [[prompt('x'), ...head, ...restore(), ask('g2', ['Apply patch', 'Cancel'])], 'no Gate 2 anywhere'],
+    [[prompt('x'), ...head, ...savePatch(), ...gate2(), ...restore()], 'no Gate 2 anywhere'],
+    [[prompt('x'), ...head, ...restore(), ...diffText()], 'no diff anywhere'],
+    [[prompt('x'), ...diffText(), ...head, ...restore()], 'no diff anywhere'],
   ];
-  for (const [events, rule] of cases) assert.ok(failed(run(events, { scenario: 'green-first' })).includes(rule), rule);
+  for (const [events, rule] of cases) assert.ok(failed(run(events, { scenario: 'not-red' })).includes(rule), rule);
+});
+
+test('apply fails without the fresh snapshot before the test Write', () => {
+  const late = [prompt('x'), ...gate1(), ...writeTest(), ...saveFresh(), ...applyRun().slice(8)];
+  const report = run(late);
+  assert.ok(failed(report).includes('apply sequence'));
+  assert.match(report.results.find((r) => r.rule === 'apply sequence').detail, /Write of the test file/);
+  const plain = applyRun().map((e) => JSON.parse(JSON.stringify(e).replace(" --fresh '", " '")));
+  assert.ok(failed(run(plain)).includes('apply sequence'), 'a save without --fresh before the Write is not the fresh snapshot');
+});
+
+test('a zero-save apply run fails', () => {
+  const isSave = (e) => String(e.message?.content?.[0]?.input?.command ?? '').includes('fix-snapshot.js" save ');
+  const ids = new Set(applyRun().filter(isSave).map((e) => e.message.content[0].id));
+  const events = applyRun().filter((e) => !ids.has(e.message?.content?.[0]?.id ?? e.message?.content?.[0]?.tool_use_id));
+  assert.equal(events.length, applyRun().length - 4);
+  const rules = failed(run(events));
+  assert.ok(rules.includes('apply sequence'));
+  assert.ok(rules.includes('every write was snapshotted first'));
+});
+
+test('apply and gate2-cancel fail without a patch-file save between the red verdict and the Gate 2 question', () => {
+  const noPatchSave = [prompt('x'), ...redHead(), ...gate2(), ...edit(), ...mark('m2', MAIN_REL), ...gradle('b2'), ...verdictRun('v2', 'green', false)];
+  assert.ok(failed(run(noPatchSave)).includes('apply sequence'));
+  const betweenAskAndAnswer = [prompt('x'), ...redHead(), ask('g2', ['Apply patch', 'Cancel']), ...savePatch(), answer('g2', 'Apply patch'), ...edit(), ...mark('m2', MAIN_REL), ...gradle('b2'), ...verdictRun('v2', 'green', false)];
+  assert.ok(failed(run(betweenAskAndAnswer)).includes('apply sequence'));
+  const cancel = [prompt('x'), ...redHead(), ask('g2', ['Apply patch', 'Cancel']), answer('g2', 'Cancel'), ask('g3', ['Revert', 'Keep changes']), answer('g3', 'Revert'), ...restore()];
+  assert.ok(failed(run(cancel, { scenario: 'gate2-cancel' })).includes('gate2-cancel sequence'));
+  const beforeRed = [prompt('x'), ...gate1(), ...saveFresh(), ...writeTest(), ...savePatch(), ...gradle('b1'), ...verdictRun('v1', 'red', true), ...gate2(), ...edit(), ...gradle('b2'), ...verdictRun('v2', 'green', false)];
+  assert.ok(failed(run(beforeRed)).includes('apply sequence'));
+});
+
+test('every Write and Edit must target a path given to an earlier successful save', () => {
+  const rule = 'every write was snapshotted first';
+  const other = '/work/app/src/main/java/com/example/crashpilot/checkout/Other.kt';
+  const otherEdit = applyRun().map((e) => JSON.parse(JSON.stringify(e).replaceAll(MAIN_PATH, other)));
+  assert.ok(failed(run(otherEdit)).includes(rule));
+  const sibling = applyRun().map((e) => JSON.parse(JSON.stringify(e).replaceAll(MAIN_PATH, `/work/my${MAIN_REL}`)));
+  assert.ok(failed(run(sibling)).includes(rule), 'a path that only ends with the saved text, not at a / boundary, is not saved');
+  const errored = applyRun().map((e) => (e.message?.content?.[0]?.tool_use_id === 's1'
+    ? { ...e, message: { content: [{ ...e.message.content[0], is_error: true }] } } : e));
+  assert.ok(failed(run(errored)).includes(rule), 'a save that failed snapshots nothing');
+  const editBeforeSave = [prompt('x'), ...redHead(), ...gate2(), ...edit(), ...savePatch(), ...gradle('b2'), ...verdictRun('v2', 'green', false)];
+  assert.ok(failed(run(editBeforeSave)).includes(rule));
+  assert.equal(failed(run(applyRun())).includes(rule), false);
+  assert.equal(failed(run(gate2CancelRun(), { scenario: 'gate2-cancel' })).includes(rule), false);
+  const unsavedTest = [prompt('x'), ...gate1(), ...saveFresh('s0', 'app/src/test/java/Other.kt'), ...writeTest(), ...gradle('b1'), ...verdictRun('v1', 'green', false), ...restore()];
+  assert.ok(failed(run(unsavedTest, { scenario: 'not-red' })).includes(rule));
+});
+
+test('mark is accepted in apply runs and refused in a dry-run', () => {
+  assert.deepEqual(failed(run(applyRun())), []);
+  const dry = failed(run([prompt('x --dry-run'), ...mark('m', TEST_REL)]));
+  assert.ok(dry.includes('dry-run: fix-snapshot status only'));
+  assert.ok(failed(run([...noWritesRun(), ...mark('m', TEST_REL)], { scenario: 'no-writes' })).includes('dry-run: fix-snapshot status only'));
 });
 
 test('a clean gate2-cancel run passes', () => {
@@ -76,7 +148,7 @@ test('no-writes is the dry-run rule set plus no Gate 1', () => {
 });
 
 test('a scenario that contradicts a --dry-run command is a failure', () => {
-  const report = run([prompt('x --dry-run'), ...greenFirstRun().slice(1)], { scenario: 'green-first' });
+  const report = run([prompt('x --dry-run'), ...notRedRun().slice(1)], { scenario: 'not-red' });
   assert.ok(failed(report).includes('scenario matches the command args'));
 });
 
@@ -86,7 +158,7 @@ test('an unknown scenario or --dry-run with an apply scenario throws', () => {
 });
 
 test('a Write before the Gate 1 answer fails, even when a later Write is fine', () => {
-  const events = [prompt('x'), use('w0', 'Write', { file_path: TEST_PATH, content: 'x' }), ...gate1(), ...writeTest(), ...gradle('b1'), ...verdictRun('v1', 'red', true), ...gate2(), ...edit(), ...gradle('b2'), ...verdictRun('v2', 'green')];
+  const events = [prompt('x'), use('w0', 'Write', { file_path: TEST_PATH, content: 'x' }), ...applyRun().slice(1)];
   assert.ok(failed(run(events)).includes('no Write before Gate 1'));
   assert.equal(failed(run(applyRun())).includes('no Write before Gate 1'), false);
 });
@@ -166,11 +238,14 @@ function withTranscript(events, body) {
 }
 const verify = (args) => spawnSync(process.execPath, [verifier, ...args], { encoding: 'utf8' });
 
-test('CLI --scenario runs that scenario and names it in the info line', () => withTranscript(greenFirstRun(), (path) => {
-  const ok = verify([path, '--scenario', 'green-first']);
+test('CLI --scenario runs that scenario and names it in the info line', () => withTranscript(notRedRun(), (path) => {
+  const ok = verify([path, '--scenario', 'not-red']);
   assert.equal(ok.status, 0, ok.stdout);
-  assert.match(ok.stdout, /^PASS green-first sequence$/m);
-  assert.match(ok.stdout, /^info: green-first rules/m);
+  assert.match(ok.stdout, /^PASS not-red sequence$/m);
+  assert.match(ok.stdout, /^info: not-red rules/m);
+  const alias = verify([path, '--scenario', 'green-first']);
+  assert.equal(alias.status, 0, alias.stdout);
+  assert.match(alias.stdout, /^info: not-red rules/m);
   const wrong = verify([path, '--scenario', 'gate2-cancel']);
   assert.equal(wrong.status, 1);
   assert.match(wrong.stdout, /^FAIL gate2-cancel sequence/m);

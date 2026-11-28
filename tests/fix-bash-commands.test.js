@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseSegments } from './e2e/bash-commands.js';
+import { parseSegments, snapshotSaves } from './e2e/bash-commands.js';
 import {
   bash, failed, gate1, gate2, gradle, prompt, run, use, verdictRun, writeTest,
 } from './helpers/fix-transcript-events.js';
@@ -48,6 +48,17 @@ test('the fix-snapshot subcommand is read after a quoted script path', () => {
   assert.ok(dry('node /p/fix-snapshot.js').includes(SNAPSHOT));
   assert.equal(dry("node '/p/fix-snapshot.js' status /w id").includes(SNAPSHOT), false);
   assert.equal(dry('node "/p/fix-snapshot.js" status /w id').includes(SNAPSHOT), false);
+});
+
+test('a fix-snapshot save is read with its --fresh flag and its paths; other calls are not saves', () => {
+  assert.deepEqual(snapshotSaves(`node "/p/fix-snapshot.js" save '/w' 'id' --fresh 'app/src/test/T.kt'`), [{ fresh: true, paths: ['app/src/test/T.kt'] }]);
+  assert.deepEqual(snapshotSaves("node /p/fix-snapshot.js save /w id a.kt 'b c.kt'"), [{ fresh: false, paths: ['a.kt', 'b c.kt'] }]);
+  // The script reads --fresh only right after the issue id; anywhere else it is a path.
+  assert.deepEqual(snapshotSaves('node /p/fix-snapshot.js save /w id a.kt --fresh'), [{ fresh: false, paths: ['a.kt', '--fresh'] }]);
+  assert.deepEqual(snapshotSaves('node /p/fix-snapshot.js save /w id a.kt && node /p/fix-snapshot.js save /w id b.kt').length, 2);
+  for (const command of ['node /p/fix-snapshot.js mark /w id a.kt', 'node /p/fix-snapshot.js restore /w id', 'cat /p/fix-snapshot.js save /w id a.kt', 'echo node fix-snapshot.js save /w id a.kt']) {
+    assert.deepEqual(snapshotSaves(command), [], command);
+  }
 });
 
 test('a Gradle run is an invocation, not a mention of gradlew', () => {

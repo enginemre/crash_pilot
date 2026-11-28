@@ -1,11 +1,14 @@
 import { checkFixTranscript } from '../e2e/fix-transcript-checks.js';
 
 // Builders for synthetic Claude Code transcript events, shared by the fix transcript tests.
-export const TEST_PATH = '/work/app/src/test/java/com/example/crashpilot/checkout/CartViewModelExpiredCouponTest.kt';
-export const MAIN_PATH = '/work/app/src/main/java/com/example/crashpilot/checkout/CartViewModel.kt';
+export const TEST_REL = 'app/src/test/java/com/example/crashpilot/checkout/CartViewModelExpiredCouponTest.kt';
+export const MAIN_REL = 'app/src/main/java/com/example/crashpilot/checkout/CartViewModel.kt';
+export const TEST_PATH = `/work/${TEST_REL}`;
+export const MAIN_PATH = `/work/${MAIN_REL}`;
 export const GRADLE = './gradlew :app:testDebugUnitTest --tests com.example.crashpilot.checkout.CartViewModelExpiredCouponTest';
 export const VERDICT_CMD = 'node /plugin/scripts/test-verdict.js /work app :app:testDebugUnitTest com.example.crashpilot.checkout.X --after=.crashpilot/marker --expect=IllegalStateException';
 export const RESTORE_CMD = 'node /plugin/scripts/fix-snapshot.js restore /work 5f2c9a7d';
+const SNAPSHOT_CMD = 'node "/plugin/scripts/fix-snapshot.js"';
 
 let clock = 0;
 const stamp = () => new Date(Date.UTC(2026, 10, 22, 10, 0, clock++)).toISOString();
@@ -41,19 +44,24 @@ export const verdictRun = (id, status, expectMatched) => [use(id, 'Bash', { comm
 export const edit = () => [use('e1', 'Edit', { file_path: MAIN_PATH, old_string: 'a', new_string: 'b' })];
 export const diffText = () => [say('Patch:\n```diff\n- check(!expired)\n+ if (expired) return false\n```')];
 export const restore = (id = 'r1') => bash(id, RESTORE_CMD, '{"restored":[]}');
+export const saveFresh = (id = 's0', rel = TEST_REL) => bash(id, `${SNAPSHOT_CMD} save '/work' '5f2c' --fresh '${rel}'`, '{"session":"s","files":[]}');
+export const savePatch = (id = 's1', rel = MAIN_REL) => bash(id, `${SNAPSHOT_CMD} save '/work' '5f2c' '${rel}'`, '{"session":"s","files":[]}');
+export const mark = (id, rel) => bash(id, `${SNAPSHOT_CMD} mark '/work' '5f2c' '${rel}'`, '{"files":[]}');
+
+// Gate 1, the fresh snapshot, the test Write and its mark, and the red run: the head every apply-style run shares.
+export const redHead = (status = 'red', expectMatched = true) => [
+  ...gate1(), ...saveFresh(), ...writeTest(), ...mark('m1', TEST_REL), ...gradle('b1'), ...verdictRun('v1', status, expectMatched),
+];
 
 export const applyRun = () => [
-  prompt('5f2c9a7d3e1b4c6a8f0e2d4b6a8c0e1f'),
-  ...gate1(), ...writeTest(), ...gradle('b1'), ...verdictRun('v1', 'red', true),
-  ...diffText(), ...gate2(), ...edit(), ...gradle('b2'), ...verdictRun('v2', 'green', false),
+  prompt('5f2c9a7d3e1b4c6a8f0e2d4b6a8c0e1f'), ...redHead(),
+  ...savePatch(), ...diffText(), ...gate2(), ...edit(), ...mark('m2', MAIN_REL), ...gradle('b2'), ...verdictRun('v2', 'green', false),
 ];
 
-export const greenFirstRun = () => [
-  prompt('5f2c'), ...gate1(), ...writeTest(), ...gradle('b1'), ...verdictRun('v1', 'green', false), ...restore(),
-];
+export const notRedRun = (status = 'green', expectMatched = false) => [prompt('5f2c'), ...redHead(status, expectMatched), ...restore()];
 
 export const gate2CancelRun = () => [
-  prompt('5f2c'), ...gate1(), ...writeTest(), ...gradle('b1'), ...verdictRun('v1', 'red', true),
+  prompt('5f2c'), ...redHead(), ...savePatch(),
   ask('g2', ['Apply patch', 'Cancel']), answer('g2', 'Cancel'),
   ask('g3', ['Revert', 'Keep changes']), answer('g3', 'Revert'), ...restore(),
 ];

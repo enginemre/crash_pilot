@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Gate for a real `/crashpilot:fix` session: prints one PASS or FAIL line per rule. Main and subagent
-// transcripts are checked together. `--scenario` picks the rules (apply, green-first, gate2-cancel, no-writes);
+// transcripts are checked together. `--scenario` picks the rules (apply, not-red, gate2-cancel, no-writes; green-first
+// is an alias of not-red);
 // without it, `--dry-run` or a dry-run command in the first user message gives the dry-run rules and anything
 // else the apply rules. Prints rule names and short command excerpts only.
 // Known residual: a git write built at run time is not seen (`"$(git ...)"` inside double quotes, `xargs git`,
@@ -9,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { SCENARIOS, checkFixTranscript } from './fix-transcript-checks.js';
 import { loadTranscriptSources } from './transcript-files.js';
 
-const USAGE = 'usage: verify-fix-transcript.js <transcript.jsonl> [--dry-run] [--scenario <apply|green-first|gate2-cancel|no-writes>]';
+const USAGE = 'usage: verify-fix-transcript.js <transcript.jsonl> [--dry-run] [--scenario <apply|not-red|gate2-cancel|no-writes>]';
 
 function fail(message) {
   console.error(message);

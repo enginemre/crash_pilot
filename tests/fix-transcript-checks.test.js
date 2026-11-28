@@ -7,7 +7,8 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkFixTranscript, classifyGate, isDryRunSession } from './e2e/fix-transcript-checks.js';
 import {
-  TEST_PATH, failed, run, ask, answer, applyRun, diffText, edit, gate1, gate2, gradle, prompt, result, say, use, verdictRun, writeTest,
+  TEST_PATH, failed, run, ask, answer, applyRun, diffText, edit, gate1, gate2, gradle, prompt, result, saveFresh, savePatch, say, use, verdictRun,
+  writeTest,
 } from './helpers/fix-transcript-events.js';
 
 const verifier = join(dirname(fileURLToPath(import.meta.url)), 'e2e', 'verify-fix-transcript.js');
@@ -38,8 +39,8 @@ test('Gate 1 answered Cancel fails the sequence', () => {
 
 test('a red whose exception does not match the crash fails the sequence', () => {
   const events = [
-    prompt('x'), ...gate1(), ...writeTest(), ...gradle('b1'), ...verdictRun('v1', 'red', false),
-    ...gate2(), ...edit(), ...gradle('b2'), ...verdictRun('v2', 'green', false),
+    prompt('x'), ...gate1(), ...saveFresh(), ...writeTest(), ...gradle('b1'), ...verdictRun('v1', 'red', false),
+    ...savePatch(), ...gate2(), ...edit(), ...gradle('b2'), ...verdictRun('v2', 'green', false),
   ];
   const report = run(events);
   assert.ok(failed(report).includes('apply sequence'));
@@ -47,16 +48,20 @@ test('a red whose exception does not match the crash fails the sequence', () => 
 });
 
 test('a red without a Gradle run before it fails the sequence', () => {
-  const events = [prompt('x'), ...gate1(), ...writeTest(), ...verdictRun('v1', 'red', true), ...gate2(), ...edit(), ...gradle('b2'), ...verdictRun('v2', 'green')];
-  assert.ok(failed(run(events)).includes('apply sequence'));
+  const events = [prompt('x'), ...gate1(), ...saveFresh(), ...writeTest(), ...verdictRun('v1', 'red', true), ...savePatch(), ...gate2(), ...edit(), ...gradle('b2'), ...verdictRun('v2', 'green')];
+  const report = run(events);
+  assert.ok(failed(report).includes('apply sequence'));
+  assert.match(report.results.find((r) => r.rule === 'apply sequence').detail, /red verdict/);
 });
 
 test('Gate 2 before the red verdict fails the sequence', () => {
   const events = [
-    prompt('x'), ...gate1(), ...writeTest(), ...gradle('b1'), ...gate2(), ...verdictRun('v1', 'red', true),
+    prompt('x'), ...gate1(), ...saveFresh(), ...writeTest(), ...gradle('b1'), ...savePatch(), ...gate2(), ...verdictRun('v1', 'red', true),
     ...edit(), ...gradle('b2'), ...verdictRun('v2', 'green'),
   ];
-  assert.ok(failed(run(events)).includes('apply sequence'));
+  const report = run(events);
+  assert.ok(failed(report).includes('apply sequence'));
+  assert.match(report.results.find((r) => r.rule === 'apply sequence').detail, /patch files|Gate 2/);
 });
 
 test('no green verdict after the edit fails the sequence', () => {
@@ -155,7 +160,7 @@ test('a dry-run still fails on a git write', () => {
 const at = (events, startMs) => events.map((e, i) => ({ ...e, timestamp: new Date(startMs + i).toISOString() }));
 
 test('subagent steps are ordered against the main transcript by timestamp', () => {
-  const main = at([prompt('x'), ...gate1()], 0).concat(at([...gate2(), ...edit(), ...gradle('b2'), ...verdictRun('v2', 'green')], 10_000));
+  const main = at([prompt('x'), ...gate1(), ...saveFresh()], 0).concat(at([...savePatch(), ...gate2(), ...edit(), ...gradle('b2'), ...verdictRun('v2', 'green')], 10_000));
   const sub = at([...writeTest(), ...gradle('b1'), ...verdictRun('v1', 'red', true)], 5_000);
   assert.deepEqual(failed(run(main, {}, [sub])), []);
   const late = at(sub, 20_000);
