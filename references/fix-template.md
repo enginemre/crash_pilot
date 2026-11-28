@@ -19,6 +19,8 @@ The `fix` skill prints its screens and asks its questions with this template. Th
 | Background line | Designing the regression test… | literal | — |
 | Gate 1 | Write `<testFile>` and run `<command>`? | translated | `Write and run` / `Cancel` |
 | Red evidence | Red: `<case>` failed with `<type>: <message>`. | translated | — |
+| Line not checked (Gate 2), code changed: `drift.changed: true` or the working-tree gap | Line not checked: the code changed since the shipped build. | translated | — |
+| Line not checked (Gate 2), drift unknown: `drift.changed: null` | Line not checked: the drift check did not run. | translated | — |
 | Gate 2 | Apply this patch to `<files>`? | translated | `Apply patch` / `Cancel` |
 | Gate 2, dirty target | `<file>` has uncommitted changes; the patch goes on top of them. Apply this patch to `<files>`? | translated | `Apply patch` / `Cancel` |
 | Failure | <reason>. What next? | translated | `Retry` / `Revert` / `Keep changes` |
@@ -145,12 +147,15 @@ Red: `<case>` failed with `<type>: <message>`.
 
 ````
 Red: `<case>` failed with `<type>: <message>`.
+<line-not-checked line, only when red check 3 skipped its line test>
 
 Patch
 ```diff
 <unified diff of the patch>
 ```
 ````
+
+- Line-not-checked line: "Line not checked: the code changed since the shipped build." when the agent's `drift.changed` is `true` or its gaps hold `working tree differs from the shipped build at line <L>`; "Line not checked: the drift check did not run." when `drift.changed` is `null`.
 
 Then the Gate 2 question, with one dirty-target sentence per dirty file before it, and the unknown-target-state sentence for each file with `dirty: null`.
 

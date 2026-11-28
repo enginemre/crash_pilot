@@ -336,6 +336,32 @@ test("saved-report template and testing guide agree on the blamed exception line
   assert.ok(template.includes("single spaces"), "rca-template.md must collapse a multi-line message");
 });
 
+test("red check 3 tests the report's line when the code did not move, and Gate 2 says when it did not", () => {
+  // Ruling 22: an NPE-type Frames-branch red at the right method but another line is not the crash.
+  const guide = readFixReference("testing-guide.md");
+  const check3 = guide.slice(guide.indexOf("3. In the stack of that exception"), guide.indexOf("4. The failure matches the crash:"));
+  for (const needle of [
+    "Line test, whichever branch check 4 takes",
+    "`drift.changed` is `false`",
+    "working tree differs from the shipped build at line <L>",
+    "`<File>.kt:<L>` or `<File>.java:<L>`",
+    "Another line is red for another reason.",
+    "skip the line test",
+  ]) {
+    assert.ok(check3.includes(needle), `red check 3 must say ${needle}`);
+  }
+  const template = readFixReference("fix-template.md");
+  for (const line of ["Line not checked: the code changed since the shipped build.", "Line not checked: the drift check did not run."]) {
+    assert.ok(template.includes(`| ${line} | translated |`), `fix-template.md Fixed texts must hold ${line}`);
+  }
+  const gate2 = template.slice(template.indexOf("## Gate 2 screen"), template.indexOf("## Result screen"));
+  assert.ok(gate2.includes("<line-not-checked line, only when red check 3 skipped its line test>"));
+  const step10 = fixBody().slice(fixBody().indexOf("## Step 10: Red"), fixBody().indexOf("## Step 11: Not red"));
+  assert.ok(step10.includes("Check 3's line test takes the report's line `<L>` (step 2), the file name of `<file>`, and the agent's `drift.changed` and gaps"));
+  assert.ok(step10.includes("line-not-checked line"));
+  assert.ok(fixBody().includes("line `<L>`, Locate status"), "fix step 2 must take the report's line for check 3");
+});
+
 test("regression-validator is read-only and pins its plan contract", () => {
   const text = readFileSync(new URL("regression-validator.md", agentsDir), "utf8");
   assert.equal(parseFrontmatter(text).tools, "Read, Grep, Glob, Bash");
