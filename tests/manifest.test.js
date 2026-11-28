@@ -502,6 +502,14 @@ test("fix template is the single source of the fix skill's reasons and stop text
   }
 });
 
+test("fix Rule 2 names its three writes and then no other file, so the new test file is not outside the rule", () => {
+  const rule2 = fixBody().split("\n").find((line) => line.startsWith("2. **Writes, and only after their gate.**"));
+  assert.ok(rule2, "fix Rule 2 must exist");
+  assert.ok(rule2.includes("the patch with Edit, after Gate 2 `Apply patch`, exactly the edits shown, only in files under `<moduleDir>/src/main/`"));
+  assert.ok(rule2.includes("No other file: never a build file"));
+  assert.doesNotMatch(rule2, /or a file outside `<moduleDir>\/src\/main\/`/, "the test file lives outside src/main and is allowed");
+});
+
 test("the dirty-target sentences have one place: the Gate 2 question text", () => {
   const step10 = fixBody().slice(fixBody().indexOf("## Step 10: Red"), fixBody().indexOf("## Step 11: Not red"));
   assert.ok(step10.includes("Its question text holds, in path order, one sentence per patch file"));
