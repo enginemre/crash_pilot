@@ -76,15 +76,15 @@ Usage: /crashpilot:fix <issue-id or Console URL> [--dry-run]
 
 Read `<root>/.crashpilot/reports/<issueId>.md` with Read (not Glob, which may skip the git-ignored `.crashpilot/`). An error: stop with "No saved RCA for `<id>`. Run `/crashpilot:rca <id>`, choose Save, then rerun `/crashpilot:fix <id>`."
 
-The report follows the "Saved report template", possibly with translated headings: find each section by its place in the template's order. The `Blamed exception (<event id>): ` line, citation tags, paths and code are literal. Take:
-- the chosen frame's row of the Frames table: symbol, file, line, Locate status, Mapped path;
-- the Confidence level and its first reason;
+The report follows the "Saved report template", possibly with translated headings and labels: find each section by its place in the template's order. Key only on its literal report keys ("Rules" of `rca-template.md`), never on a translated word: the `Blamed exception (` prefix, the `chosen` marker, the Locate status code, the Confidence level word and the boundary row's prefix and marker. Citation tags, paths and code are literal too. Take:
+- the chosen frame's row of the Frames table, whose Chosen cell starts with `chosen` (a report without the marker: the one row with a Locate status): symbol, file, line `<L>`, Locate status, Mapped path;
+- the Confidence level word (`High`, `Medium` or `Low`) and its first reason;
 - the Issue section (`title`, `subtitle`, `errorType`, Console uri), the Sampled events table, Root cause, the Frames table with its `Blamed exception` line (when present), the Breadcrumb timeline;
 - `<to>`: from "Git commands run", the `release-boundary.js` row marked `(toVersion)` or `(toVersion, fromVersion)` whose result starts `boundary <hash>` (7 to 40 hex characters; the rca template's row format); `boundary unknown`, no such row, or any other form: "unknown".
 
 Then, first match wins:
-1. The report shows an obfuscated frame, or the Locate status is `not-in-app`, `not-found`, `weak-match`, a locate failure, or missing: stop with "Fix needs an in-app frame mapped to a local file; the saved RCA has none (<status>)."
-2. Confidence Low: stop with "Fix needs a Medium or High confidence RCA; this one is Low (<main reason>)."
+1. The report shows an obfuscated frame, or the Locate status is not `found` or `ambiguous` (`not-in-app`, `not-found`, `weak-match`, a locate failure, missing, or any other text): stop with "Fix needs an in-app frame mapped to a local file; the saved RCA has none (<status>)."
+2. The Confidence level word is not `High` or `Medium` (`Low`, missing, or any other word): stop with "Fix needs a Medium or High confidence RCA; this one is Low (<main reason>)."
 3. `ambiguous`: interactive, ask "Which file ships the crashing class?", up to 3 paths as options plus `Cancel`; 4 or more as a numbered list in the question text, answered by number under Other, with the options `Cancel` / `None of these` (as rca step 2). `Cancel`, `None of these`, a dismissal or an answer that is not a listed path ends with "No path chosen. Nothing written." Non-interactive, also with `--dry-run`: stop with "The saved RCA maps the frame to several files; rerun interactively to choose one:" and one line per path.
 4. `found`: the mapped path.
 

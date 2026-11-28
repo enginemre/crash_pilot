@@ -475,6 +475,31 @@ test("fix template is the single source of the fix skill's reasons and stop text
   }
 });
 
+test("saved report keys stay literal in every language, and fix keys only on them", () => {
+  // Fix reads the saved report, which rca writes in the user's language; a translated key would break every entry check.
+  const keys = [
+    "`Blamed exception (`", "`chosen`", "`found`", "`ambiguous`", "`weak-match`", "`not-found`", "`not-in-app`",
+    "`High`", "`Medium`", "`Low`", "`boundary <hash>`", "`boundary unknown`", "`(toVersion)`", "`(fromVersion)`", "`(toVersion, fromVersion)`",
+  ];
+  const template = readFixReference("rca-template.md");
+  const rules = template.slice(template.indexOf("## Rules"), template.indexOf("## Citation formats"));
+  assert.ok(rules.includes("never translated, even when the labels around them are"), "rca-template.md Rules must keep the report keys literal");
+  for (const key of keys) assert.ok(rules.includes(key), `rca-template.md Rules must list the literal key ${key}`);
+  assert.ok(template.includes("Chosen cell is `chosen`"), "the saved Frames table marks the chosen row with a literal token");
+  const rca = readFileSync(new URL("rca/SKILL.md", skillsDir), "utf8");
+  const save = rca.slice(rca.indexOf("## Step 9: Save"), rca.indexOf("## Follow-up questions"));
+  assert.ok(save.includes("except its report keys, which stay literal"), "rca step 9.1 must keep the report keys literal");
+  for (const key of ["`Blamed exception (`", "`chosen`", "`High`", "`Medium`", "`Low`", "`boundary <hash>`", "`boundary unknown`"]) {
+    assert.ok(save.includes(key), `rca step 9.1 must name ${key}`);
+  }
+  const body = fixBody();
+  const entry = body.slice(body.indexOf("## Step 2: Entry"), body.indexOf("## Step 3: Discovery"));
+  assert.ok(entry.includes("Key only on its literal report keys"), "fix step 2 must key only on the literal report keys");
+  assert.ok(entry.includes("Chosen cell starts with `chosen`"));
+  assert.ok(entry.includes("the Locate status is not `found` or `ambiguous`"), "any other status text stops fix");
+  assert.ok(entry.includes("The Confidence level word is not `High` or `Medium`"), "any other level word stops fix");
+});
+
 test("fix inputs: the saved report's boundary rows are parseable and the verdict marker is never touched", () => {
   // The fix skill takes `<to>` from the toVersion release-boundary row of the saved report.
   const rcaTemplate = readFixReference("rca-template.md");
