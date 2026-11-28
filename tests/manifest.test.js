@@ -496,9 +496,20 @@ test("fix template is the single source of the fix skill's reasons and stop text
     "Fix needs an in-app frame mapped to a local file; the saved RCA has none (<status>).",
     "Fix needs a Medium or High confidence RCA; this one is Low (<main reason>).",
     "Which file ships the crashing class?",
+    "The mapped file `<file>` is not under a module's `src/main`; fix supports module main source sets only.",
   ]) {
     assert.ok(template.includes(needle), `fix-template.md must hold ${needle}`);
   }
+});
+
+test("a mapped file outside a module's src/main gets its own stop, and test-verdict has no root module", () => {
+  const entry = fixBody().slice(fixBody().indexOf("## Step 2: Entry"), fixBody().indexOf("## Step 3: Discovery"));
+  assert.ok(entry.includes("The mapped file `<file>` is not under a module's `src/main`; fix supports module main source sets only."));
+  for (const kind of ["root-module", "flavor source set", "KMP source set"]) assert.ok(entry.includes(kind), `fix step 2 must name the ${kind} case`);
+  assert.ok(entry.includes("status `unsafe path`"), "unsafe characters and `..` keep the unsafe path stop");
+  const verdictDoc = readFileSync(new URL("../docs/reference/test-verdict-output.md", import.meta.url), "utf8");
+  assert.doesNotMatch(verdictDoc, /root module/, "test-verdict has no root-module moduleDir");
+  assert.ok(verdictDoc.includes("with no `.` or `..` segment"));
 });
 
 test("saved report keys stay literal in every language, and fix keys only on them", () => {

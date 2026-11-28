@@ -41,6 +41,7 @@ The `fix` skill prints its screens and asks its questions with this template. Th
 | Revert refused (exit 1, no JSON) | Revert failed for <paths> (<stderr line>); the snapshot is kept in `.crashpilot/snapshots/<safe-id>/`. `<paths>`: the paths saved in this run | translated | — |
 | No saved report | No saved RCA for `<id>`. Run `/crashpilot:rca <id>`, choose Save, then rerun `/crashpilot:fix <id>`. | translated | — |
 | No mapped frame | Fix needs an in-app frame mapped to a local file; the saved RCA has none (<status>). | translated | — |
+| Not in a module's main source set (root module, flavor or KMP source set) | The mapped file `<file>` is not under a module's `src/main`; fix supports module main source sets only. | translated | — |
 | Low confidence | Fix needs a Medium or High confidence RCA; this one is Low (<main reason>). | translated | — |
 | iOS issue | iOS fix is not available in this version; Android only. | translated | — |
 | Ambiguous path | Which file ships the crashing class? | translated | one option per path and `Cancel`; 4 or more paths: `Cancel` / `None of these` |

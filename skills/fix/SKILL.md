@@ -88,7 +88,7 @@ Then, first match wins:
 3. `ambiguous`: interactive, ask "Which file ships the crashing class?", up to 3 paths as options plus `Cancel`; 4 or more as a numbered list in the question text, answered by number under Other, with the options `Cancel` / `None of these` (as rca step 2). `Cancel`, `None of these`, a dismissal or an answer that is not a listed path ends with "No path chosen. Nothing written." Non-interactive, also with `--dry-run`: stop with "The saved RCA maps the frame to several files; rerun interactively to choose one:" and one line per path.
 4. `found`: the mapped path.
 
-`<file>` is the chosen path: relative, no `..` segment, only `A-Z a-z 0-9 . _ - /`, with a `/src/main/` segment. Otherwise stop with the step 2.1 text and status `unsafe path`.
+`<file>` is the chosen path: relative, no `..` segment, only `A-Z a-z 0-9 . _ - /`; otherwise stop with the step 2.1 text and status `unsafe path`. It also needs a `/src/main/` segment after a module directory. A root-module `src/main/` file, a flavor source set (`app/src/prod/`) or a KMP source set (`shared/src/commonMain/`): stop with "The mapped file `<file>` is not under a module's `src/main`; fix supports module main source sets only."
 
 ## Step 3: Discovery
 
@@ -107,7 +107,7 @@ Parse **only the first** fenced block whose info string is `crashpilot-regressio
 
 With `reproducible: false`, go to step 6. Otherwise refuse the plan when any check fails: stop with "Fix plan refused: <reason>. Nothing written.", with the agent's gaps that explain it. No write, no run.
 - `testTask` is `""` (reason: the agent's gap, such as `flavor unknown; test task not chosen`), or `expectedFailure` is not a fully qualified class (dot-separated identifiers, at least one dot, at most 200 characters).
-- `moduleDir` is not the part of `<file>` before `/src/main/`, or breaks the `test-verdict-output.md` rule: only `A-Z a-z 0-9 _ . -` segments, no `..`, at most 300 characters.
+- `moduleDir` is not the part of `<file>` before `/src/main/`, or breaks the `test-verdict-output.md` rule: only `A-Z a-z 0-9 _ . -` segments, no `.` or `..` segment, at most 300 characters.
 - `module` is not `:` followed by `:`-separated segments of `A-Z a-z 0-9 _ . -` (`:app`, `:feature:cart`). `testTask` does not match `test[A-Za-z0-9]*`. `testClass` is not dot-separated identifiers of `A-Z a-z 0-9 _`.
 - `testFile` has `..`, `'`, `$` or a character outside `A-Z a-z 0-9 . _ - /`; is not under `<moduleDir>/src/test/java/` or `<moduleDir>/src/test/kotlin/` (a `.java` file only under `java/`); does not end in `.kt` or `.java`; or already exists (Read it: a successful read means it exists). The test file block holds a run of three backticks.
 - Neither `testCommand` is set nor `<root>/gradlew` exists (Read it).
