@@ -53,7 +53,7 @@ The `fix` skill prints its screens and asks its questions with this template. Th
 | Test snapshot failed | Snapshot failed (<stderr line>). Nothing written. | translated | — |
 
 - `<files>`: the patched paths, comma-separated, each in backticks.
-- Dirty target: one sentence per dirty file (`dirty: true` in the `fix-snapshot.js save` output), in path order, before the Gate 2 question. `dirty: null` (no git, or git could not run) gives the unknown-target-state sentence instead.
+- Dirty target: one sentence per dirty file (`dirty: true` in the `fix-snapshot.js save` output), in path order, inside the Gate 2 question text, before "Apply this patch to `<files>`?", as the rows above show. `dirty: null` (no git, or git could not run) gives the unknown-target-state sentence instead. These sentences appear only there, never on the screen above the question.
 - `<reason>`: one sentence with no final period, from the table below.
 - `Retry` is offered once per run. After one `Retry`, the failure question has no `Retry`.
 - After a suite failure the regression test is green and the patch works, so `Keep changes` comes first. `Retry` there reruns the suite command, not the test command.
@@ -158,7 +158,7 @@ Patch
 
 - Line-not-checked line: "Line not checked: the code changed since the shipped build." when the agent's `drift.changed` is `true` or its gaps hold `working tree differs from the shipped build at line <L>`; "Line not checked: the drift check did not run." when `drift.changed` is `null`.
 
-Then the Gate 2 question, with one dirty-target sentence per dirty file before it, and the unknown-target-state sentence for each file with `dirty: null`.
+Then the Gate 2 question. Its question text starts with the dirty-target sentence of each dirty file and the unknown-target-state sentence of each file with `dirty: null`, in path order, then "Apply this patch to `<files>`?".
 
 ## Result screen
 

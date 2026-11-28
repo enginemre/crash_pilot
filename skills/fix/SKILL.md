@@ -144,7 +144,7 @@ Red only when all hold ("Judging the verdict"): `status: "red"` and `expectMatch
 On red:
 1. Read each file you change, and draft the patch as in step 7, within its scope. It must make the test pass and the crash path safe; it never changes the test.
 2. `fix-snapshot.js save` (no `--fresh`) with the patch files. No Gate 2 without a successful patch-file snapshot: a non-zero exit goes to the failure path with the reason "The patch target could not be snapshotted (<stderr line>)", offering only `Revert` / `Keep changes` (`Revert` removes the test file). No patch is applied.
-3. Print the Gate 2 screen (it opens with the red evidence line, then the template's line-not-checked line when check 3 skipped its line test), then one line per patch file in path order: `dirty: true` gives "`<file>` has uncommitted changes; the patch goes on top of them."; `dirty: null` gives "`<file>`: could not check for uncommitted changes." Then "Apply this patch to `<files>`?" with `Apply patch` / `Cancel`.
+3. Print the Gate 2 screen (it opens with the red evidence line, then the template's line-not-checked line when check 3 skipped its line test). Then ask the Gate 2 question with `Apply patch` / `Cancel`. Its question text holds, in path order, one sentence per patch file whose `dirty` is `true` ("`<file>` has uncommitted changes; the patch goes on top of them.") or `null` ("`<file>`: could not check for uncommitted changes."), then "Apply this patch to `<files>`?". The dirty sentences go nowhere else.
 4. `Apply patch`: apply the edits with Edit, exactly as shown, in order. Then `fix-snapshot.js mark` every file that at least one Edit changed, once, also when a later Edit was denied or failed (Rule 10, before Rule 8's failure path). Rerun the test command; Bash timeout: step 13. Run `test-verdict.js` with `--after=<last patched file>`. `green`: step 12. Anything else: step 13.
 5. `Cancel` or dismissed: no Edit. Ask "Patch not applied. What next?" with `Revert` / `Keep changes` (never `Retry` here). `Revert` and `Keep changes` act as in step 13.
 
@@ -174,7 +174,7 @@ Causes: `not-run`, `stale`, `no-tests`, a Bash timeout, `test-verdict.js` exit 1
 | A patch after `green` before the patch | Restore; RCA-only screen with "Test file removed; no other files changed." |
 | A patch after a red with `MockKException`, a setup error or a missing `MainDispatcherRule` | Red for another reason: restore, RCA-only screen naming the failed check |
 | Treating `expectMatched: true` as enough | Checks 2 to 4 on the XML stack too |
-| Hiding a dirty target, or reverting with git | Dirty sentence at Gate 2; Revert is `fix-snapshot.js restore`, never `git checkout`, never `git stash` |
+| Hiding a dirty target, or reverting with git | Dirty sentence in the Gate 2 question text; Revert is `fix-snapshot.js restore`, never `git checkout`, never `git stash` |
 | An Edit after Gate 2 `Cancel` or a dismissal | `Revert` / `Keep changes` only |
 | Writing, running or asking in a headless run | Gate 1 screen plus the pending line; never auto-approve |
 | Picking one path of an `ambiguous` report, also in `--dry-run` | Ask; headless stops with the paths |

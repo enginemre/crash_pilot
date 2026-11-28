@@ -502,6 +502,16 @@ test("fix template is the single source of the fix skill's reasons and stop text
   }
 });
 
+test("the dirty-target sentences have one place: the Gate 2 question text", () => {
+  const step10 = fixBody().slice(fixBody().indexOf("## Step 10: Red"), fixBody().indexOf("## Step 11: Not red"));
+  assert.ok(step10.includes("Its question text holds, in path order, one sentence per patch file"));
+  assert.ok(step10.includes("The dirty sentences go nowhere else."));
+  const template = readFixReference("fix-template.md");
+  assert.ok(template.includes("inside the Gate 2 question text, before \"Apply this patch to `<files>`?\""));
+  assert.ok(template.includes("Its question text starts with the dirty-target sentence of each dirty file"));
+  assert.doesNotMatch(template, /dirty-target sentence per dirty file before it/, "no second placement before the question");
+});
+
 test("a mapped file outside a module's src/main gets its own stop, and test-verdict has no root module", () => {
   const entry = fixBody().slice(fixBody().indexOf("## Step 2: Entry"), fixBody().indexOf("## Step 3: Discovery"));
   assert.ok(entry.includes("The mapped file `<file>` is not under a module's `src/main`; fix supports module main source sets only."));
