@@ -35,6 +35,8 @@ function assertContentFields(entry) {
 function assertEntryShape(entry) {
   if (entry === null || typeof entry !== 'object' || typeof entry.existed !== 'boolean') throw corrupt();
   if (entry.dirty !== null && typeof entry.dirty !== 'boolean') throw corrupt();
+  // `marked` is absent in a manifest saved before `mark` existed; that reads as not marked.
+  if (entry.marked !== undefined && entry.marked !== null && !(typeof entry.marked === 'string' && SHA256.test(entry.marked))) throw corrupt();
   assertContentFields(entry);
 }
 

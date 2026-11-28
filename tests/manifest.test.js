@@ -492,18 +492,45 @@ test("fix inputs: the saved report's boundary rows are parseable and the verdict
   assert.ok(agent.includes("skip the rest of this step"), "a failed git show ends the headLine search");
 });
 
-test("fix skill runs each script in the pre-approved quoted form, with the three snapshot forms", () => {
+test("fix skill runs each script in the pre-approved quoted form, with the four snapshot forms", () => {
   const body = fixBody();
   for (const needle of [
     `node "\${CLAUDE_PLUGIN_ROOT}/scripts/discovery.js" '<root>'`,
     `node "\${CLAUDE_PLUGIN_ROOT}/scripts/fix-snapshot.js" save '<root>' '<issueId>' --fresh '<testFile>'`,
     `node "\${CLAUDE_PLUGIN_ROOT}/scripts/fix-snapshot.js" save '<root>' '<issueId>' '<path>'`,
+    `node "\${CLAUDE_PLUGIN_ROOT}/scripts/fix-snapshot.js" mark '<root>' '<issueId>' '<path>'`,
     `node "\${CLAUDE_PLUGIN_ROOT}/scripts/fix-snapshot.js" restore '<root>' '<issueId>'`,
     `node "\${CLAUDE_PLUGIN_ROOT}/scripts/fix-snapshot.js" status '<root>' '<issueId>'`,
     `node "\${CLAUDE_PLUGIN_ROOT}/scripts/test-verdict.js" '<root>' '<moduleDir>' '<testTask>' '<testClass>' '--after=<relpath>' '--expect=<expectedFailure>'`,
     "./gradlew '<module>:<testTask>' --tests '<testClass>'",
   ]) {
     assert.ok(body.includes(needle), `fix skill must show ${needle}`);
+  }
+});
+
+test("fix marks what it wrote, and Revert keeps a file changed outside CrashPilot", () => {
+  // Ruling 23: restore overwrites only the bytes CrashPilot marked, so the user's edits made during the run survive.
+  const body = fixBody();
+  for (const needle of [
+    "**Mark what you wrote.**",
+    "`fix-snapshot.js mark` with `<testFile>`",
+    "`fix-snapshot.js mark` every file that at least one Edit changed",
+    "`changed outside CrashPilot`",
+    "The written files could not be recorded, so Revert cannot remove them (<stderr line>)",
+    "Kept <paths>: changed outside CrashPilot during the run, so Revert left them as they are.",
+  ]) {
+    assert.ok(body.includes(needle), `fix skill must mention ${needle}`);
+  }
+  const template = readFixReference("fix-template.md");
+  for (const needle of [
+    "| Kept after a restore (`failed` reason `changed outside CrashPilot`) | Kept <paths>: changed outside CrashPilot during the run, so Revert left them as they are. | translated |",
+    "| `fix-snapshot.js mark` refused, after the test Write or the patch Edits | The written files could not be recorded, so Revert cannot remove them (<stderr line>) |",
+  ]) {
+    assert.ok(template.includes(needle), `fix-template.md must hold ${needle}`);
+  }
+  const doc = readFileSync(new URL("../docs/reference/fix-snapshot-output.md", import.meta.url), "utf8");
+  for (const needle of ["node scripts/fix-snapshot.js mark '<root>' '<issueId>' '<relpath>'...", "`changed outside CrashPilot`", "`path is not in the snapshot`", "`marked`"]) {
+    assert.ok(doc.includes(needle), `fix-snapshot-output.md must document ${needle}`);
   }
 });
 

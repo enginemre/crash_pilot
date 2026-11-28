@@ -23,7 +23,7 @@ The `fix` skill prints its screens and asks its questions with this template. Th
 | Gate 2, dirty target | `<file>` has uncommitted changes; the patch goes on top of them. Apply this patch to `<files>`? | translated | `Apply patch` / `Cancel` |
 | Failure | <reason>. What next? | translated | `Retry` / `Revert` / `Keep changes` |
 | Gate 2, unknown target state | `<file>`: could not check for uncommitted changes. Apply this patch to `<files>`? | translated | `Apply patch` / `Cancel` |
-| Failure, after one `Retry`, a refused patch-file snapshot or a partial patch | <reason>. What next? | translated | `Revert` / `Keep changes` |
+| Failure, after one `Retry`, a refused patch-file snapshot, a refused `mark` or a partial patch | <reason>. What next? | translated | `Revert` / `Keep changes` |
 | Failure, suite after green | <reason>. What next? | translated | `Keep changes` / `Revert` / `Retry` (`Retry` only when not used yet) |
 | Gate 2 cancelled | Patch not applied. What next? | translated | `Revert` / `Keep changes` |
 | Suite, after green | Run the whole `<module>` unit test task? | translated | `Run suite` / `Skip` |
@@ -35,6 +35,7 @@ The `fix` skill prints its screens and asks its questions with this template. Th
 | RCA-only end | No files changed. | translated | — |
 | RCA-only end, after a not-red | Test file removed; no other files changed. | translated | — |
 | Revert failed | Revert failed for <paths>; the snapshot is kept in `.crashpilot/snapshots/<safe-id>/`. | translated | — |
+| Kept after a restore (`failed` reason `changed outside CrashPilot`) | Kept <paths>: changed outside CrashPilot during the run, so Revert left them as they are. | translated | — |
 | Revert refused (exit 1, no JSON) | Revert failed for <paths> (<stderr line>); the snapshot is kept in `.crashpilot/snapshots/<safe-id>/`. `<paths>`: the paths saved in this run | translated | — |
 | No saved report | No saved RCA for `<id>`. Run `/crashpilot:rca <id>`, choose Save, then rerun `/crashpilot:fix <id>`. | translated | — |
 | No mapped frame | Fix needs an in-app frame mapped to a local file; the saved RCA has none (<status>). | translated | — |
@@ -70,6 +71,7 @@ Failure reasons:
 | Gradle run denied at its permission prompt | The test command was not approved |
 | An Edit denied or failed after Gate 2 | The patch was not fully applied |
 | `fix-snapshot.js save` of the patch files refused | The patch target could not be snapshotted (<stderr line>) |
+| `fix-snapshot.js mark` refused, after the test Write or the patch Edits | The written files could not be recorded, so Revert cannot remove them (<stderr line>) |
 
 ## Dry-run screen
 
@@ -196,13 +198,18 @@ The second line depends on the cause:
 | `test-verdict.js` exit 1 | Verdict: none (<its stderr line>) |
 | Suite failed | Suite: `<module>:<testTask>` failed; regression test green |
 | Suite timed out | Suite: `<module>:<testTask>` timed out after 10 minutes; regression test green |
-| Gradle denied, Edit denied or failed, patch-file snapshot refused | Verdict: none (<reason>) |
+| Gradle denied, Edit denied or failed, patch-file snapshot refused, `mark` refused | Verdict: none (<reason>) |
 
 For a suite failure, the "Gradle:" line names the failing classes.
 
 Then the failure question.
 
-- `Revert`: run `fix-snapshot.js restore`, then print "Reverted: restored <paths>; removed <paths>." When `restore` exits non-zero or `failed` is not empty, print "Revert failed for <paths>; the snapshot is kept in `.crashpilot/snapshots/<safe-id>/`." instead. The same holds for every other `restore` (after a not-red, after a denied test Write).
+- `Revert`: run `fix-snapshot.js restore`, then print "Reverted: restored <paths>; removed <paths>." (a part with no paths says "none"). Then, from `failed`:
+  - the paths with the reason `changed outside CrashPilot`: "Kept <paths>: changed outside CrashPilot during the run, so Revert left them as they are.";
+  - the paths with any other reason: "Revert failed for <paths>; the snapshot is kept in `.crashpilot/snapshots/<safe-id>/`.";
+  - `restore` exits non-zero with no JSON: "Revert failed for <paths> (<stderr line>); …" with the paths saved in this run.
+
+  Every other `restore` (after a not-red, after a denied test Write) prints the same lines in place of its end line when `failed` is not empty.
 - `Keep changes`: print the "Files touched so far" table from `fix-snapshot.js status`, then "Not committed. Review with `git diff`.". When `status` exits non-zero, print "Status unavailable (<stderr line>); the snapshot is kept in `.crashpilot/snapshots/<safe-id>/`." in place of the table.
 
 ## RCA-only screen

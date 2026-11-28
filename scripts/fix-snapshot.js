@@ -1,18 +1,20 @@
 #!/usr/bin/env node
-// Saves and restores the exact bytes of every file the fix touches, so a revert never needs git.
+// Saves and restores the exact bytes of every file the fix touches, so a revert never needs git. `mark` records what
+// the fix wrote, so a revert never overwrites an edit made outside CrashPilot.
 import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { CrashpilotError } from './lib/crashpilot-dir.js';
-import { restoreSnapshot, saveSnapshot, snapshotStatus } from './lib/fix-snapshot.js';
+import { markSnapshot, restoreSnapshot, saveSnapshot, snapshotStatus } from './lib/fix-snapshot.js';
 
 const PREFIX = 'crashpilot-fix-snapshot:';
-const USAGE = 'usage: fix-snapshot.js save <root> <issueId> [--fresh] <relpath>... | restore <root> <issueId> | status <root> <issueId>';
+const USAGE = 'usage: fix-snapshot.js save <root> <issueId> [--fresh] <relpath>... | mark <root> <issueId> <relpath>... | restore <root> <issueId> | status <root> <issueId>';
 
 function parseArgs(args) {
   const [command, root, issueId, ...rest] = args;
   if (!root || issueId === undefined) return null;
   if (command === 'restore' || command === 'status') return rest.length === 0 ? { command, root, issueId } : null;
+  if (command === 'mark') return rest.length === 0 ? null : { command, root, issueId, paths: rest };
   if (command !== 'save') return null;
   const fresh = rest[0] === '--fresh';
   const paths = fresh ? rest.slice(1) : rest;
@@ -21,6 +23,7 @@ function parseArgs(args) {
 
 const COMMANDS = {
   save: ({ root, issueId, paths, fresh }) => saveSnapshot(root, issueId, paths, { fresh }),
+  mark: ({ root, issueId, paths }) => markSnapshot(root, issueId, paths),
   restore: ({ root, issueId }) => restoreSnapshot(root, issueId),
   status: ({ root, issueId }) => snapshotStatus(root, issueId),
 };
