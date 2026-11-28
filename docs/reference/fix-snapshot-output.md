@@ -89,7 +89,7 @@ Each saved path is compared by sha256, in this order:
 | Equals the snapshot (for a path that did not exist at save: still absent) | Left alone. Not listed. |
 | Equals the mark, and the file existed at save | The saved bytes and mode are written back: `restored`. |
 | Equals the mark, and the file did not exist at save | Deleted, then its created directories: `removed`, `removedDirs`. |
-| Anything else: no mark, or the file differs from both (edited, created or deleted outside CrashPilot) | Left untouched: `failed`, reason `changed outside CrashPilot`. |
+| Anything else: no mark, the file differs from both (edited, created or deleted outside CrashPilot), or it is now larger than 8 MiB | Left untouched: `failed`, reason `changed outside CrashPilot`. |
 
 So a file the user edits during the run keeps the user's edit, and a snapshotted file that the fix never wrote is never rewritten. Each new fix run must start with `save --fresh`; otherwise a stale session from an earlier run would be restored. `save --fresh` captures the new snapshot first and swaps the manifest last, so a failed `--fresh` leaves the previous snapshot restorable.
 

@@ -561,3 +561,12 @@ test('CLI: mark prints JSON and exits 0, refuses an unknown path with exit 1', (
   assert.equal(runCli(['mark', root, ID]).status, 2);
   assert.equal(runCli(['mark', root, ID, '--fresh', 'a.kt']).status, 1);
 });
+
+test('restore lists an oversize file at a path that did not exist as changed outside CrashPilot, and keeps it', (t) => {
+  const root = makeRepo(t, { 'a.kt': 'a' });
+  saveSnapshot(root, ID, ['big.bin']);
+  writeFileSync(join(root, 'big.bin'), Buffer.alloc(EIGHT_MIB + 1));
+  const result = restoreSnapshot(root, ID);
+  assert.deepEqual(result.failed, [{ path: 'big.bin', reason: OUTSIDE }]);
+  assert.equal(statSync(join(root, 'big.bin')).size, EIGHT_MIB + 1);
+});

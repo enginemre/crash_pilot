@@ -216,6 +216,8 @@ function restoreEntry(rootReal, dir, entry) {
   const stat = lstatSync(abs, { throwIfNoEntry: false }) ?? null;
   assertWritableTarget(stat);
   const current = stat === null ? null : currentChecksum(abs);
+  // An oversize file has no checksum here; it is never one CrashPilot wrote, and it must not pass for "absent".
+  if (stat !== null && current === null) throw new CrashpilotError(CHANGED_OUTSIDE);
   if (current === entry.sha256) return 'unchanged';
   assertWrittenByCrashpilot(current, entry);
   if (!entry.existed) {

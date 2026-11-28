@@ -622,7 +622,7 @@ test("fix marks what it wrote, and Revert keeps a file changed outside CrashPilo
   for (const needle of [
     "**Mark what you wrote.**",
     "`fix-snapshot.js mark` with `<testFile>`",
-    "`fix-snapshot.js mark` every file that at least one Edit changed",
+    "when at least one Edit changed a file, `fix-snapshot.js mark` those files once",
     "`changed outside CrashPilot`",
     "The written files could not be recorded, so Revert cannot remove them (<stderr line>)",
     "Kept <paths>: changed outside CrashPilot during the run, so Revert left them as they are.",
