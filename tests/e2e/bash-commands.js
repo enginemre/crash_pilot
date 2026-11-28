@@ -243,11 +243,27 @@ function scriptArguments(words, scripts) {
   return at < 0 ? undefined : args.slice(at + 1);
 }
 
-/** The subcommand of every fix-snapshot.js call in the command; '' when a call has none. Mentions do not count. */
-export function snapshotSubcommands(command) {
+// The arguments of every fix-snapshot.js call in the command, subcommand first. Mentions do not count.
+function snapshotCalls(command) {
   return parseSegments(command).flatMap(({ words }) => {
     const rest = scriptArguments(words, new Set([FIX_SNAPSHOT]));
-    return rest === undefined ? [] : [rest[0] ?? ''];
+    return rest === undefined ? [] : [rest];
+  });
+}
+
+/** The subcommand of every fix-snapshot.js call in the command; '' when a call has none. Mentions do not count. */
+export function snapshotSubcommands(command) {
+  return snapshotCalls(command).map((args) => args[0] ?? '');
+}
+
+/**
+ * Every `fix-snapshot.js save <root> <issueId> [--fresh] <path>...` call in the command, as `{ fresh, paths }`.
+ * Like the script, it reads `--fresh` only right after the issue id.
+ */
+export function snapshotSaves(command) {
+  return snapshotCalls(command).filter((args) => args[0] === 'save').map((args) => {
+    const fresh = args[3] === '--fresh';
+    return { fresh, paths: args.slice(fresh ? 4 : 3) };
   });
 }
 

@@ -29,6 +29,9 @@ export class ReadError extends Error {
   }
 }
 
+// `..` leaves the root, and `.` names no module: fix only passes a module directory that holds `src/main/`.
+const isDotSegment = (segment) => segment === '.' || segment === '..';
+
 function refuse(condition, message) {
   if (condition) throw new UsageError(message);
 }
@@ -40,7 +43,7 @@ function isRelativeInside(path) {
 
 /** Throws UsageError unless every field is safe to put in a path or a regular expression. */
 export function validateRequest({ moduleDir, testTask, testClass, after, expect }) {
-  refuse(typeof moduleDir !== 'string' || moduleDir.length > MAX_ARG_CHARS || !MODULE_DIR.test(moduleDir) || moduleDir.split('/').includes('..'), 'moduleDir must be a relative module path such as app or feature/cart');
+  refuse(typeof moduleDir !== 'string' || moduleDir.length > MAX_ARG_CHARS || !MODULE_DIR.test(moduleDir) || moduleDir.split('/').some(isDotSegment), 'moduleDir must be a relative module path such as app or feature/cart');
   refuse(typeof testTask !== 'string' || !TEST_TASK.test(testTask), 'testTask must look like testDebugUnitTest');
   refuse(typeof testClass !== 'string' || testClass.length > MAX_ARG_CHARS || !TEST_CLASS.test(testClass), 'testClass must be a dotted Java class name');
   refuse(typeof after !== 'string' || !isRelativeInside(after), '--after must be a relative path inside the root');

@@ -180,10 +180,24 @@ export function findForbiddenValues(events, values) {
   return [...inResults, ...inInputs, ...inTexts, ...inThinking].filter((entry) => entry.count > 0);
 }
 
+// A fix session has no Crashlytics result: its crash data is the saved report it Reads and the prompt it gives the agent.
+const SAVED_REPORT = /(?:^|\/)\.crashpilot\/reports\/[^/]+\.md$/;
+const AGENT_TOOLS = new Set(['Agent', 'Task']);
+
+function countReportReads(events) {
+  const uses = toolUses(events);
+  return toolResultBlocks(events).filter((block) => {
+    const use = uses.get(block.tool_use_id);
+    return use?.name === 'Read' && SAVED_REPORT.test(String(use.input?.file_path ?? ''));
+  }).length;
+}
+
+const countAgentPrompts = (events) => [...toolUses(events).values()].filter((use) => AGENT_TOOLS.has(String(use.name))).length;
+
 /**
- * What a verifier run covered: Crashlytics results, spill reads, how many of those spill reads were denied, and how
- * many Crashlytics results said they were saved to a file. A denial is a spill read, so `spillReads === 0` also
- * means no denial.
+ * What a verifier run covered: Crashlytics results, spill reads, how many of those spill reads were denied, how
+ * many Crashlytics results said they were saved to a file, and the saved-report Reads and Agent prompts that
+ * `--forbid` scans. A denial is a spill read, so `spillReads === 0` also means no denial.
  */
 export function countChecked(events) {
   const spillReads = findSpillReads(events);
@@ -193,6 +207,8 @@ export function countChecked(events) {
     spillReads: spillReads.length,
     denied: spillReads.filter((read) => read.denied).length,
     saved: crashlytics.filter((result) => SPILL_SAVED_NOTICE.test(resultText(result.content))).length,
+    reportReads: countReportReads(events),
+    agentPrompts: countAgentPrompts(events),
   };
 }
 

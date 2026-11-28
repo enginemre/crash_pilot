@@ -11,6 +11,7 @@ const MANIFEST_VERSION = 1;
 const GIT_TIMEOUT_MS = 10_000;
 const GIT_MAX_BUFFER = 1024 * 1024;
 const MODE_MASK = 0o7777;
+const CHANGED_OUTSIDE = 'changed outside CrashPilot';
 
 function sha256Of(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
@@ -63,12 +64,12 @@ function readTargetBytes({ abs, stat }) {
 function captureEntry(rootReal, filesDir, target, blobIndex) {
   const dirty = readDirtyState(rootReal, target.rel);
   if (target.stat === null) {
-    return { path: target.rel, existed: false, dirty, mode: null, sha256: null, blob: null, missingDir: target.missingDir };
+    return { path: target.rel, existed: false, dirty, mode: null, sha256: null, blob: null, missingDir: target.missingDir, marked: null };
   }
   const bytes = readTargetBytes(target);
   const blob = `files/${blobIndex}`;
   writeReplacing(join(filesDir, String(blobIndex)), bytes);
-  return { path: target.rel, existed: true, dirty, mode: target.stat.mode & MODE_MASK, sha256: sha256Of(bytes), blob, missingDir: null };
+  return { path: target.rel, existed: true, dirty, mode: target.stat.mode & MODE_MASK, sha256: sha256Of(bytes), blob, missingDir: null, marked: null };
 }
 
 function describeSaved(entry, isNew) {
@@ -195,15 +196,18 @@ function writeVerified(abs, bytes, entry) {
   if (sha256Of(readFileSync(abs)) !== entry.sha256) throw new CrashpilotError('written file does not match its checksum');
 }
 
-function restoreExisting(dir, abs, entry, stat) {
-  if (stat?.isFile() && currentChecksum(abs) === entry.sha256) {
-    chmodSync(abs, entry.mode);
-    return;
-  }
+function restoreExisting(dir, abs, entry) {
   const bytes = readBlob(dir, entry.blob);
   if (bytes === null) throw new CrashpilotError('stored copy is missing');
   if (sha256Of(bytes) !== entry.sha256) throw new CrashpilotError('stored copy does not match its checksum');
   writeVerified(abs, bytes, entry);
+}
+
+// Only the bytes CrashPilot itself wrote (the marked checksum) may be replaced; anything else is the user's work.
+function assertWrittenByCrashpilot(current, entry) {
+  if (entry.marked === null || entry.marked === undefined || current !== entry.marked) {
+    throw new CrashpilotError(CHANGED_OUTSIDE);
+  }
 }
 
 /** Restores one entry and returns what happened to it: 'restored', 'removed' or 'unchanged'. */
@@ -211,13 +215,17 @@ function restoreEntry(rootReal, dir, entry) {
   const { abs, missingDir } = resolveTarget(rootReal, entry.path);
   const stat = lstatSync(abs, { throwIfNoEntry: false }) ?? null;
   assertWritableTarget(stat);
+  const current = stat === null ? null : currentChecksum(abs);
+  // An oversize file has no checksum here; it is never one CrashPilot wrote, and it must not pass for "absent".
+  if (stat !== null && current === null) throw new CrashpilotError(CHANGED_OUTSIDE);
+  if (current === entry.sha256) return 'unchanged';
+  assertWrittenByCrashpilot(current, entry);
   if (!entry.existed) {
-    if (stat === null) return 'unchanged';
     unlinkSync(abs);
     return 'removed';
   }
   if (missingDir !== null) throw new CrashpilotError('parent directory is missing');
-  restoreExisting(dir, abs, entry, stat);
+  restoreExisting(dir, abs, entry);
   return 'restored';
 }
 
@@ -258,8 +266,9 @@ function collectRemovedDirs(rootReal, entries) {
 }
 
 /**
- * Puts every saved file back byte for byte, removes files that did not exist at save, and removes the
- * directories created since, when empty. Files that cannot be restored or verified are listed in `failed`.
+ * Puts back, byte for byte, every saved file that still holds the bytes CrashPilot marked; removes such files that
+ * did not exist at save, and the directories created since, when empty. A file that equals its snapshot is left
+ * alone. A file changed outside CrashPilot, or one that cannot be restored or verified, is listed in `failed`.
  */
 export function restoreSnapshot(root, issueId) {
   const { rootReal, dir, manifest } = loadSnapshot(root, issueId);
@@ -295,4 +304,30 @@ function hasChanged(rootReal, entry) {
 export function snapshotStatus(root, issueId) {
   const { rootReal, manifest } = loadSnapshot(root, issueId);
   return { files: manifest.files.map((entry) => ({ path: entry.path, changed: hasChanged(rootReal, entry) })) };
+}
+
+function planMarks(rootReal, manifest, paths) {
+  if (!Array.isArray(paths) || paths.length === 0) throw new CrashpilotError('no paths given');
+  const byPath = new Map(manifest.files.map((entry) => [entry.path, entry]));
+  const rels = [...new Set(paths.map(normalizeRelPath))];
+  return rels.map((rel) => {
+    const entry = byPath.get(rel);
+    if (!entry) throw new CrashpilotError('path is not in the snapshot');
+    const { abs } = resolveTarget(rootReal, rel);
+    const stat = statSnapshotTarget(abs);
+    if (stat === null) throw new CrashpilotError('path is missing');
+    return { entry, sha256: sha256Of(readTargetBytes({ abs, stat })) };
+  });
+}
+
+/**
+ * Records, for each path already in the snapshot, the sha256 of the bytes CrashPilot just wrote, so `restore` can
+ * tell its own writes from later edits. Every path is checked before the manifest is written, once.
+ */
+export function markSnapshot(root, issueId, paths) {
+  const { rootReal, dir, manifest } = loadSnapshot(root, issueId);
+  const marks = planMarks(rootReal, manifest, paths);
+  for (const { entry, sha256 } of marks) entry.marked = sha256;
+  writeManifest(dir, manifest);
+  return { files: marks.map(({ entry }) => ({ path: entry.path, marked: entry.marked })) };
 }

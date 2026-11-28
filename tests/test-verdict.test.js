@@ -301,8 +301,13 @@ test('exit 2 on a bad moduleDir', () => {
   for (const moduleDir of bad) assertRefused({ 1: moduleDir }, `moduleDir ${JSON.stringify(moduleDir)}`);
 });
 
-test('accepts a nested moduleDir and the dot module', () => {
-  for (const moduleDir of ['feature/cart', 'a-b/c_d/e.f', '.']) {
+// Fix maps only files under `<moduleDir>/src/main/`, so a root module (`.`) is never a moduleDir it passes.
+test('exit 2 on a dot segment in moduleDir, the root module included', () => {
+  for (const moduleDir of ['.', './app', 'app/.', 'feature/./cart']) assertRefused({ 1: moduleDir }, `moduleDir ${JSON.stringify(moduleDir)}`);
+});
+
+test('accepts a nested moduleDir and dots inside a segment', () => {
+  for (const moduleDir of ['feature/cart', 'a-b/c_d/e.f', '.hidden', 'a..b']) {
     const root = makeRoot();
     writeMarker(root, -10);
     const run = runCli([root, moduleDir, 'testDebugUnitTest', TEST_CLASS, `--after=${MARKER}`]);

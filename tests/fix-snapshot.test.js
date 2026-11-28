@@ -4,11 +4,12 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import {
   chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { restoreSnapshot, saveSnapshot, snapshotStatus } from '../scripts/lib/fix-snapshot.js';
+import { markSnapshot, restoreSnapshot, saveSnapshot, snapshotStatus } from '../scripts/lib/fix-snapshot.js';
 
 const cliPath = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'fix-snapshot.js');
 const ID = 'issue-1';
@@ -58,6 +59,7 @@ test('save then restore is byte-exact for CRLF, no trailing newline, UTF-8 multi
   const root = makeRepo(t, SAMPLES);
   saveSnapshot(root, ID, Object.keys(SAMPLES));
   for (const name of Object.keys(SAMPLES)) writeFileSync(join(root, name), 'patched\n');
+  markSnapshot(root, ID, Object.keys(SAMPLES));
   const result = restoreSnapshot(root, ID);
   assert.deepEqual(result.failed, []);
   assert.deepEqual([...result.restored].sort(), Object.keys(SAMPLES).sort());
@@ -72,6 +74,7 @@ test('restore keeps the file mode', (t) => {
   saveSnapshot(root, ID, ['run.sh']);
   writeFileSync(join(root, 'run.sh'), 'changed\n');
   chmodSync(join(root, 'run.sh'), 0o600);
+  markSnapshot(root, ID, ['run.sh']);
   restoreSnapshot(root, ID);
   assert.equal(statSync(join(root, 'run.sh')).mode & 0o7777, 0o755);
 });
@@ -91,6 +94,7 @@ test('a file that did not exist is removed on restore, with directories created 
   saveSnapshot(root, ID, ['src/new/deep/Test.kt']);
   mkdirSync(join(root, 'src/new/deep'), { recursive: true });
   writeFileSync(join(root, 'src/new/deep/Test.kt'), 'test');
+  markSnapshot(root, ID, ['src/new/deep/Test.kt']);
   const result = restoreSnapshot(root, ID);
   assert.deepEqual(result.removed, ['src/new/deep/Test.kt']);
   assert.deepEqual(result.removedDirs, ['src/new/deep', 'src/new']);
@@ -103,6 +107,7 @@ test('restore never removes a directory that was there at save or is not empty',
   saveSnapshot(root, ID, ['src/new/Test.kt', 'src/Other.kt']);
   mkdirSync(join(root, 'src/new'));
   writeFileSync(join(root, 'src/new/Test.kt'), 'test');
+  markSnapshot(root, ID, ['src/new/Test.kt']);
   writeFileSync(join(root, 'src/new/user-note.txt'), 'mine');
   const result = restoreSnapshot(root, ID);
   assert.deepEqual(result.removed, ['src/new/Test.kt']);
@@ -119,6 +124,7 @@ test('the first snapshot of a path wins and --fresh replaces the session', (t) =
   assert.equal(second.files[0].new, false);
   assert.equal(second.files[0].sha256, first.files[0].sha256);
   assert.equal(second.session, first.session);
+  markSnapshot(root, ID, ['a.kt']);
   restoreSnapshot(root, ID);
   assert.equal(readFileSync(join(root, 'a.kt'), 'utf8'), 'original\n');
 
@@ -127,6 +133,7 @@ test('the first snapshot of a path wins and --fresh replaces the session', (t) =
   assert.equal(fresh.files[0].new, true);
   assert.notEqual(fresh.session, first.session);
   writeFileSync(join(root, 'a.kt'), 'patched again\n');
+  markSnapshot(root, ID, ['a.kt']);
   restoreSnapshot(root, ID);
   assert.equal(readFileSync(join(root, 'a.kt'), 'utf8'), 'second state\n');
 });
@@ -138,6 +145,7 @@ test('a later save adds a new path to the same session', (t) => {
   assert.deepEqual(second.files.map((f) => f.new), [false, true]);
   assert.equal(second.session, first.session);
   writeFileSync(join(root, 'b.kt'), 'patched');
+  markSnapshot(root, ID, ['b.kt']);
   restoreSnapshot(root, ID);
   assert.equal(readFileSync(join(root, 'b.kt'), 'utf8'), 'b');
 });
@@ -170,6 +178,7 @@ test('status reports changed after an edit and unchanged after restore', (t) => 
   writeFileSync(join(root, 'a.kt'), 'edited');
   writeFileSync(join(root, 'new.kt'), 'created');
   assert.deepEqual(snapshotStatus(root, ID).files.map((f) => f.changed), [true, false, true]);
+  markSnapshot(root, ID, ['a.kt', 'new.kt']);
   restoreSnapshot(root, ID);
   assert.deepEqual(snapshotStatus(root, ID).files.map((f) => f.changed), [false, false, false]);
 });
@@ -275,6 +284,7 @@ test('restore verifies sha256 and lists mismatches in failed, leaving the file u
   writeFileSync(join(dir, manifest.files[0].blob), 'tampered');
   writeFileSync(join(root, 'a.kt'), 'patched a');
   writeFileSync(join(root, 'b.kt'), 'patched b');
+  markSnapshot(root, ID, ['a.kt', 'b.kt']);
   const result = restoreSnapshot(root, ID);
   assert.deepEqual(result.restored, ['b.kt']);
   assert.deepEqual(result.failed.map((f) => f.path), ['a.kt']);
@@ -320,6 +330,7 @@ test('CLI: save, status and restore print JSON and exit 0', (t) => {
   assert.equal(saved.status, 0, saved.stderr);
   assert.equal(JSON.parse(saved.stdout).files.length, 2);
   writeFileSync(join(root, 'a.kt'), 'patched');
+  assert.equal(runCli(['mark', root, ID, 'a.kt']).status, 0);
   const status = runCli(['status', root, ID]);
   assert.equal(status.status, 0);
   assert.deepEqual(JSON.parse(status.stdout).files.map((f) => f.changed), [true, false]);
@@ -347,6 +358,7 @@ test('CLI: a restore with failures exits 1 and still prints the result', (t) => 
   const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
   writeFileSync(join(dir, manifest.files[0].blob), 'tampered');
   writeFileSync(join(root, 'a.kt'), 'patched');
+  markSnapshot(root, ID, ['a.kt']);
   const result = runCli(['restore', root, ID]);
   assert.equal(result.status, 1);
   assert.equal(JSON.parse(result.stdout).failed.length, 1);
@@ -358,6 +370,7 @@ test('a failing --fresh leaves the old snapshot restorable byte-exact', (t) => {
   const root = makeRepo(t, { 'a.kt': 'original\r\n', 'b.kt': 'b' });
   saveSnapshot(root, ID, ['a.kt']);
   writeFileSync(join(root, 'a.kt'), 'patched');
+  markSnapshot(root, ID, ['a.kt']);
   chmodSync(join(root, 'b.kt'), 0o000);
   const cli = runCli(['save', root, ID, '--fresh', 'a.kt', 'b.kt']);
   assert.equal(cli.status, 1);
@@ -374,6 +387,7 @@ test('a successful --fresh drops the blobs of the old session', (t) => {
   saveSnapshot(root, ID, ['a.kt'], { fresh: true });
   assert.equal(readdirSync(join(root, '.crashpilot', 'snapshots', ID, 'files')).length, 1);
   writeFileSync(join(root, 'a.kt'), 'patched');
+  markSnapshot(root, ID, ['a.kt']);
   assert.deepEqual(restoreSnapshot(root, ID).restored, ['a.kt']);
   assert.equal(readFileSync(join(root, 'a.kt'), 'utf8'), 'a');
 });
@@ -385,6 +399,7 @@ test('a leftover that cannot be cleaned up does not undo a --fresh save that alr
   const saved = saveSnapshot(root, ID, ['a.kt'], { fresh: true });
   assert.equal(saved.files[0].new, true);
   writeFileSync(join(root, 'a.kt'), 'patched');
+  markSnapshot(root, ID, ['a.kt']);
   const result = restoreSnapshot(root, ID);
   assert.deepEqual(result.failed, []);
   assert.equal(readFileSync(join(root, 'a.kt'), 'utf8'), 'original\r\n');
@@ -425,4 +440,133 @@ test('CLI: usage errors exit 2', (t) => {
     assert.equal(result.status, 2, args.join(' '));
     assert.match(result.stderr, /^crashpilot-fix-snapshot: usage: [^\n]+\n$/);
   }
+});
+
+const OUTSIDE = 'changed outside CrashPilot';
+const manifestOf = (root) => JSON.parse(readFileSync(join(root, '.crashpilot', 'snapshots', ID, 'manifest.json'), 'utf8'));
+const sha256 = (text) => createHash('sha256').update(text).digest('hex');
+
+test('mark records the sha256 of the bytes CrashPilot just wrote, per snapshotted path', (t) => {
+  const root = makeRepo(t, { 'a.kt': 'a' });
+  saveSnapshot(root, ID, ['a.kt', 'src/new/T.kt']);
+  writeFileSync(join(root, 'a.kt'), 'patched');
+  mkdirSync(join(root, 'src/new'), { recursive: true });
+  writeFileSync(join(root, 'src/new/T.kt'), 'test');
+  const result = markSnapshot(root, ID, ['a.kt', 'src/new/T.kt']);
+  assert.deepEqual(result.files, [{ path: 'a.kt', marked: sha256('patched') }, { path: 'src/new/T.kt', marked: sha256('test') }]);
+  assert.deepEqual(manifestOf(root).files.map((f) => f.marked), [sha256('patched'), sha256('test')]);
+});
+
+test('save writes marked null, a later save keeps a mark and --fresh drops it', (t) => {
+  const root = makeRepo(t, { 'a.kt': 'a', 'b.kt': 'b' });
+  saveSnapshot(root, ID, ['a.kt']);
+  assert.equal(manifestOf(root).files[0].marked, null);
+  writeFileSync(join(root, 'a.kt'), 'patched');
+  markSnapshot(root, ID, ['a.kt']);
+  saveSnapshot(root, ID, ['a.kt', 'b.kt']);
+  assert.deepEqual(manifestOf(root).files.map((f) => f.marked), [sha256('patched'), null]);
+  saveSnapshot(root, ID, ['a.kt'], { fresh: true });
+  assert.equal(manifestOf(root).files[0].marked, null);
+});
+
+test('mark refuses a path that is not in the snapshot, a missing file and a symlink, and writes nothing', (t) => {
+  const root = makeRepo(t, { 'a.kt': 'a', 'other.kt': 'o' });
+  saveSnapshot(root, ID, ['a.kt', 'new.kt', 'link.kt']);
+  symlinkSync(join(root, 'other.kt'), join(root, 'link.kt'));
+  const before = readFileSync(join(root, '.crashpilot', 'snapshots', ID, 'manifest.json'));
+  assertRefusal(() => markSnapshot(root, ID, ['a.kt', 'other.kt']), /not in the snapshot/);
+  assertRefusal(() => markSnapshot(root, ID, ['a.kt', 'new.kt']), /missing/);
+  assertRefusal(() => markSnapshot(root, ID, ['link.kt']), /symlink/);
+  assertRefusal(() => markSnapshot(root, ID, ['../x.kt']), /parent/);
+  assertRefusal(() => markSnapshot(root, ID, []), /no paths/);
+  assert.ok(readFileSync(join(root, '.crashpilot', 'snapshots', ID, 'manifest.json')).equals(before));
+});
+
+test('mark refuses without a snapshot and creates nothing', (t) => {
+  const root = makeRepo(t, { 'a.kt': 'a' });
+  assertRefusal(() => markSnapshot(root, ID, ['a.kt']), /no snapshot/);
+  assert.equal(existsSync(join(root, '.crashpilot')), false);
+});
+
+test('restore leaves a snapshotted file that CrashPilot never changed alone and does not list it', (t) => {
+  const root = makeRepo(t, { 'a.kt': 'a' });
+  saveSnapshot(root, ID, ['a.kt', 'new.kt']);
+  assert.deepEqual(restoreSnapshot(root, ID), { restored: [], removed: [], removedDirs: [], failed: [] });
+  assert.equal(readFileSync(join(root, 'a.kt'), 'utf8'), 'a');
+});
+
+test('restore never overwrites a file changed outside CrashPilot and lists it in failed', (t) => {
+  const root = makeRepo(t, { 'edited.kt': 'e', 'unmarked.kt': 'u', 'kept.kt': 'k', 'gone.kt': 'g' });
+  saveSnapshot(root, ID, ['edited.kt', 'unmarked.kt', 'kept.kt', 'gone.kt', 'created.kt', 'user-new.kt']);
+  writeFileSync(join(root, 'edited.kt'), 'patched');
+  writeFileSync(join(root, 'created.kt'), 'test');
+  markSnapshot(root, ID, ['edited.kt', 'created.kt']);
+  writeFileSync(join(root, 'edited.kt'), 'patched, then the user typed here');
+  writeFileSync(join(root, 'created.kt'), 'test, then the user typed here');
+  writeFileSync(join(root, 'unmarked.kt'), 'the user typed here');
+  writeFileSync(join(root, 'user-new.kt'), 'the user made this');
+  rmSync(join(root, 'gone.kt'));
+  const result = restoreSnapshot(root, ID);
+  assert.deepEqual(result.restored, []);
+  assert.deepEqual(result.removed, []);
+  assert.deepEqual(result.failed, ['edited.kt', 'unmarked.kt', 'gone.kt', 'created.kt', 'user-new.kt'].map((path) => ({ path, reason: OUTSIDE })));
+  assert.equal(readFileSync(join(root, 'edited.kt'), 'utf8'), 'patched, then the user typed here');
+  assert.equal(readFileSync(join(root, 'created.kt'), 'utf8'), 'test, then the user typed here');
+  assert.equal(readFileSync(join(root, 'unmarked.kt'), 'utf8'), 'the user typed here');
+  assert.equal(readFileSync(join(root, 'user-new.kt'), 'utf8'), 'the user made this');
+  assert.equal(existsSync(join(root, 'gone.kt')), false);
+  assert.equal(readFileSync(join(root, 'kept.kt'), 'utf8'), 'k');
+});
+
+test('Gate 2 cancelled: Revert removes the marked test file and leaves the never-edited target alone', (t) => {
+  const root = makeRepo(t, { 'app/src/main/Cart.kt': 'shipped\n' });
+  writeFileSync(join(root, 'app/src/main/Cart.kt'), 'shipped\n// local note\n');
+  const test = 'app/src/test/java/CartTest.kt';
+  saveSnapshot(root, ID, [test], { fresh: true });
+  mkdirSync(join(root, 'app/src/test/java'), { recursive: true });
+  writeFileSync(join(root, test), 'class CartTest');
+  markSnapshot(root, ID, [test]);
+  assert.equal(saveSnapshot(root, ID, ['app/src/main/Cart.kt']).files[0].dirty, true);
+  writeFileSync(join(root, 'app/src/main/Cart.kt'), 'shipped\n// local note\n// typed while Gate 2 was open\n');
+  const result = restoreSnapshot(root, ID);
+  assert.deepEqual(result.removed, [test]);
+  assert.deepEqual(result.removedDirs, ['app/src/test/java', 'app/src/test']);
+  assert.deepEqual(result.failed, [{ path: 'app/src/main/Cart.kt', reason: OUTSIDE }]);
+  assert.equal(readFileSync(join(root, 'app/src/main/Cart.kt'), 'utf8'), 'shipped\n// local note\n// typed while Gate 2 was open\n');
+});
+
+test('a manifest with a malformed mark is corrupt', (t) => {
+  const root = makeRepo(t, { 'a.kt': 'a' });
+  saveSnapshot(root, ID, ['a.kt']);
+  const manifestPath = join(root, '.crashpilot', 'snapshots', ID, 'manifest.json');
+  const manifest = manifestOf(root);
+  for (const marked of ['zz', 1, true]) {
+    writeFileSync(manifestPath, JSON.stringify({ ...manifest, files: [{ ...manifest.files[0], marked }] }));
+    assertRefusal(() => restoreSnapshot(root, ID), /corrupt/);
+    assertRefusal(() => markSnapshot(root, ID, ['a.kt']), /corrupt/);
+  }
+});
+
+test('CLI: mark prints JSON and exits 0, refuses an unknown path with exit 1', (t) => {
+  const root = makeRepo(t, { 'a.kt': 'a' });
+  assert.equal(runCli(['save', root, ID, '--fresh', 'a.kt']).status, 0);
+  writeFileSync(join(root, 'a.kt'), 'patched');
+  const marked = runCli(['mark', root, ID, 'a.kt']);
+  assert.equal(marked.status, 0, marked.stderr);
+  assert.deepEqual(JSON.parse(marked.stdout), { files: [{ path: 'a.kt', marked: sha256('patched') }] });
+  const refused = runCli(['mark', root, ID, 'b.kt']);
+  assert.equal(refused.status, 1);
+  assert.equal(refused.stdout, '');
+  assert.match(refused.stderr, /^crashpilot-fix-snapshot: path is not in the snapshot\n$/);
+  assert.equal(runCli(['mark', root, ID]).status, 2);
+  assert.equal(runCli(['mark', root, ID, '--fresh', 'a.kt']).status, 1);
+});
+
+test('restore lists an oversize file at a path that did not exist as changed outside CrashPilot, and keeps it', (t) => {
+  const root = makeRepo(t, { 'a.kt': 'a' });
+  saveSnapshot(root, ID, ['big.bin']);
+  writeFileSync(join(root, 'big.bin'), Buffer.alloc(EIGHT_MIB + 1));
+  const result = restoreSnapshot(root, ID);
+  assert.deepEqual(result.failed, [{ path: 'big.bin', reason: OUTSIDE }]);
+  assert.equal(statSync(join(root, 'big.bin')).size, EIGHT_MIB + 1);
 });

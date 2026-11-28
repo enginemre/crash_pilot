@@ -336,6 +336,32 @@ test("saved-report template and testing guide agree on the blamed exception line
   assert.ok(template.includes("single spaces"), "rca-template.md must collapse a multi-line message");
 });
 
+test("red check 3 tests the report's line when the code did not move, and Gate 2 says when it did not", () => {
+  // Ruling 22: an NPE-type Frames-branch red at the right method but another line is not the crash.
+  const guide = readFixReference("testing-guide.md");
+  const check3 = guide.slice(guide.indexOf("3. In the stack of that exception"), guide.indexOf("4. The failure matches the crash:"));
+  for (const needle of [
+    "Line test, whichever branch check 4 takes",
+    "`drift.changed` is `false`",
+    "working tree differs from the shipped build at line <L>",
+    "`<File>.kt:<L>` or `<File>.java:<L>`",
+    "Another line is red for another reason.",
+    "skip the line test",
+  ]) {
+    assert.ok(check3.includes(needle), `red check 3 must say ${needle}`);
+  }
+  const template = readFixReference("fix-template.md");
+  for (const line of ["Line not checked: the code changed since the shipped build.", "Line not checked: the drift check did not run."]) {
+    assert.ok(template.includes(`| ${line} | translated |`), `fix-template.md Fixed texts must hold ${line}`);
+  }
+  const gate2 = template.slice(template.indexOf("## Gate 2 screen"), template.indexOf("## Result screen"));
+  assert.ok(gate2.includes("<line-not-checked line, only when red check 3 skipped its line test>"));
+  const step10 = fixBody().slice(fixBody().indexOf("## Step 10: Red"), fixBody().indexOf("## Step 11: Not red"));
+  assert.ok(step10.includes("Check 3's line test takes the report's line `<L>` (step 2), the file name of `<file>`, and the agent's `drift.changed` and gaps"));
+  assert.ok(step10.includes("line-not-checked line"));
+  assert.ok(fixBody().includes("line `<L>`, Locate status"), "fix step 2 must take the report's line for check 3");
+});
+
 test("regression-validator is read-only and pins its plan contract", () => {
   const text = readFileSync(new URL("regression-validator.md", agentsDir), "utf8");
   assert.equal(parseFrontmatter(text).tools, "Read, Grep, Glob, Bash");
@@ -470,9 +496,91 @@ test("fix template is the single source of the fix skill's reasons and stop text
     "Fix needs an in-app frame mapped to a local file; the saved RCA has none (<status>).",
     "Fix needs a Medium or High confidence RCA; this one is Low (<main reason>).",
     "Which file ships the crashing class?",
+    "The mapped file `<file>` is not under a module's `src/main`; fix supports module main source sets only.",
   ]) {
     assert.ok(template.includes(needle), `fix-template.md must hold ${needle}`);
   }
+});
+
+test("fix Rule 2 names its three writes and then no other file, so the new test file is not outside the rule", () => {
+  const rule2 = fixBody().split("\n").find((line) => line.startsWith("2. **Writes, and only after their gate.**"));
+  assert.ok(rule2, "fix Rule 2 must exist");
+  assert.ok(rule2.includes("the patch with Edit, after Gate 2 `Apply patch`, exactly the edits shown, only in files under `<moduleDir>/src/main/`"));
+  assert.ok(rule2.includes("No other file: never a build file"));
+  assert.doesNotMatch(rule2, /or a file outside `<moduleDir>\/src\/main\/`/, "the test file lives outside src/main and is allowed");
+});
+
+test("plan screens say when drift was not checked, without repeating the gap's own prefix", () => {
+  const template = readFixReference("fix-template.md");
+  assert.ok(template.includes("| Drift not checked (plan screens, `drift.changed: null`) | Drift not checked (<gap>). | translated |"));
+  assert.ok(template.includes("the agent's drift gap without its leading `drift not checked: `"));
+  assert.ok(template.includes("or drift was not checked>"), "the dry-run screen's drift slot covers the not-checked case");
+  const body = fixBody();
+  const step5 = body.slice(body.indexOf("## Step 5: Check the plan"), body.indexOf("## Step 6: Not reproducible"));
+  assert.ok(step5.includes("`drift.changed: null` (`<to>` unknown, or the check could not run) gives \"Drift not checked (<gap>).\""));
+});
+
+test("the red checks read the result file that holds the matched case, nested classes included", () => {
+  const step10 = fixBody().slice(fixBody().indexOf("## Step 10: Red"), fixBody().indexOf("## Step 11: Not red"));
+  assert.ok(step10.includes("The files are the verdict's `files`"));
+  assert.ok(step10.includes("`TEST-<testClass>$<Nested>.xml` for a case in a nested class"));
+  const guide = readFixReference("testing-guide.md");
+  assert.ok(guide.includes("`TEST-<testClass>$<Nested>.xml` in the same directory when the case is in a nested class"));
+});
+
+test("fix warns on the Gate 1 screen when .crashpilot/.gitignore has no * line, and never edits it", () => {
+  const line = "`.crashpilot/.gitignore` has no `*` line, so the snapshots may show as untracked files.";
+  const template = readFixReference("fix-template.md");
+  assert.ok(template.includes(`| ${line} | translated |`));
+  assert.ok(template.includes("<gitignore line, only when `.crashpilot/.gitignore` exists without a `*` line>"));
+  const step9 = fixBody().slice(fixBody().indexOf("## Step 9: Gate 1"), fixBody().indexOf("## Step 10: Red"));
+  assert.ok(step9.includes("First Read `<root>/.crashpilot/.gitignore` (never edit it)."));
+  assert.ok(step9.includes(line));
+});
+
+test("the dirty-target sentences have one place: the Gate 2 question text", () => {
+  const step10 = fixBody().slice(fixBody().indexOf("## Step 10: Red"), fixBody().indexOf("## Step 11: Not red"));
+  assert.ok(step10.includes("Its question text holds, in path order, one sentence per patch file"));
+  assert.ok(step10.includes("The dirty sentences go nowhere else."));
+  const template = readFixReference("fix-template.md");
+  assert.ok(template.includes("inside the Gate 2 question text, before \"Apply this patch to `<files>`?\""));
+  assert.ok(template.includes("Its question text starts with the dirty-target sentence of each dirty file"));
+  assert.doesNotMatch(template, /dirty-target sentence per dirty file before it/, "no second placement before the question");
+});
+
+test("a mapped file outside a module's src/main gets its own stop, and test-verdict has no root module", () => {
+  const entry = fixBody().slice(fixBody().indexOf("## Step 2: Entry"), fixBody().indexOf("## Step 3: Discovery"));
+  assert.ok(entry.includes("The mapped file `<file>` is not under a module's `src/main`; fix supports module main source sets only."));
+  for (const kind of ["root-module", "flavor source set", "KMP source set"]) assert.ok(entry.includes(kind), `fix step 2 must name the ${kind} case`);
+  assert.ok(entry.includes("status `unsafe path`"), "unsafe characters and `..` keep the unsafe path stop");
+  const verdictDoc = readFileSync(new URL("../docs/reference/test-verdict-output.md", import.meta.url), "utf8");
+  assert.doesNotMatch(verdictDoc, /root module/, "test-verdict has no root-module moduleDir");
+  assert.ok(verdictDoc.includes("with no `.` or `..` segment"));
+});
+
+test("saved report keys stay literal in every language, and fix keys only on them", () => {
+  // Fix reads the saved report, which rca writes in the user's language; a translated key would break every entry check.
+  const keys = [
+    "`Blamed exception (`", "`chosen`", "`found`", "`ambiguous`", "`weak-match`", "`not-found`", "`not-in-app`",
+    "`High`", "`Medium`", "`Low`", "`boundary <hash>`", "`boundary unknown`", "`(toVersion)`", "`(fromVersion)`", "`(toVersion, fromVersion)`",
+  ];
+  const template = readFixReference("rca-template.md");
+  const rules = template.slice(template.indexOf("## Rules"), template.indexOf("## Citation formats"));
+  assert.ok(rules.includes("never translated, even when the labels around them are"), "rca-template.md Rules must keep the report keys literal");
+  for (const key of keys) assert.ok(rules.includes(key), `rca-template.md Rules must list the literal key ${key}`);
+  assert.ok(template.includes("Chosen cell is `chosen`"), "the saved Frames table marks the chosen row with a literal token");
+  const rca = readFileSync(new URL("rca/SKILL.md", skillsDir), "utf8");
+  const save = rca.slice(rca.indexOf("## Step 9: Save"), rca.indexOf("## Follow-up questions"));
+  assert.ok(save.includes("except its report keys, which stay literal"), "rca step 9.1 must keep the report keys literal");
+  for (const key of ["`Blamed exception (`", "`chosen`", "`High`", "`Medium`", "`Low`", "`boundary <hash>`", "`boundary unknown`"]) {
+    assert.ok(save.includes(key), `rca step 9.1 must name ${key}`);
+  }
+  const body = fixBody();
+  const entry = body.slice(body.indexOf("## Step 2: Entry"), body.indexOf("## Step 3: Discovery"));
+  assert.ok(entry.includes("Key only on its literal report keys"), "fix step 2 must key only on the literal report keys");
+  assert.ok(entry.includes("Chosen cell starts with `chosen`"));
+  assert.ok(entry.includes("the Locate status is not `found` or `ambiguous`"), "any other status text stops fix");
+  assert.ok(entry.includes("The Confidence level word is not `High` or `Medium`"), "any other level word stops fix");
 });
 
 test("fix inputs: the saved report's boundary rows are parseable and the verdict marker is never touched", () => {
@@ -492,18 +600,45 @@ test("fix inputs: the saved report's boundary rows are parseable and the verdict
   assert.ok(agent.includes("skip the rest of this step"), "a failed git show ends the headLine search");
 });
 
-test("fix skill runs each script in the pre-approved quoted form, with the three snapshot forms", () => {
+test("fix skill runs each script in the pre-approved quoted form, with the four snapshot forms", () => {
   const body = fixBody();
   for (const needle of [
     `node "\${CLAUDE_PLUGIN_ROOT}/scripts/discovery.js" '<root>'`,
     `node "\${CLAUDE_PLUGIN_ROOT}/scripts/fix-snapshot.js" save '<root>' '<issueId>' --fresh '<testFile>'`,
     `node "\${CLAUDE_PLUGIN_ROOT}/scripts/fix-snapshot.js" save '<root>' '<issueId>' '<path>'`,
+    `node "\${CLAUDE_PLUGIN_ROOT}/scripts/fix-snapshot.js" mark '<root>' '<issueId>' '<path>'`,
     `node "\${CLAUDE_PLUGIN_ROOT}/scripts/fix-snapshot.js" restore '<root>' '<issueId>'`,
     `node "\${CLAUDE_PLUGIN_ROOT}/scripts/fix-snapshot.js" status '<root>' '<issueId>'`,
     `node "\${CLAUDE_PLUGIN_ROOT}/scripts/test-verdict.js" '<root>' '<moduleDir>' '<testTask>' '<testClass>' '--after=<relpath>' '--expect=<expectedFailure>'`,
     "./gradlew '<module>:<testTask>' --tests '<testClass>'",
   ]) {
     assert.ok(body.includes(needle), `fix skill must show ${needle}`);
+  }
+});
+
+test("fix marks what it wrote, and Revert keeps a file changed outside CrashPilot", () => {
+  // Ruling 23: restore overwrites only the bytes CrashPilot marked, so the user's edits made during the run survive.
+  const body = fixBody();
+  for (const needle of [
+    "**Mark what you wrote.**",
+    "`fix-snapshot.js mark` with `<testFile>`",
+    "when at least one Edit changed a file, `fix-snapshot.js mark` those files once",
+    "`changed outside CrashPilot`",
+    "The written files could not be recorded, so Revert cannot remove them (<stderr line>)",
+    "Kept <paths>: changed outside CrashPilot during the run, so Revert left them as they are.",
+  ]) {
+    assert.ok(body.includes(needle), `fix skill must mention ${needle}`);
+  }
+  const template = readFixReference("fix-template.md");
+  for (const needle of [
+    "| Kept after a restore (`failed` reason `changed outside CrashPilot`) | Kept <paths>: changed outside CrashPilot during the run, so Revert left them as they are. | translated |",
+    "| `fix-snapshot.js mark` refused, after the test Write or the patch Edits | The written files could not be recorded, so Revert cannot remove them (<stderr line>) |",
+  ]) {
+    assert.ok(template.includes(needle), `fix-template.md must hold ${needle}`);
+  }
+  const doc = readFileSync(new URL("../docs/reference/fix-snapshot-output.md", import.meta.url), "utf8");
+  for (const needle of ["node scripts/fix-snapshot.js mark '<root>' '<issueId>' '<relpath>'...", "`changed outside CrashPilot`", "`path is not in the snapshot`", "`marked`"]) {
+    assert.ok(doc.includes(needle), `fix-snapshot-output.md must document ${needle}`);
   }
 });
 

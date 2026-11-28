@@ -16,7 +16,7 @@ Pre-release (slice 3: Android RCA and fix).
 
 `rca` uses the app from `--app`, else `apps.android` in `.crashpilot.json`, else asks you. Its investigator agent runs read-only git commands; Claude Code asks you to approve each call.
 
-`fix` calls no Crashlytics tool; it reads the saved report only. It writes only the new test file, the approved patch edits in the mapped module's `src/main`, and byte-exact snapshots under `.crashpilot/snapshots/<issue>/` that Revert uses (never git). `--dry-run` writes nothing and runs no test. `fix` pre-approves only its own scripts, so on top of its two gates Claude Code asks you to approve each test write, patch edit and Gradle run; a denied prompt stops that step, and fix never retries it another way.
+`fix` calls no Crashlytics tool; it reads the saved report only. It writes only the new test file, the approved patch edits in the mapped module's `src/main`, and byte-exact snapshots under `.crashpilot/snapshots/<issue>/` that Revert uses (never git). Revert puts back only what fix wrote: a file you change during the run is kept as it is. `--dry-run` writes nothing and runs no test. `fix` pre-approves only its own scripts, so on top of its two gates Claude Code asks you to approve each test write, patch edit and Gradle run; a denied prompt stops that step, and fix never retries it another way.
 
 ## Install
 

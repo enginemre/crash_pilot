@@ -6,6 +6,12 @@ The `rca` skill prints its result with this template. The screen version is comp
 
 - Every claim carries a citation (formats below). A claim with no evidence is not written.
 - Labels are in the user's conversation language. Citation tags, code, symbols and paths stay literal. This template is English.
+- Report keys stay literal in the saved report and are never translated, even when the labels around them are, because `/crashpilot:fix` parses them:
+  - the `Blamed exception (` prefix of the Frames line;
+  - the `chosen` marker that opens the chosen frame's Chosen cell;
+  - the Locate status codes: `found`, `ambiguous`, `weak-match`, `not-found`, `not-in-app`;
+  - the Confidence level word: `High`, `Medium`, `Low`;
+  - the boundary row prefixes `boundary <hash>` and `boundary unknown`, and their markers `(toVersion)`, `(fromVersion)` and `(toVersion, fromVersion)`.
 - Header values are quoted issue fields, not claims, so they need no citation.
 - Write redacted values as the model sees them (`[REDACTED]`). Never repeat a raw email, phone, token or user id; if one appears, say redaction may not be active (`privacy.md`).
 - Never write a `file:line` for a frame that is unmapped, obfuscated or `weak-match`, or whose line count at the crashing build (`<to>`) was not read. For `ambiguous`, cite every candidate path that passes that check and claim nothing about the code in them.
@@ -89,7 +95,7 @@ Written only after consent, through `scripts/save-report.js`. It adds the detail
 Blamed exception (<event id>): `<type>: <message>`
 | Frame | File:line | Owner | Chosen | Locate status | Mapped path |
 | --- | --- | --- | --- | --- | --- |
-(the blamed exception's frames; the chosen frame marked, with the reason)
+(the blamed exception's frames; the chosen frame's Chosen cell is `chosen`, then the reason; its Locate status is the literal code)
 
 The `Blamed exception` line is mandatory, one line right above the table, in exactly the form shown. `<type>` is fully qualified. `<message>` is as received, so redacted values stay `[REDACTED]`. A multi-line message collapses newlines to single spaces. When the message is empty (`throw MyException()`), write only `<type>`, with no `: `. For an ANR there is no blamed exception: omit the line. Otherwise both come from the sampled event's blamed exception. For a wrapped crash, that is the exception whose frames were chosen: the innermost `Caused by` with the in-app frame. The fix skill reads this line for its red check, because it reads only the saved report.
 

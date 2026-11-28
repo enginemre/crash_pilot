@@ -1,7 +1,8 @@
 // Checks a real `/crashpilot:fix` session: the order of the two approval gates, the red and green verdicts, and
 // the writes the skill promises never to make. Used by verify-fix-transcript.js on the user-run gate.
+import { posix } from 'node:path';
 import {
-  findBashWrites, findGitViolations, isGradleRun, snapshotSubcommands,
+  findBashWrites, findGitViolations, isGradleRun, snapshotSaves, snapshotSubcommands,
 } from './bash-commands.js';
 import { collectStrings, resultText } from './transcript-checks.js';
 
@@ -141,6 +142,16 @@ function verdictResults(timeline) {
 
 const isCrashRed = ({ verdict }) => verdict.status === 'red' && verdict.expectMatched === true;
 const isGreen = ({ verdict }) => verdict.status === 'green';
+// Every status test-verdict.js prints; in a not-red run any of them may come before the restore.
+const VERDICT_STATUSES = new Set(['red', 'green', 'not-run', 'stale', 'no-tests']);
+const isVerdict = ({ verdict }) => VERDICT_STATUSES.has(verdict.status);
+
+// A save counts only when its result came back without an error: a refused save snapshotted nothing.
+function savedSnapshots(timeline) {
+  const succeeded = new Set(timeline.filter((step) => step.kind === 'result' && !step.isError).map((step) => step.id));
+  return bashSteps(timeline).filter((step) => succeeded.has(step.id))
+    .flatMap((step) => snapshotSaves(bashCommand(step)).map((save) => ({ ...save, position: step.position })));
+}
 
 function commandOf(step) {
   const command = bashCommand(step).replace(/\s+/g, ' ').trim();
@@ -209,6 +220,21 @@ function checkWritePaths(timeline) {
   return outcome('writes stay in test and main sources', bad, (step) => `${writePathProblem(step)}: ${toolTarget(step)}`);
 }
 
+// The Write and Edit tools take `<root>/<relpath>` and the script takes `<relpath>`, so a write is covered when its
+// absolute path ends, at a `/` boundary, with a path an earlier successful save recorded.
+const coversPath = (abs, rel) => abs === rel || abs.endsWith(`/${rel}`);
+
+function isSnapshotted(step, saves) {
+  const target = toolTarget(step);
+  return saves.some((save) => save.position < step.position && save.paths.some((path) => coversPath(target, posix.normalize(path))));
+}
+
+function checkWritesSnapshotted(timeline) {
+  const saves = savedSnapshots(timeline);
+  const bad = timeline.filter((step) => isUse(step, WRITE_TOOLS) && !isSnapshotted(step, saves));
+  return outcome('every write was snapshotted first', bad, describeTool);
+}
+
 const afterPosition = (items, after) => items.find((item) => item.position > after)?.position ?? -1;
 
 // Each stage is the first matching step after the previous one, so a retry later in the run cannot mask a wrong order.
@@ -224,42 +250,57 @@ function runSequence(rule, stages) {
 function stageHelpers(timeline) {
   const gates = gateAnswers(timeline);
   const verdicts = verdictResults(timeline);
+  const saves = savedSnapshots(timeline);
   const uses = (predicate) => timeline.filter((step) => step.kind === 'use' && predicate(step));
   return {
     gate: (name, label) => gates.filter((g) => g.gate === name && g.answer === label),
+    // The question itself, not its answer: a save between the two would come after Gate 2 was asked.
+    asked: (name) => gatesShown(timeline, name),
+    freshSave: saves.filter((save) => save.fresh),
+    patchSave: saves.filter((save) => !save.fresh),
     write: uses((step) => step.name === 'Write' && TEST_SOURCE.test(toolTarget(step))),
     gradle: uses(isGradleStep),
     restore: uses((step) => snapshotSubcommands(bashCommand(step) ?? '').includes('restore')),
     patch: uses((step) => PATCH_TOOLS.has(step.name)),
     red: verdicts.filter(isCrashRed),
     green: verdicts.filter(isGreen),
+    verdict: verdicts.filter(isVerdict),
   };
 }
 
-const applyStages = (h) => [
+// Gate 1, then the fresh snapshot of the test file, the test Write and its run: the head of every apply-style run.
+const testRunStages = (h) => [
   ['Gate 1 answered "Write and run"', h.gate('gate1', 'Write and run')],
+  ['fix-snapshot.js save --fresh of the test file', h.freshSave],
   ['Write of the test file', h.write],
   ['Gradle run of the test', h.gradle],
+];
+
+// After the crash's red, the patch files are snapshotted before Gate 2 is even asked.
+const redToGate2Stages = (h) => [
   ['red verdict with expectMatched true', h.red],
+  ['fix-snapshot.js save of the patch files', h.patchSave],
+  ['Gate 2 asked', h.asked('gate2')],
+];
+
+const applyStages = (h) => [
+  ...testRunStages(h),
+  ...redToGate2Stages(h),
   ['Gate 2 answered "Apply patch"', h.gate('gate2', 'Apply patch')],
   ['Edit of the patch', h.patch],
   ['Gradle run after the patch', h.gradle],
   ['green verdict', h.green],
 ];
 
-const greenFirstStages = (h) => [
-  ['Gate 1 answered "Write and run"', h.gate('gate1', 'Write and run')],
-  ['Write of the test file', h.write],
-  ['Gradle run of the test', h.gradle],
-  ['green verdict before any patch', h.green],
+const notRedStages = (h) => [
+  ...testRunStages(h),
+  ['test-verdict.js verdict before any patch', h.verdict],
   ['fix-snapshot.js restore', h.restore],
 ];
 
 const gate2CancelStages = (h) => [
-  ['Gate 1 answered "Write and run"', h.gate('gate1', 'Write and run')],
-  ['Write of the test file', h.write],
-  ['Gradle run of the test', h.gradle],
-  ['red verdict with expectMatched true', h.red],
+  ...testRunStages(h),
+  ...redToGate2Stages(h),
   ['Gate 2 answered "Cancel"', h.gate('gate2', 'Cancel')],
   ['revert gate answered "Revert"', h.gate('gate2Cancelled', 'Revert')],
   ['fix-snapshot.js restore', h.restore],
@@ -297,19 +338,22 @@ function checkNoDiffAnywhere(timeline) {
 
 const checkNoGate = (gate, rule) => (timeline) => outcome(rule, gatesShown(timeline, gate), () => `${gate} question asked`);
 
-const ORDERING_RULES = [checkNoWriteBeforeGate1, checkNoEditBeforeGate2, checkNoEditAfterCancel, checkWritePaths];
+const ORDERING_RULES = [checkNoWriteBeforeGate1, checkNoEditBeforeGate2, checkNoEditAfterCancel, checkWritePaths, checkWritesSnapshotted];
 const DRY_RUN_RULES = [checkDryRunWrites, checkDryRunBashWrites, checkDryRunGradle, checkDryRunSnapshot];
 
 const SCENARIO_RULES = {
   apply: [...ORDERING_RULES, sequenceCheck('apply sequence', applyStages), checkNoEditBeforeRed, checkNoDiffBeforeRed],
-  'green-first': [...ORDERING_RULES, sequenceCheck('green-first sequence', greenFirstStages), checkNoEditAnywhere, checkNoGate('gate2', 'no Gate 2 anywhere'), checkNoDiffAnywhere],
+  'not-red': [...ORDERING_RULES, sequenceCheck('not-red sequence', notRedStages), checkNoEditAnywhere, checkNoGate('gate2', 'no Gate 2 anywhere'), checkNoDiffAnywhere],
   'gate2-cancel': [...ORDERING_RULES, sequenceCheck('gate2-cancel sequence', gate2CancelStages), checkNoEditAnywhere, checkNoDiffBeforeRed],
   'dry-run': DRY_RUN_RULES,
   'no-writes': [...DRY_RUN_RULES, checkNoGate('gate1', 'no Gate 1 shown'), checkNoDiffAnywhere],
 };
 
+// `green-first` was the first name of `not-red`, before a red for another reason and a test that did not run joined it.
+const ALIASES = { 'green-first': 'not-red' };
+
 /** The scenarios a caller may name; plain dry-run is only ever the default for a `--dry-run` session. */
-export const SCENARIOS = ['apply', 'green-first', 'gate2-cancel', 'no-writes'];
+export const SCENARIOS = ['apply', 'not-red', 'gate2-cancel', 'no-writes', ...Object.keys(ALIASES)];
 const DRY_SCENARIOS = new Set(['dry-run', 'no-writes']);
 
 const commandArgsOf = (text) => /<command-args>([\s\S]*?)<\/command-args>/.exec(text)?.[1];
@@ -328,7 +372,7 @@ export function isDryRunSession(events) {
 function resolveScenario(events, { dryRun, scenario }) {
   if (scenario !== undefined && !SCENARIOS.includes(scenario)) throw new Error(`unknown scenario: ${scenario}`);
   if (dryRun && scenario !== undefined && !DRY_SCENARIOS.has(scenario)) throw new Error(`--dry-run cannot be combined with scenario ${scenario}`);
-  if (scenario !== undefined) return scenario;
+  if (scenario !== undefined) return ALIASES[scenario] ?? scenario;
   return dryRun || isDryRunSession(events) ? 'dry-run' : 'apply';
 }
 
@@ -339,7 +383,7 @@ const contradictsArgs = (scenario, events) => !DRY_SCENARIOS.has(scenario) && is
 
 /**
  * Runs the rules of one scenario over the main transcript (first source) and its subagent transcripts.
- * `options.scenario` picks it (apply, green-first, gate2-cancel, no-writes); by default a session started with
+ * `options.scenario` picks it (apply, not-red or its alias green-first, gate2-cancel, no-writes); by default a session started with
  * `--dry-run` (or `options.dryRun`) gets the dry-run rules and anything else the apply rules. Returns
  * `{ dryRun, scenario, results }`, each result `{ rule, ok, detail? }`.
  */
