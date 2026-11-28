@@ -520,6 +520,14 @@ test("plan screens say when drift was not checked, without repeating the gap's o
   assert.ok(step5.includes("`drift.changed: null` (`<to>` unknown, or the check could not run) gives \"Drift not checked (<gap>).\""));
 });
 
+test("the red checks read the result file that holds the matched case, nested classes included", () => {
+  const step10 = fixBody().slice(fixBody().indexOf("## Step 10: Red"), fixBody().indexOf("## Step 11: Not red"));
+  assert.ok(step10.includes("The files are the verdict's `files`"));
+  assert.ok(step10.includes("`TEST-<testClass>$<Nested>.xml` for a case in a nested class"));
+  const guide = readFixReference("testing-guide.md");
+  assert.ok(guide.includes("`TEST-<testClass>$<Nested>.xml` in the same directory when the case is in a nested class"));
+});
+
 test("the dirty-target sentences have one place: the Gate 2 question text", () => {
   const step10 = fixBody().slice(fixBody().indexOf("## Step 10: Red"), fixBody().indexOf("## Step 11: Not red"));
   assert.ok(step10.includes("Its question text holds, in path order, one sentence per patch file"));
