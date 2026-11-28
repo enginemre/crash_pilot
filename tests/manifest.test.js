@@ -528,6 +528,16 @@ test("the red checks read the result file that holds the matched case, nested cl
   assert.ok(guide.includes("`TEST-<testClass>$<Nested>.xml` in the same directory when the case is in a nested class"));
 });
 
+test("fix warns on the Gate 1 screen when .crashpilot/.gitignore has no * line, and never edits it", () => {
+  const line = "`.crashpilot/.gitignore` has no `*` line, so the snapshots may show as untracked files.";
+  const template = readFixReference("fix-template.md");
+  assert.ok(template.includes(`| ${line} | translated |`));
+  assert.ok(template.includes("<gitignore line, only when `.crashpilot/.gitignore` exists without a `*` line>"));
+  const step9 = fixBody().slice(fixBody().indexOf("## Step 9: Gate 1"), fixBody().indexOf("## Step 10: Red"));
+  assert.ok(step9.includes("First Read `<root>/.crashpilot/.gitignore` (never edit it)."));
+  assert.ok(step9.includes(line));
+});
+
 test("the dirty-target sentences have one place: the Gate 2 question text", () => {
   const step10 = fixBody().slice(fixBody().indexOf("## Step 10: Red"), fixBody().indexOf("## Step 11: Not red"));
   assert.ok(step10.includes("Its question text holds, in path order, one sentence per patch file"));

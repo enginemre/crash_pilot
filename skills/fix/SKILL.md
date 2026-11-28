@@ -128,7 +128,7 @@ Without a dialog: the Gate 1 screen, then "Pending: Gate 1 (no dialog in this ru
 
 ## Step 9: Gate 1
 
-Print the Gate 1 screen, then ask "Write `<testFile>` and run `<command>`?" with `Write and run` / `Cancel`.
+First Read `<root>/.crashpilot/.gitignore` (never edit it). When it exists without a `*` line, as rca step 9.4 warns, the Gate 1 screen ends with "`.crashpilot/.gitignore` has no `*` line, so the snapshots may show as untracked files." Print the Gate 1 screen, then ask "Write `<testFile>` and run `<command>`?" with `Write and run` / `Cancel`.
 - `Cancel` or dismissed: "Cancelled at Gate 1. No files changed." End.
 - `Write and run`, in this order:
   1. `fix-snapshot.js save --fresh` with `<testFile>`. Non-zero exit: stop with "Snapshot failed (<stderr line>). Nothing written."

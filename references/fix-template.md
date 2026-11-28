@@ -19,6 +19,7 @@ The `fix` skill prints its screens and asks its questions with this template. Th
 | Background line | Designing the regression test… | literal | — |
 | Drift not checked (plan screens, `drift.changed: null`) | Drift not checked (<gap>). | translated | — |
 | Gate 1 | Write `<testFile>` and run `<command>`? | translated | `Write and run` / `Cancel` |
+| Gate 1 screen, `.crashpilot/.gitignore` without a `*` line | `.crashpilot/.gitignore` has no `*` line, so the snapshots may show as untracked files. | translated | — |
 | Red evidence | Red: `<case>` failed with `<type>: <message>`. | translated | — |
 | Line not checked (Gate 2), code changed: `drift.changed: true` or the working-tree gap | Line not checked: the code changed since the shipped build. | translated | — |
 | Line not checked (Gate 2), drift unknown: `drift.changed: null` | Line not checked: the drift check did not run. | translated | — |
@@ -132,6 +133,8 @@ Regression test
 ```<kotlin|java>
 <whole test file>
 ```
+
+<gitignore line, only when `.crashpilot/.gitignore` exists without a `*` line>
 ````
 
 Then the Gate 1 question. `<command>` is the exact command, `testCommand` verbatim when the config sets it.
