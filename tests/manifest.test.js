@@ -510,6 +510,16 @@ test("fix Rule 2 names its three writes and then no other file, so the new test 
   assert.doesNotMatch(rule2, /or a file outside `<moduleDir>\/src\/main\/`/, "the test file lives outside src/main and is allowed");
 });
 
+test("plan screens say when drift was not checked, without repeating the gap's own prefix", () => {
+  const template = readFixReference("fix-template.md");
+  assert.ok(template.includes("| Drift not checked (plan screens, `drift.changed: null`) | Drift not checked (<gap>). | translated |"));
+  assert.ok(template.includes("the agent's drift gap without its leading `drift not checked: `"));
+  assert.ok(template.includes("or drift was not checked>"), "the dry-run screen's drift slot covers the not-checked case");
+  const body = fixBody();
+  const step5 = body.slice(body.indexOf("## Step 5: Check the plan"), body.indexOf("## Step 6: Not reproducible"));
+  assert.ok(step5.includes("`drift.changed: null` (`<to>` unknown, or the check could not run) gives \"Drift not checked (<gap>).\""));
+});
+
 test("the dirty-target sentences have one place: the Gate 2 question text", () => {
   const step10 = fixBody().slice(fixBody().indexOf("## Step 10: Red"), fixBody().indexOf("## Step 11: Not red"));
   assert.ok(step10.includes("Its question text holds, in path order, one sentence per patch file"));

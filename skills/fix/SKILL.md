@@ -112,7 +112,7 @@ With `reproducible: false`, go to step 6. Otherwise refuse the plan when any che
 - `testFile` has `..`, `'`, `$` or a character outside `A-Z a-z 0-9 . _ - /`; is not under `<moduleDir>/src/test/java/` or `<moduleDir>/src/test/kotlin/` (a `.java` file only under `java/`); does not end in `.kt` or `.java`; or already exists (Read it: a successful read means it exists). The test file block holds a run of three backticks.
 - Neither `testCommand` is set nor `<root>/gradlew` exists (Read it).
 
-Drift, on every plan screen (dry-run and Gate 1): `drift.changed: true` with a `headLine` gives the template's drift line. With `headLine: null`, the line says "`<file>` [commit:<hash7>]: the crash line changed since the shipped build and could not be found at HEAD", and it is also a gap. The agent's gap `working tree differs from the shipped build at line <L>` gives the template's uncommitted-edit drift line.
+Drift, on every plan screen (dry-run and Gate 1): `drift.changed: true` with a `headLine` gives the template's drift line. With `headLine: null`, the line says "`<file>` [commit:<hash7>]: the crash line changed since the shipped build and could not be found at HEAD", and it is also a gap. The agent's gap `working tree differs from the shipped build at line <L>` gives the template's uncommitted-edit drift line. `drift.changed: null` (`<to>` unknown, or the check could not run) gives "Drift not checked (<gap>).", with the agent's drift gap minus its leading `drift not checked: `.
 
 ## Step 6: Not reproducible
 

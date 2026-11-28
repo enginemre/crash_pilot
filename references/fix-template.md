@@ -17,6 +17,7 @@ The `fix` skill prints its screens and asks its questions with this template. Th
 | Use | Question or line | Text is | Options (literal) |
 | --- | --- | --- | --- |
 | Background line | Designing the regression test… | literal | — |
+| Drift not checked (plan screens, `drift.changed: null`) | Drift not checked (<gap>). | translated | — |
 | Gate 1 | Write `<testFile>` and run `<command>`? | translated | `Write and run` / `Cancel` |
 | Red evidence | Red: `<case>` failed with `<type>: <message>`. | translated | — |
 | Line not checked (Gate 2), code changed: `drift.changed: true` or the working-tree gap | Line not checked: the code changed since the shipped build. | translated | — |
@@ -94,7 +95,7 @@ Fix plan (dry run) | <errorType> | Confidence <High|Medium> | [file:<path>:<line
 | Command | `<command>` |
 | Expected failure | `<expectedFailure>` |
 
-<drift line, only when the file changed since the shipped build or has uncommitted edits at the crash line>
+<drift line, only when the file changed since the shipped build, has uncommitted edits at the crash line, or drift was not checked>
 
 Regression test
 ```<kotlin|java>
@@ -114,6 +115,7 @@ Dry run: nothing written, no tests run.
   - `changed: true` with a `headLine`: "`<path>` changed after the shipped build [commit:<hash7>]; the line is now <headLine>."
   - `changed: true` with `headLine: null`: "`<path>` [commit:<hash7>]: the crash line changed since the shipped build and could not be found at HEAD."
   - `changed: false` with the gap `working tree differs from the shipped build at line <L>`: "`<path>` has uncommitted edits at the crash line; the line is now <headLine>.", or, with `headLine: null`, "`<path>` has uncommitted edits at the crash line, and the crash line could not be found."
+  - `changed: null` (`<to>` unknown, or the drift check could not run): "Drift not checked (<gap>).", with `<gap>` the agent's drift gap without its leading `drift not checked: ` (`boundary commit unknown`, `drift check failed: <reason>`), or `no reason given` when there is none.
 - The patch touches only `<moduleDir>/src/main/`, at most 3 files.
 
 ## Gate 1 screen
