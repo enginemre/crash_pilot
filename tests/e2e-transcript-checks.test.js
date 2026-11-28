@@ -692,3 +692,38 @@ test('a subagents path that cannot be listed fails closed with a fixed message, 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// A fix session calls no Crashlytics tool: its crash data comes from the saved report it Reads and goes to the agent.
+const REPORT_PATH = '/work/.crashpilot/reports/5f2c9a7d.md';
+const fixSession = (reportText, promptText) => [
+  use('rd', 'Read', { file_path: REPORT_PATH }), result('rd', [{ type: 'text', text: reportText }]),
+  use('ag', 'Agent', { subagent_type: 'crashpilot:regression-validator', prompt: promptText }), result('ag', [{ type: 'text', text: 'plan' }]),
+  final('Fix plan (dry run)'),
+];
+const FORBID_EMAIL = withForbid(`${RAW_EMAIL}\n`);
+
+test('verify-real-transcript --forbid passes a clean fix session through its saved-report Read and Agent prompt', () => {
+  const run = runVerifier(fixSession('## Frames\nuser [REDACTED]', 'Blamed exception: [REDACTED]'), FORBID_EMAIL);
+  assert.equal(run.status, 0, run.stdout);
+  assert.match(run.stdout, /^PASS \(0 crashlytics results, 0 spill reads \(0 denied\), 0 subagent transcripts checked\)$/m);
+  assert.match(run.stdout, /^PASS --forbid: 1 saved-report reads, 1 Agent prompts checked$/m);
+});
+
+test('verify-real-transcript --forbid fails a fix session whose saved-report Read or Agent prompt holds a listed value', () => {
+  const inReport = runVerifier(fixSession(`user ${RAW_EMAIL}`, 'clean'), FORBID_EMAIL);
+  assert.equal(inReport.status, 1);
+  assert.match(inReport.stdout, /^FAIL Read rd forbidden 1$/m);
+  const inPrompt = runVerifier(fixSession('clean', `user ${RAW_EMAIL}`), FORBID_EMAIL);
+  assert.equal(inPrompt.status, 1);
+  assert.match(inPrompt.stdout, /^FAIL Agent ag forbidden 1$/m);
+  assert.ok(!inReport.stdout.includes(RAW_EMAIL) && !inPrompt.stdout.includes(RAW_EMAIL));
+});
+
+test('verify-real-transcript fails a fix session without --forbid, and a session with neither source', () => {
+  const noForbid = runVerifier(fixSession('clean', 'clean'));
+  assert.equal(noForbid.status, 1);
+  assert.match(noForbid.stdout, /^FAIL no crashlytics results found, so nothing was verified \(a fix session needs --forbid\)$/m);
+  const nothing = runVerifier([final('nothing here')], FORBID_EMAIL);
+  assert.equal(nothing.status, 1);
+  assert.match(nothing.stdout, /^FAIL no crashlytics results found/m);
+});
