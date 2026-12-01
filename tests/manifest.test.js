@@ -95,12 +95,12 @@ for (const name of readdirSync(skillsDir)) {
   });
 }
 
-const RCA_SCRIPTS = ["discovery", "locate-frame", "release-boundary", "save-report", "read-spill"];
+const RCA_SCRIPTS = ["discovery", "locate-frame", "release-boundary", "save-report", "read-spill", "fixture"];
 const readRcaSkill = () => readFileSync(new URL("rca/SKILL.md", skillsDir), "utf8");
 
 test("rca skill frontmatter pre-approves exactly its scripts and no write tools", () => {
   const fields = parseFrontmatter(readRcaSkill());
-  assert.equal(fields["argument-hint"], "<issue-id or Console URL> [--app <appId>]");
+  assert.equal(fields["argument-hint"], "<issue-id or Console URL> [--app <appId>] | --fixture <name>");
   const expected = [
     ...RCA_SCRIPTS.map((name) => `Bash(node "\${CLAUDE_PLUGIN_ROOT}/scripts/${name}.js" *)`),
     "Read", "Glob", "Grep", "Agent",
@@ -118,7 +118,7 @@ test("rca skill body runs each script in the pre-approved form and pins its key 
   assert.ok(text.split("\n").length < 300, "keep the rca skill under 300 lines");
   for (const name of RCA_SCRIPTS) {
     // Permission rules match the raw command text, so the body must use the frontmatter's exact quoted prefix.
-    const argument = name === "read-spill" ? "'<spill-file>'" : "'<root>'";
+    const argument = { "read-spill": "'<spill-file>'", fixture: "show '<fixture>'" }[name] ?? "'<root>'";
     assert.ok(body.includes(`node "\${CLAUDE_PLUGIN_ROOT}/scripts/${name}.js" ${argument}`), `body must run ${name}.js in the quoted form`);
   }
   for (const needle of [

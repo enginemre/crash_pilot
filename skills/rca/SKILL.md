@@ -1,8 +1,8 @@
 ---
 name: rca
 description: "Use when the user asks why an Android Firebase Crashlytics crash happens, pastes a Crashlytics issue id or Console issue URL, or wants a root-cause analysis linked to code, commits and breadcrumbs."
-argument-hint: "<issue-id or Console URL> [--app <appId>]"
-allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/discovery.js" *), Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/locate-frame.js" *), Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/release-boundary.js" *), Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/save-report.js" *), Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/read-spill.js" *), Read, Glob, Grep, Agent
+argument-hint: "<issue-id or Console URL> [--app <appId>] | --fixture <name>"
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/discovery.js" *), Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/locate-frame.js" *), Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/release-boundary.js" *), Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/save-report.js" *), Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/read-spill.js" *), Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/fixture.js" *), Read, Glob, Grep, Agent
 ---
 
 # CrashPilot rca
@@ -52,6 +52,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/save-report.js" '<root>' '<issueId>' <<'CRAS
 <full report>
 CRASHPILOT_REPORT_EOF
 node "${CLAUDE_PLUGIN_ROOT}/scripts/read-spill.js" '<spill-file>' --offset=<n> --limit=300
+node "${CLAUDE_PLUGIN_ROOT}/scripts/fixture.js" show '<fixture>' get_issue
+node "${CLAUDE_PLUGIN_ROOT}/scripts/fixture.js" show '<fixture>' list_events
 ```
 
 Values (a value that fails its check is not passed: record a gap, or stop where the step says):
@@ -60,6 +62,7 @@ Values (a value that fails its check is not passed: record a gap, or stop where 
 - `<file>`: the frame's file basename, only `A-Z a-z 0-9 . _ -`. `<n>`: the frame's line, a positive integer; leave out `--line=<n>` when there is none.
 - `<version>`: the name part of a display version (`4.12.0` from `4.12.0 (4120)`), only `0-9 A-Z a-z . _ + -`, at most 64 characters, not starting with `-`.
 - `<issueId>`: the id from step 1.
+- `<fixture>`: the name after `--fixture`, only `a-z 0-9 -`, starting and ending with a letter or digit (step 1).
 - `<spill-file>`: the path from a "saved to file" message of a Crashlytics result (Rule 9), with no `'`. `<n>` here is a line number, starting at 1. Use it only for such a file.
 - The report heredoc: the delimiter line stays exactly `CRASHPILOT_REPORT_EOF`, quoted, so nothing in the report is expanded. If any report line is exactly `CRASHPILOT_REPORT_EOF`, do not run it (step 9).
 
@@ -67,16 +70,19 @@ Values (a value that fails its check is not passed: record a gap, or stop where 
 
 Parse `$ARGUMENTS`:
 - `--app <appId>` or `--app=<appId>`: the app (step 2).
+- `--fixture <name>` or `--fixture=<name>`: **fixture mode**. The run reads the bundled synthetic payload `<name>` instead of Crashlytics: no Firebase account, no MCP server, no app choice. It is valid on its own only: any other token or `--app` next to it ends the run with the usage line below. The name must match `<fixture>`'s check. Everything after step 3 is unchanged and runs on the current project, so a frame of a synthetic app usually maps to no local file (status `not-found`, Confidence Low): that is expected, and the screen's Next line says so. The screen header gets a first line `Fixture: <name> (synthetic data, not from Crashlytics)`.
 - One other token: the issue. A Console URL (contains `/issues/`) gives the path segment after `/issues/`, up to the next `/`, `?` or `#`. Its `/app/android:<package>/` segment, when present, gives the app package (step 4). An `ios:` app segment, or an `--app` with `:ios:`: stop with "iOS RCA is not available in this version; Android only."
 - The issue id is valid when it is 1 to 100 characters of `A-Z a-z 0-9 _ -`. Anything else, or more than one issue token, counts as missing.
 
 **Missing.** Interactive: one AskUserQuestion, "Which Crashlytics issue? Paste the issue id or the Console issue URL using Other.", options `Cancel` / `Find it in the Console first`. A valid paste is the issue. An invalid paste counts as a dismissal: ask once more, as doctor does. `Cancel`, `Find it in the Console first` or a second dismissal ends the run. The ending, also for non-interactive runs, is exactly:
 
 ```text
-Usage: /crashpilot:rca <issue-id or Console URL> [--app <appId>]
+Usage: /crashpilot:rca <issue-id or Console URL> [--app <appId>] | --fixture <name>
 ```
 
 ## Step 2: App
+
+Fixture mode: skip this step; the app package comes from the fixture's issue `uri` (step 4).
 
 First match wins:
 1. `--app`: it must match `1:<digits>:android:<hex>`. Otherwise stop with "`--app` needs an Android Firebase appId (`1:<projectNumber>:android:<hash>`)."
@@ -91,6 +97,8 @@ Endings of choice 3 (exact text, appIds verbatim):
 Never write `.crashpilot.json`; doctor saves choices.
 
 ## Step 3: Crashlytics reads
+
+**Fixture mode.** Skip the rest of this step. Run `fixture.js show '<fixture>' get_issue`, then `fixture.js show '<fixture>' list_events`, one per Bash call. Their output has the shape of the Crashlytics results below, already redacted: the sampled event is the issue's `sampleEvent`, there are at most 3 events, and Rules 8 and 9 do not apply. Exit 1: stop with its one stderr line (it lists the available fixtures). Exit 2: stop with the usage line. Go on with step 4.
 
 Find the tools by name suffix, with the prefix order of `crashlytics-mcp.md`, including deferred tools (load them with ToolSearch). `crashlytics_get_issue` missing: stop with "Crashlytics tools are not available. Run `/crashpilot:doctor`." Make the calls one at a time, in this order: each depends on the one before.
 
@@ -161,7 +169,7 @@ Print the screen template of `rca-template.md`, in the user's conversation langu
 - **Candidate commits:** top 3 from `candidates`, hash, rules fired, date, subject. Ambiguous: group by the `path:<path>` reason, top 3 per path, and say the ranking does not choose a path. Label the range: when the agent's gaps hold a range gap (`approximate range (version-literal boundary)`, `range unbounded`, `boundary unknown`, `first-seen boundary unavailable`), that phrase (`first-seen boundary unavailable` comes with `range unbounded` or `boundary unknown`, which labels it); otherwise "tag range `<previous>`..`<firstSeenVersion>`", with `<previous>` the `fromVersion` run's `previous.version`, and `<toVersion>` in place of `<firstSeenVersion>` when a gap says the first-seen build is not an ancestor of the sampled build. No candidates: say why in one line. When the agent's gaps or `commands` show its git commands were denied, that line is "no commits ranked: git not approved in this run", and it is also a gap.
 - **Breadcrumbs:** the last 8 `timeline` breadcrumbs of the sampled event, oldest first, each as `[crumb:<time>] <text>`.
 - **Confidence:** level and reasons, including the most important gaps.
-- **Next:** one line, the blocker first: which module ships the class (ambiguous), the symbol-upload fix, or the missing input. Only when the locate status is `found`, no blocker is left, and Confidence is High or Medium, the line is: Save the report, then run `/crashpilot:fix <issueId>`. Fix reads the saved report, so the line says Save first. In every other case the line never mentions fix: it names the gap that would raise Confidence.
+- **Next:** one line, the blocker first: which module ships the class (ambiguous), the symbol-upload fix, or the missing input. Only when the locate status is `found`, no blocker is left, and Confidence is High or Medium, the line is: Save the report, then run `/crashpilot:fix <issueId>`. Fix reads the saved report, so the line says Save first. In every other case the line never mentions fix: it names the gap that would raise Confidence. In fixture mode with status `not-found`, the line is: the fixture is synthetic, so run it from a project that contains the fixture's classes, or use a real issue id.
 
 **Obfuscated screen** (step 4 stop), the same header, then:
 
