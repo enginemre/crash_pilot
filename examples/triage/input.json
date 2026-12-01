@@ -1,0 +1,41 @@
+{
+  "latestVersion": "4.12.0",
+  "criticalFlows": ["checkout", "login", "startup"],
+  "issues": [
+    {
+      "id": "5f2c9a7d3e1b4c6a8f0e2d4b6a8c0e1f",
+      "title": "java.lang.IllegalStateException - Coupon expired before checkout completed",
+      "impactedUsers": 412,
+      "totalUsers": 10000,
+      "firstSeenVersion": "4.11.0",
+      "signals": ["SIGNAL_FRESH", "SIGNAL_REGRESSED"],
+      "hourly": [1, 1, 0, 2, 1, 1, 0, 1, 2, 1, 1, 0, 1, 2, 1, 1, 1, 0, 6, 8, 9, 7, 8, 9],
+      "perVersionUsers": { "4.10.0": 12, "4.11.0": 140, "4.12.0": 260 },
+      "blamed": { "file": "CartViewModel.kt", "symbol": "com.example.crashpilot.checkout.CartViewModel.applyCoupon" },
+      "breadcrumbs": ["cart_opened", "coupon_entered", "coupon_apply_tapped"],
+      "confidence": { "symbolicatedFrame": true, "localFileFound": true, "consistentEvents": false }
+    },
+    {
+      "id": "a7c3e91b5d2f4086b1e4c7a90d3f5b28",
+      "title": "java.lang.NullPointerException - Attempt to invoke virtual method on a null object reference",
+      "impactedUsers": 230,
+      "totalUsers": 10000,
+      "firstSeenVersion": "4.12.0",
+      "signals": ["SIGNAL_FRESH"],
+      "perVersionUsers": { "4.12.0": 230 },
+      "blamed": { "file": "ProfileViewModel.kt", "symbol": "com.example.crashpilot.profile.ProfileViewModel.formatAddress" },
+      "breadcrumbs": ["profile_opened", "profile_header_rendered"],
+      "confidence": { "symbolicatedFrame": true, "localFileFound": false, "consistentEvents": false }
+    },
+    {
+      "id": "e1d2c3b4a5968778695a4b3c2d1e0f9a",
+      "title": "java.lang.OutOfMemoryError - Failed to allocate a bitmap",
+      "impactedUsers": 48,
+      "totalUsers": 10000,
+      "firstSeenVersion": "4.8.0",
+      "signals": ["SIGNAL_EARLY_VERSION"],
+      "perVersionUsers": { "4.8.0": 20, "4.10.0": 18, "4.12.0": 10 },
+      "confidence": { "symbolicatedFrame": false, "localFileFound": false, "consistentEvents": false }
+    }
+  ]
+}
