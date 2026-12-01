@@ -17,7 +17,7 @@ tags: [discovery, schema, json, doctor]
 | Root is a directory | JSON document | empty | 0 |
 | Root does not exist or is not a directory | empty | `crashpilot-discovery: root not found or not a directory: <path>` | 1 |
 | Root is a directory that cannot be listed (no read permission) | empty | `crashpilot-discovery: root not readable: <path>` | 1 |
-| A detector throws | empty | `crashpilot-discovery: <detector>: <message>` (`<detector>` is one of `walk`, `gradle`, `android`, `flavors`, `ios`, `symbolUpload`, `config`, `crossPlatform`, `testStack`; `discovery` when unknown) | 2 |
+| A detector throws | empty | `crashpilot-discovery: <detector>: <message>` (`<detector>` is one of `walk`, `gradle`, `android`, `flavors`, `ios`, `xcode`, `symbolUpload`, `config`, `crossPlatform`, `testStack`; `discovery` when unknown) | 2 |
 
 ## Top-level fields
 
@@ -28,6 +28,7 @@ tags: [discovery, schema, json, doctor]
 | `apps` | object[] | Firebase apps found, Android first, then iOS. |
 | `declaredFlavors` | object[] | Android product flavors declared in Gradle, with whether each has a `google-services.json` in the repo. |
 | `xcodeProjects` | object[] | Xcode containers found. |
+| `xcode` | object[] | One entry per `xcodeProjects` entry, with its targets and shared schemes (below). |
 | `crossPlatform` | object | Cross-platform framework flags. |
 | `testStack` | object | Detected test frameworks per platform. |
 | `symbolUpload` | object | Detected crash symbol upload settings per platform. |
@@ -150,6 +151,20 @@ Limits:
 | --- | --- | --- |
 | `kind` | `"project"` or `"workspace"` | `.xcodeproj` or `.xcworkspace`. |
 | `path` | string | POSIX path relative to `root`. |
+
+## `xcode[]`
+
+Same `kind` and `path` as the matching `xcodeProjects` entry, plus:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `targets` | object[] | Projects only. Native targets sorted by name; empty when `project.pbxproj` cannot be parsed (the build-configuration warning already reports that). |
+| `targets[].name` | string | Target name. |
+| `targets[].productType` | string | `app`, `unit-test`, `ui-test`, `framework` or `other`. |
+| `targets[].sources` | string | `synchronized` when the target has `fileSystemSynchronizedGroups` (a new file in those folders is compiled without editing the project), else `classic`. |
+| `targets[].synchronizedFolders` | object[] | `{ path, excludedFiles }`: folder path relative to the scan root, and the files that the folder's membership exception sets exclude for this target. |
+| `projects` | string[] | Workspaces only. `.xcodeproj` paths from `contents.xcworkspacedata`, without `Pods`. |
+| `schemes` | object[] | Shared schemes only (`xcshareddata/xcschemes`): `{ name, testables: [{ target, project }] }`. Testables marked `skipped = "YES"` are left out. |
 
 ## `crossPlatform`
 

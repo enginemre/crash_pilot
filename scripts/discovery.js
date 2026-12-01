@@ -5,6 +5,7 @@ import { walkFiles } from './lib/walk.js';
 import { discoverAndroidApps } from './lib/discover-android.js';
 import { discoverDeclaredFlavors } from './lib/discover-flavors.js';
 import { discoverIosApps } from './lib/discover-ios.js';
+import { discoverXcode } from './lib/discover-xcode.js';
 import { detectCrossPlatform } from './lib/discover-cross-platform.js';
 import { detectTestStack } from './lib/discover-test-stack.js';
 import { detectSymbolUpload, symbolUploadWarnings } from './lib/discover-symbols.js';
@@ -48,6 +49,7 @@ export function discover(root, { readSources = readGradleSources } = {}) {
   const android = step('android', () => discoverAndroidApps(absoluteRoot, files));
   const flavors = step('flavors', () => discoverDeclaredFlavors(absoluteRoot, files, gradleSources));
   const ios = step('ios', () => discoverIosApps(absoluteRoot, files));
+  const xcode = step('xcode', () => discoverXcode(absoluteRoot, files, ios.xcodeProjects));
   const symbolUpload = step('symbolUpload', () => detectSymbolUpload(absoluteRoot, files, gradleSources));
   const { config, warnings: configWarnings } = step('config', () => loadConfig(absoluteRoot));
   const apps = [...android.apps, ...ios.apps];
@@ -57,6 +59,7 @@ export function discover(root, { readSources = readGradleSources } = {}) {
     apps,
     declaredFlavors: flavors.declaredFlavors,
     xcodeProjects: ios.xcodeProjects,
+    xcode: xcode.containers,
     crossPlatform: step('crossPlatform', () => detectCrossPlatform(absoluteRoot, files)),
     testStack: step('testStack', () => detectTestStack(absoluteRoot, files)),
     symbolUpload,
