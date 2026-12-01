@@ -3,7 +3,7 @@ type: schema
 doc_kind: reference
 title: Frame locator output schema
 description: Arguments, JSON output, statuses, scoring and matching rules of scripts/locate-frame.js, which maps a Crashlytics stack frame to local source files.
-tags: [rca, locate-frame, schema, json, android]
+tags: [rca, locate-frame, schema, json, android, ios]
 ---
 
 # Frame locator output schema
@@ -52,7 +52,7 @@ tags: [rca, locate-frame, schema, json, android]
 | --- | --- | --- |
 | `path` | string | POSIX path relative to `root`. |
 | `score` | number | Sum of the scores of `reasons`. |
-| `reasons` | string[] | Why the file matched: `package-path` (in the package's directory), `file-name` (basename equals `--file`), `line-in-range`. |
+| `reasons` | string[] | Why the file matched: `package-path` (in the package's directory), `type-declaration` (iOS: the file declares the frame's type), `file-name` (basename equals `--file`), `line-in-range`. |
 | `lineCount` | number | Lines in the file (0 when unreadable). A final line without a newline counts. |
 | `lineInRange` | boolean or null | `true` when `--line` is at most `lineCount`, `false` when it is beyond the end of the file, `null` when no valid line was given, the file is unreadable, or it was truncated by the read cap. The line is never clamped. |
 
@@ -75,3 +75,12 @@ tags: [rca, locate-frame, schema, json, android]
 | `package-path` | 2 |
 | `file-name` (the file's basename equals the `--file` basename) | 1 |
 | `line-in-range` | 1 |
+
+## iOS frames (Swift and Objective-C)
+
+A frame is handled as iOS when `--file` ends in `.swift`, `.m` or `.mm`, or when `--symbol` is a Swift method (`Type.method(_:)`, `closure #1 in Type.method()`, `specialized …`, an optional module or outer-type prefix, all components starting uppercase) or an Objective-C selector (`-[Type selector]`, `+[Type selector]`, `-[Type(Category) selector]`). Everything else keeps the Android rules above.
+
+- Candidate files are those with the frame's file basename. When the frame has no usable file (absent, or `<compiler-generated>`), files named `<Type>.swift`, `<Type>.m` or `<Type>.mm` are the candidates.
+- A candidate is a confirmed mapping (`found`, or `ambiguous` for several) only when it declares one of the frame's types: `class|struct|enum|actor|extension|protocol <Type>` or `@implementation <Type>`. A candidate without the declaration is a `weak-match`.
+- `Pods`, `Carthage`, `.build`, `SourcePackages`, `DerivedData` and `build` directories are never mapped.
+- C symbols (`main`, `CFRunLoopRunSpecific`) and system types have no local declaration, so they end as `not-found`. There is no `not-in-app` prefix list for iOS.

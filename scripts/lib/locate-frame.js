@@ -1,4 +1,5 @@
 import { MAX_READ_BYTES, readCappedBuffer } from './read-capped.js';
+import { findIosMatches, isIosFile, parseIosSymbol } from './locate-frame-ios.js';
 
 export const NOT_IN_APP_PREFIXES = [
   'android.', 'androidx.', 'java.', 'javax.', 'kotlin.', 'kotlinx.', 'dalvik.', 'com.android.',
@@ -6,8 +7,8 @@ export const NOT_IN_APP_PREFIXES = [
 ];
 
 const SOURCE_EXTENSIONS = ['kt', 'java'];
-const REASONS = { packagePath: 'package-path', fileName: 'file-name', lineInRange: 'line-in-range' };
-const SCORE_BY_REASON = { [REASONS.packagePath]: 2, [REASONS.fileName]: 1, [REASONS.lineInRange]: 1 };
+const REASONS = { packagePath: 'package-path', typeDeclaration: 'type-declaration', fileName: 'file-name', lineInRange: 'line-in-range' };
+const SCORE_BY_REASON = { [REASONS.packagePath]: 2, [REASONS.typeDeclaration]: 2, [REASONS.fileName]: 1, [REASONS.lineInRange]: 1 };
 const UNKNOWN_SYMBOL = Object.freeze({ pkg: null, className: null, outerClass: null, method: null, kind: 'unknown' });
 // `-` covers synthetic accessors such as `-$$Nest$mfoo`; `<>` covers `<init>`. Delimiters are disjoint, so matching is linear.
 const SYMBOL_SHAPE = /^[\p{L}\p{N}_$<>-]+(?:\.[\p{L}\p{N}_$<>-]+)+$/u;
@@ -174,6 +175,8 @@ function statusOf({ mapped, weak }) {
  * MAX_CANDIDATES files are read and returned (`truncated: true` when more matched). A line beyond EOF is flagged, never clamped.
  */
 export function locateFrame(root, files, frame) {
+  const ios = parseIosSymbol(frame?.symbol);
+  if (ios !== null || isIosFile(frame?.file)) return locateIosFrame(root, files, frame, ios);
   if (isNotInApp(frame?.symbol)) return { candidates: [], status: 'not-in-app' };
   const matches = findMatches(indexSourceFiles(files), parseFrameSymbol(frame?.symbol), frame?.file);
   const isMapping = matches.mapped.length > 0;
@@ -182,6 +185,20 @@ export function locateFrame(root, files, frame) {
   const candidates = allPaths
     .slice(0, MAX_CANDIDATES)
     .map((path) => describeCandidate(root, path, { line, reasons: reasonsFor(path, { isMapping, fileName: frame?.file }) }))
+    .sort(compareCandidates);
+  const result = { candidates, status: statusOf(matches) };
+  return allPaths.length > MAX_CANDIDATES ? { ...result, truncated: true } : result;
+}
+
+/** Swift and Objective-C frames: a file maps when it declares the frame's type (see locate-frame-ios.js). */
+function locateIosFrame(root, files, frame, parsed) {
+  const matches = findIosMatches(root, files, parsed, frame?.file);
+  const isMapping = matches.mapped.length > 0;
+  const allPaths = (isMapping ? matches.mapped : matches.weak).sort();
+  const line = normalizeLine(frame?.line);
+  const candidates = allPaths
+    .slice(0, MAX_CANDIDATES)
+    .map((path) => describeCandidate(root, path, { line, reasons: matches.reasons.get(path) }))
     .sort(compareCandidates);
   const result = { candidates, status: statusOf(matches) };
   return allPaths.length > MAX_CANDIDATES ? { ...result, truncated: true } : result;
