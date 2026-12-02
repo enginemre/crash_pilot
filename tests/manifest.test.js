@@ -46,13 +46,26 @@ test("doctor skill and Crashlytics reference list the same MCP prefixes", () => 
   assert.deepEqual([...skill].sort(), [...reference].sort());
 });
 
-test("platform rules reference has Android rules and an iOS placeholder", () => {
+test("platform rules reference has Android and iOS rules", () => {
   const text = readFileSync(new URL("../references/platform-rules.md", import.meta.url), "utf8");
   assert.ok(text.split("\n").length < 400, "keep the reference terse (< 400 lines)");
   assert.match(text, /^## Android$/m);
-  assert.match(text, /^## iOS — slice 4$/m);
+  assert.match(text, /^## iOS$/m);
+  assert.doesNotMatch(text, /^## iOS — slice 4$/m);
   for (const needle of ["$r8$lambda$", "SourceFile", "uploadCrashlyticsMappingFile<Variant>", "invokeSuspend", "ComposableSingletons$", "Never guess", "Real short segments are fine", "io.reactivex.", "not \"not locatable\""]) {
     assert.ok(text.includes(needle), `platform rules must mention ${needle}`);
+  }
+  for (const needle of ["owner: DEVELOPER", "[<BINARY>]", "<compiler-generated>", "... frames omitted ...", "closure #", "-[Type selector:]", "Pods", "SourcePackages", "DEBUG_INFORMATION_FORMAT = dwarf-with-dsym", "upload-symbols", "does not re-symbolicate", "SIGTRAP", "EXC_BREAKPOINT", "EXC_BAD_ACCESS", "SIGABRT", "Exception", "fatalError", "message is not in the event"]) {
+    assert.ok(text.includes(needle), `platform rules must mention ${needle} for iOS`);
+  }
+  for (const heading of ["Choosing the frame to analyze (iOS)", "Missing-dSYM guardrail", "Frame naming (Swift and Objective-C)", "Crash kind", "Crash classes and evidence (iOS)", "Usually not unit-reproducible (iOS)"]) {
+    assert.ok(text.includes(`### ${heading}`), `platform rules must have the heading ${heading}`);
+  }
+  const template = readFileSync(new URL("../references/rca-template.md", import.meta.url), "utf8");
+  assert.ok(template.includes("Blamed exception (<eventId>): `SIGTRAP`"), "rca template must show the iOS Blamed exception form");
+  const mcp = readFileSync(new URL("../references/crashlytics-mcp.md", import.meta.url), "utf8");
+  for (const needle of ["crashlyticsSessionId", "Thread:  (crashed)", "<sessionId>_<eventId>"]) {
+    assert.ok(mcp.includes(needle), `crashlytics-mcp must mention ${needle}`);
   }
 });
 

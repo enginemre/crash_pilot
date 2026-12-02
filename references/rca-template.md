@@ -12,6 +12,7 @@ The `rca` skill prints its result with this template. The screen version is comp
   - the Locate status codes: `found`, `ambiguous`, `weak-match`, `not-found`, `not-in-app`;
   - the Confidence level word: `High`, `Medium`, `Low`;
   - the boundary row prefixes `boundary <hash>` and `boundary unknown`, and their markers `(toVersion)`, `(fromVersion)` and `(toVersion, fromVersion)`.
+- On iOS the `Blamed exception (` line has no exception object: it is ``Blamed exception (<eventId>): `SIGTRAP` `` when the issue `subtitle` is a signal, and ``Blamed exception (<eventId>): `<ExceptionName>: <reason>` `` when the subtitle starts with an Objective-C exception name (`platform-rules.md`, Crash kind). The Frames table lists the crashed thread's frames, the chosen one marked `chosen`.
 - Header values are quoted issue fields, not claims, so they need no citation.
 - Write redacted values as the model sees them (`[REDACTED]`). Never repeat a raw email, phone, token or user id; if one appears, say redaction may not be active (`privacy.md`).
 - Never write a `file:line` for a frame that is unmapped, obfuscated or `weak-match`, or whose line count at the crashing build (`<to>`) was not read. For `ambiguous`, cite every candidate path that passes that check and claim nothing about the code in them.

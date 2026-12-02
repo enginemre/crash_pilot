@@ -101,4 +101,94 @@ Usually unit-reproducible:
 - `NullPointerException`, `!!`, `UninitializedPropertyAccessException`, `IndexOutOfBoundsException` when the input that triggers them is visible in the trace, message or custom keys
 - `NetworkOnMainThreadException` (a test asserting the call runs on an injected IO dispatcher)
 
-## iOS — slice 4
+## iOS
+
+Event shape (YAML text, no `exceptions`, `threads` text form) is in `crashlytics-mcp.md`. The issue title is `[<BINARY>] <File>.swift - <symbol>` and the `subtitle` is the signal or exception (see Crash kind). Example values: binary `DemoShop`, bundle `com.example.crashpilot`.
+
+### Choosing the frame to analyze (iOS)
+
+Do this first. The Missing-dSYM guardrail below runs on what you choose here.
+
+- Only `blameFrame` carries `library` and `owner`. `threads` and `errors` frames are text: `at <symbol> (<file>:<line>)`, or a bare `at <symbol>`.
+- `[<BINARY>]` in the issue title and `blameFrame.library` name the app binary. They are evidence for the Evidence row, not a file mapping.
+- Candidate 1 is `blameFrame`, when `owner: DEVELOPER`, it has `file` and `line`, and `file` is not `<compiler-generated>`.
+- Then walk the crashed thread from the top (`Thread:  (crashed)` in `threads`; for `errorType: NON_FATAL`, the `errors` text). Skip:
+  - frames with no `(<file>:<line>)`, and `<compiler-generated>` frames (the line after it is a bogus big number);
+  - `Swift runtime failure:` frames;
+  - Swift stdlib and runtime: `_assertionFailure`, `swift_`, `libswift`;
+  - throw machinery: `__exceptionPreprocess`, `objc_exception_throw`, `-[NSObject(NSObject) doesNotRecognizeSelector:]`, `___forwarding___`, `_CF_forwarding_prep_0`;
+  - system symbols: `-[UI…`, `CF…`, `_dispatch_…`, `UIApplicationMain`.
+- Skip a thread frame identical to the `blameFrame` already tried. The remaining frames are candidates, in order.
+- A candidate is in-app only when `locate-frame.js` maps it (`found` or `ambiguous`). The locator skips `Pods`, `Carthage`, `SourcePackages`, `.build`, `DerivedData` and `build`, so a dependency frame that has a file (`ObserveOn.swift:198`) comes back `not-found`.
+- At most 3 `locate-frame.js` calls in total, `blameFrame` included. The first `found` or `ambiguous` is the chosen frame.
+- `weak-match` is never chosen: keep walking, and record its paths as "unconfirmed" in the Evidence.
+- No candidate maps: the fault is in system or dependency code driven by app state. Report the first app call site in `threads` if one exists, otherwise "no in-app frame; root cause not locatable from this trace". Do not pick a library line as the fix site.
+- Frames after `... frames omitted ...` do not exist. Do not infer them.
+
+### Missing-dSYM guardrail
+
+Run it on the chosen frame, or on the `blameFrame` and top candidates when none was chosen. Stop signatures:
+
+| Signature | Example |
+| --- | --- |
+| `blameFrame` with `owner: DEVELOPER` and no `file` or no `line` | `blamed: true`, `line` missing |
+| A `blameFrame` or candidate symbol that is a raw address (`0x` + hex) or `<redacted>` | `at 0x000000010a3b4c5d`, `at <redacted>` |
+| A crashed thread with no frame that has a `(<file>:<line>)` outside `<compiler-generated>` | every frame is bare or `<compiler-generated>` |
+
+Never a stop on its own: `<compiler-generated>` frames, `thunk for`, `partial apply for`, `protocol witness for`, `closure #N in …` without a file. They are compiler glue; keep walking.
+
+When a signature fires:
+
+1. Stop. Never guess or reconstruct a `file:line`.
+2. Report the signature you saw and the Event ID. Confidence is Low at best; do not name a root cause from the code.
+3. Give the symbol-upload fix. The exact snippets are in the doctor skill (iOS symbol upload): `DEBUG_INFORMATION_FORMAT = dwarf-with-dsym` in every shipped configuration, plus the Crashlytics Run Script as the target's last build phase: `"${BUILD_DIR%/Build/*}/SourcePackages/checkouts/firebase-ios-sdk/Crashlytics/run"` (SwiftPM) or `"${PODS_ROOT}/FirebaseCrashlytics/run"` (CocoaPods). Or upload manually: `upload-symbols -gsp <GoogleService-Info.plist> -p ios <dSYMs>`. Suggest `/crashpilot:doctor` to check the project.
+4. A later upload does not re-symbolicate events already ingested. Say so when the crashing version predates the fix; newer events symbolicate.
+
+### Frame naming (Swift and Objective-C)
+
+Map a frame to a source symbol, then to a file. Never invent the file when the name does not resolve.
+
+| Frame shape | Meaning | Look for |
+| --- | --- | --- |
+| `Type.method(_:label:)` | Method of `Type` | `class`, `struct`, `enum`, `actor` or `extension Type`; the file may be `Type+Feature.swift` |
+| `closure #N in Type.method()` | Closure inside that method | The closure in that method; `N` is compiler-assigned, do not map it to a position |
+| `specialized …`, `merged …` | Compiler copy of a generic or merged function | The generic or original function |
+| `thunk for …`, `partial apply for …`, `protocol witness for …` | Compiler glue | Never the fault; use the frame it calls or the caller |
+| `-[Type selector:]`, `+[Type selector]` | Objective-C instance or class method | `@implementation Type`; a category `Type(Category)` is in `Type+Category.m` |
+| `App.Type.method` | Module-prefixed symbol | Match the trailing `Type.method` |
+
+### Crash kind
+
+Read the issue `subtitle`. It is the signal, or for an uncaught Objective-C exception the exception name and reason.
+
+| Subtitle | Kind |
+| --- | --- |
+| `SIGTRAP`, `EXC_BREAKPOINT`, `SIGILL`, `EXC_BAD_INSTRUCTION` | Swift runtime trap: force unwrap of nil, `as!`, `try!`, index out of range, arithmetic overflow, `fatalError`, `preconditionFailure`. The message is not in the event; do not invent one. |
+| `SIGSEGV`, `SIGBUS`, `EXC_BAD_ACCESS` | Invalid memory access |
+| `SIGABRT` | Abort, often an uncaught NSException |
+| Starts with an identifier ending in `Exception` (`NSInvalidArgumentException …`) | Uncaught NSException: name, then reason |
+| Anything else | Kind unknown; quote the subtitle |
+
+The report's `Blamed exception (<eventId>)` line uses the signal for a signal subtitle and `<ExceptionName>: <reason>` for an exception subtitle (`rca-template.md`).
+
+### Crash classes and evidence (iOS)
+
+| Class | Evidence to collect |
+| --- | --- |
+| Swift trap (`SIGTRAP`, `EXC_BREAKPOINT`) | The mapped line: look for `!`, `as!`, `try!`, subscripts, `fatalError` or `precondition`, and the guard that leads there. Where the value comes from. Custom keys or breadcrumbs showing the input. |
+| `EXC_BAD_ACCESS` | `unowned` or `unsafe` references, objects used after deallocation, and the threads involved (`threads`). Almost always lifetime or a race: needs the owner and the user, not just the crash line. |
+| NSException, unrecognized selector (`NSInvalidArgumentException`) | The receiver's type at the call site, Objective-C bridging, `performSelector`. |
+| `NSInternalInconsistencyException` | `UITableView` or `UICollectionView` batch updates, data source counts, UIKit used off the main thread. |
+| `NSRangeException` | The array index and count in the reason, and the code that computes the index. |
+| UIKit from a background thread | `threads` and the `DispatchQueue` that runs the call; breadcrumbs for the screen. |
+
+### Usually not unit-reproducible (iOS)
+
+These depend on timing, device state or the OS. The fix skill proposes a test only when it can state what would fail; otherwise it says "not unit-reproducible" and names the nearest check (UI test, Thread Sanitizer, manual repro):
+
+- `EXC_BAD_ACCESS` races
+- UIKit view-hierarchy or lifecycle crashes
+- `NSInternalInconsistencyException` from batch updates
+- watchdog terminations
+
+Usually unit-reproducible: force unwrap of nil, index out of range, `as!`, `fatalError` or `precondition`, when the triggering input is visible in the trace, breadcrumbs or the mapped code.
