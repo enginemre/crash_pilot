@@ -21,6 +21,8 @@ The `fix` skill prints its screens and asks its questions with this template. Th
 | Gate 1 | Write `<testFile>` and run `<command>`? | translated | `Write and run` / `Cancel` |
 | Gate 1 screen, `.crashpilot/.gitignore` without a `*` line | `.crashpilot/.gitignore` has no `*` line, so the snapshots may show as untracked files. | translated | — |
 | Red evidence | Red: `<case>` failed with `<type>: <message>`. | translated | — |
+| Red evidence, iOS trap | Red: `<testId>` crashed with `<exceptionType>` (`<signal>`) at `<file>:<line>`. | translated | — |
+| Red evidence, iOS trap, no `--crash-line` | Red: `<testId>` crashed with `<exceptionType>` (`<signal>`) at `<file>` (line not checked). | translated | — |
 | Line not checked (Gate 2), code changed: `drift.changed: true` or the working-tree gap | Line not checked: the code changed since the shipped build. | translated | — |
 | Line not checked (Gate 2), drift unknown: `drift.changed: null` | Line not checked: the drift check did not run. | translated | — |
 | Gate 2 | Apply this patch to `<files>`? | translated | `Apply patch` / `Cancel` |
@@ -31,6 +33,7 @@ The `fix` skill prints its screens and asks its questions with this template. Th
 | Failure, suite after green | <reason>. What next? | translated | `Keep changes` / `Revert` / `Retry` (`Retry` only when not used yet) |
 | Gate 2 cancelled | Patch not applied. What next? | translated | `Revert` / `Keep changes` |
 | Suite, after green | Run the whole `<module>` unit test task? | translated | `Run suite` / `Skip` |
+| Suite, after green (iOS) | Run the whole `<testTarget>` test target? | translated | `Run suite` / `Skip` |
 | Dry-run patch label | PROVISIONAL — red not yet observed | literal | — |
 | Dry-run end | Dry run: nothing written, no tests run. | translated | — |
 | Non-interactive end | Pending: Gate 1 (no dialog in this run). Nothing written. | translated | — |
@@ -38,6 +41,9 @@ The `fix` skill prints its screens and asks its questions with this template. Th
 | Result end | Not committed. Review with `git diff`. | translated | — |
 | RCA-only end | No files changed. | translated | — |
 | RCA-only end, after a not-red | Test file removed; no other files changed. | translated | — |
+| Revert end line (after `Revert`) | Reverted: restored <paths>; removed <paths>. | translated | — |
+| Revert end line, a part with no paths | `none` in place of that part's `<paths>` | translated | — |
+| Drift gap absent (plan screens) | `no reason given` in place of `<gap>` | translated | — |
 | Revert failed | Revert failed for <paths>; the snapshot is kept in `.crashpilot/snapshots/<safe-id>/`. | translated | — |
 | Kept after a restore (`failed` reason `changed outside CrashPilot`) | Kept <paths>: changed outside CrashPilot during the run, so Revert left them as they are. | translated | — |
 | Revert refused (exit 1, no JSON) | Revert failed for <paths> (<stderr line>); the snapshot is kept in `.crashpilot/snapshots/<safe-id>/`. `<paths>`: the paths saved in this run | translated | — |
@@ -60,6 +66,9 @@ The `fix` skill prints its screens and asks its questions with this template. Th
 - `Retry` is offered once per run. After one `Retry`, the failure question has no `Retry`.
 - After a suite failure the regression test is green and the patch works, so `Keep changes` comes first. `Retry` there reruns the suite command, not the test command.
 - Red evidence: `<case>`, `<type>` and `<message>` come from the matched case (`testing-guide.md`, "Judging the verdict"), not from any failing case. For a `Caused by` match, `<type>: <message>` is the `Caused by:` line. When `<message>` already starts with `<type>`, print it once: `<message>` alone after "failed with".
+- Red evidence, iOS: `<testId>` is the plan's test id; `<exceptionType>`, `<signal>`, `<file>` and `<line>` are the verdict's `crash.exceptionType`, `crash.signal`, `crash.frame.file` and `crash.frame.line` (`testing-guide.md`, "iOS judging the verdict"). When the verdict has a `fatalMessage`, the line goes on with ` Fatal error: `<fatalMessage>`.`. Without `--crash-line` (the line test skipped), use the "(line not checked)" row.
+- Line not checked (Gate 2), iOS: the two Android lines apply unchanged, by the same `drift` rules.
+- The two tokens `none` and `no reason given` are translated like any other text of this template.
 
 Failure reasons:
 
@@ -69,11 +78,19 @@ Failure reasons:
 | `stale` | The test result is older than `<after>`, so the test did not run |
 | `no-tests` | No test case ran in `<testClass>` |
 | Bash timeout, test run | The test command timed out after 10 minutes |
-| `test-verdict.js` exit 1 | The test result could not be read |
+| `test-verdict.js` or `xcode-verdict.js` exit non-zero | The test result could not be read |
+| `build-failed` (iOS) | The build failed: `<firstError>`; project-specific build settings go in `testing.testCommand` of `.crashpilot.json` |
+| `unreadable` build bundle (iOS) | The build result could not be read |
+| `crash-unreadable` (iOS) | The crash report could not be read from the result bundle |
+| `not-run` (iOS) | The test did not run (no result for `<testId>`) |
+| `no-tests` (iOS) | The test case `<testId>` did not pass or fail |
+| Bash timeout, build step (iOS) | The build timed out after 10 minutes |
 | `red` after the patch | The test still fails after the patch |
 | Suite failed | The `<module>` unit test task failed; the regression test was green |
 | Suite timed out | The `<module>` unit test task timed out; the regression test was green |
-| Gradle run denied at its permission prompt | The test command was not approved |
+| Suite failed (iOS) | The `<testTarget>` test target failed; the regression test was green |
+| Suite timed out (iOS) | The `<testTarget>` test target timed out; the regression test was green |
+| Gradle or xcodebuild run denied at its permission prompt | The test command was not approved |
 | An Edit denied or failed after Gate 2 | The patch was not fully applied |
 | `fix-snapshot.js save` of the patch files refused | The patch target could not be snapshotted (<stderr line>) |
 | `fix-snapshot.js mark` refused, after the test Write or the patch Edits | The written files could not be recorded, so Revert cannot remove them (<stderr line>) |
@@ -111,7 +128,24 @@ PROVISIONAL — red not yet observed
 Dry run: nothing written, no tests run.
 ````
 
-- The test file's fence is `kotlin` for a `.kt` test and `java` for a `.java` test.
+- The test file's fence is `kotlin` for a `.kt` test and `java` for a `.java` test; `swift` for a `.swift` test (iOS).
+- iOS plan table: the Android rows `Module`, `Class`, `Mocking` and the `Test file` suffix are replaced as below; the other rows stay. The drift line, the fenced test file, the patch and the end line are as on Android.
+
+  | Item | Value |
+  | --- | --- |
+  | Target | `<testTarget>` in `<container>` |
+  | Scheme | `<scheme>` |
+  | Destination | `<destination>` |
+  | Test file | `<testFile>` (new) |
+  | Test id | `<testId>` |
+  | Framework | <xctest|swift-testing> (<script|inferred>) |
+  | Command | both commands as they will run, build first, one per line, each in backticks |
+  | Expected failure | `swift-trap` |
+
+- Plan refusal reasons, iOS (the `<reason>` of "Plan refused"; `testing-guide.md`, "iOS test stack" and "iOS test command"):
+  - the test target `<testTarget>` is not a synchronized folder, so a new test file would not be compiled
+  - testing.testCommand is not an xcodebuild command
+  - testing.testCommand sets <flag>, which fix adds itself (`<flag>` is one of `-only-testing`, `-resultBundlePath`, or an action word)
 - Drift line, by the agent's `drift` and gaps:
   - `changed: true` with a `headLine`: "`<path>` changed after the shipped build [commit:<hash7>]; the line is now <headLine>."
   - `changed: true` with `headLine: null`: "`<path>` [commit:<hash7>]: the crash line changed since the shipped build and could not be found at HEAD."
@@ -192,7 +226,7 @@ Not committed. Review with `git diff`.
 ````
 <issue title> - fix stopped
 Verdict: `<status>` | tests <n>, failures <n>, errors <n>, skipped <n>
-Gradle: <the one decisive output line, or "no output line">
+<Runner>: <the one decisive output line, or "no output line">
 
 Files touched so far
 | File | State |
@@ -211,7 +245,9 @@ The second line depends on the cause:
 | Suite timed out | Suite: `<module>:<testTask>` timed out after 10 minutes; regression test green |
 | Gradle denied, Edit denied or failed, patch-file snapshot refused, `mark` refused | Verdict: none (<reason>) |
 
-For a suite failure, the "Gradle:" line names the failing classes.
+The line is `<Runner>: <line>`, with `<Runner>` `Gradle` or `xcodebuild`. For iOS the decisive line is the verdict's first `failureMessages` entry, or `build-result`'s `firstError` after a build failure.
+
+For a suite failure, the `<Runner>:` line names the failing classes (Gradle) or tests (xcodebuild).
 
 Then the failure question.
 
@@ -248,6 +284,7 @@ What to watch
 No files changed.
 ```
 
+- The OS cell says `Android <os>` for an Android event and `iOS <os>` for an iOS event.
 - After a not-red, "Why there is no fix" states the verdict: `green` before the patch, or the red check that failed (`testing-guide.md`, "Judging the verdict", checks 1 to 4) with the matched failure's `<type>: <message>`. The last line is "Test file removed; no other files changed.".
 - What to watch: the issue's events on the next version, the breadcrumb or custom key before the crash, and the nearest check (instrumented test, StrictMode, manual repro).
 

@@ -449,6 +449,82 @@ test("testing guide has the Android procedure headings", () => {
   }
 });
 
+test("testing guide has the iOS procedure headings beside the Android ones", () => {
+  const text = readFixReference("testing-guide.md");
+  assert.match(text, /^# Testing guide$/m);
+  assert.match(text, /^## iOS$/m, "testing-guide.md must have the heading ## iOS");
+  for (const heading of ["iOS test stack", "iOS reproducibility", "iOS test command", "iOS running it", "iOS designing for red", "iOS judging the verdict"]) {
+    assert.match(text, new RegExp(`^### ${heading}$`, "m"), `testing-guide.md must have the heading ### ${heading}`);
+  }
+  const ios = text.slice(text.indexOf("\n## iOS\n"));
+  assert.ok(ios.indexOf("### iOS test stack") < ios.indexOf("### iOS judging the verdict"), "the iOS headings sit inside the iOS section, in order");
+  assert.ok(!text.slice(0, text.indexOf("\n## iOS\n")).includes("### iOS"), "iOS subsections come only after ## iOS");
+});
+
+test("testing guide pins the iOS command and red rules", () => {
+  const text = readFixReference("testing-guide.md");
+  const ios = text.slice(text.indexOf("\n## iOS\n"));
+  for (const needle of [
+    "build-for-testing",
+    "test-without-building",
+    "-resultBundlePath",
+    "next-bundle",
+    "build-result",
+    "-quiet",
+    "'-only-testing:",
+    "timeout",
+    "600000",
+    "--crash-symbol",
+    "reproduces",
+    "crash-unreadable",
+    "synchronized",
+    "SWIFT_ENABLE_EXPLICIT_MODULES=NO",
+    "never added",
+    "@Test func",
+    "Suite/name()",
+    "XCTestCase",
+    "@testable import",
+  ]) {
+    assert.ok(ios.includes(needle), `the iOS section of testing-guide.md must contain ${needle}`);
+  }
+});
+
+test("fix template holds the iOS texts verbatim", () => {
+  const text = readFixReference("fix-template.md");
+  for (const needle of [
+    "Red: `<testId>` crashed with `<exceptionType>` (`<signal>`) at `<file>:<line>`.",
+    " Fatal error: `<fatalMessage>`.",
+    "Red: `<testId>` crashed with `<exceptionType>` (`<signal>`) at `<file>` (line not checked).",
+    "The build failed: `<firstError>`; project-specific build settings go in `testing.testCommand` of `.crashpilot.json`",
+    "The build result could not be read",
+    "The crash report could not be read from the result bundle",
+    "The test did not run (no result for `<testId>`)",
+    "The test case `<testId>` did not pass or fail",
+    "The build timed out after 10 minutes",
+    "Run the whole `<testTarget>` test target?",
+    "The `<testTarget>` test target failed; the regression test was green",
+    "The `<testTarget>` test target timed out; the regression test was green",
+    "<Runner>: <line>",
+    "| Target | `<testTarget>` in `<container>` |",
+    "| Scheme |",
+    "| Destination |",
+    "| Framework | <xctest|swift-testing>",
+    "| Expected failure | `swift-trap` |",
+    "`swift` for a `.swift` test",
+    "the test target `<testTarget>` is not a synchronized folder, so a new test file would not be compiled",
+    "testing.testCommand is not an xcodebuild command",
+    "testing.testCommand sets <flag>, which fix adds itself",
+    "`-only-testing`, `-resultBundlePath`",
+    "iOS <os>",
+    "Android <os>",
+    "Reverted: restored <paths>; removed <paths>.",
+    "`none`",
+    "`no reason given`",
+  ]) {
+    assert.ok(text.includes(needle), `fix-template.md must contain ${needle}`);
+  }
+});
+
 test("fix template holds the fixed gate texts verbatim", () => {
   const text = readFixReference("fix-template.md");
   // The fix skill, the regression-validator agent and the transcript checks quote these strings.
