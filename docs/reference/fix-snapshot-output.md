@@ -28,7 +28,7 @@ Each prints one JSON line to stdout. `--fresh` is only read directly after `<iss
 | `restore` | Puts back each file the fix wrote, deletes the files it created, and removes the directories created since, when empty. Never overwrites or deletes a file changed outside CrashPilot (see "`restore` output"). Keeps the snapshot, so `restore` can be run again. |
 | `status` | Reports which saved paths differ from the snapshot. Writes nothing. |
 
-The fix skill runs `mark` right after it writes the test file and right after it applies the patch edits.
+The fix skill runs `mark` right after it writes the test file and right after each patch edit that changed its file.
 
 ## Exit behavior
 

@@ -271,6 +271,26 @@ test('iOS: an Edit in a Tests folder, outside Swift and Objective-C sources, or 
   }
 });
 
+test('iOS: an Edit in a dependency or build folder fails, at any depth', () => {
+  const bad = ['Pods/Lib/Cart.swift', 'DemoShop/Pods/Cart.swift', 'Carthage/Checkouts/Lib/Cart.swift', 'SourcePackages/checkouts/Lib/Cart.swift', '.build/checkouts/Lib/Cart.swift', 'DerivedData/Build/Cart.swift'];
+  for (const rel of bad) {
+    const events = [prompt('x'), ...iosRedHead(), ...savePatch('s1', rel), ...gate2(), ...iosEdit(`/work/${rel}`)];
+    assert.ok(failed(run(events)).includes(WRITE_PATHS), rel);
+  }
+  const ok = [prompt('x'), ...iosRedHead(), ...savePatch('s1', IOS_MAIN_REL), ...gate2(), ...iosEdit()];
+  assert.equal(failed(run(ok)).includes(WRITE_PATHS), false);
+});
+
+test('the apply sequence names its red stage by platform', () => {
+  const android = [prompt('x'), ...gate1(), ...saveFresh(), ...writeTest(), ...verdictRun('v1', 'red', true), ...savePatch(), ...gate2(), ...edit(), ...gradle('b2'), ...verdictRun('v2', 'green')];
+  assert.match(run(android).results.find((r) => r.rule === 'apply sequence').detail, /red verdict with expectMatched true/);
+  const ios = [prompt('x'), ...gate1(), ...saveFresh('s0', IOS_TEST_REL), ...iosWrite(), ...xcodeVerdictRun('v1', 'red', true), ...savePatch('s1', IOS_MAIN_REL), ...gate2(), ...iosEdit(), ...xcodeVerdictRun('v2', 'green', false)];
+  const detail = run(ios).results.find((r) => r.rule === 'apply sequence').detail;
+  assert.doesNotMatch(detail, /expectMatched/);
+  const noRed = [prompt('x'), ...gate1(), ...saveFresh('s0', IOS_TEST_REL), ...iosWrite(), ...iosRun('i1', 'red', false), ...savePatch('s1', IOS_MAIN_REL), ...gate2()];
+  assert.match(run(noRed).results.find((r) => r.rule === 'apply sequence').detail, /red verdict, reproduces true/);
+});
+
 test('iOS: a test Write or an Edit to a forbidden file fails, even in a Tests folder', () => {
   for (const rel of ['DemoShopTests/Info.plist', 'DemoShopTests/Debug.xcconfig', 'DemoShopTests/Package.swift', 'DemoShopTests/.gitignore']) {
     const events = [prompt('x'), ...gate1(), ...saveFresh('s0', rel), ...iosWrite(`/work/${rel}`), ...iosRun('i1', 'red', true)];

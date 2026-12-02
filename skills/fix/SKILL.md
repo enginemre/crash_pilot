@@ -15,6 +15,8 @@ Project root: the current working directory. Issue and mode: from `$ARGUMENTS` (
 - a stop ending: the exact text a step gives, and the run's only text; or
 - a screen of `fix-template.md`, then its question in the same message, or its end line; or a question a step asks on its own (step 1, step 2). After an answer, work silently again until the next screen, question or end line.
 
+A screen starts its message and its end line ends the run: no intro, recap, bullets or advice.
+
 This holds whatever output style is active.
 
 References (read them; this file says only how to apply them):
@@ -132,9 +134,9 @@ iOS (the facts are discovery's `xcode` entries; reasons from `fix-template.md`, 
 - `testFile`, `testId`, `scheme` or `testTarget` is `""`. Reason: "the test target `<testTarget>` is not a synchronized folder, so a new test file would not be compiled" when the gaps hold `test target is not a synchronized folder: <testTarget>`; otherwise the agent's gap that names the empty value.
 - `expectedFailure` is not `swift-trap`. `container` is not the `path` of an `xcode` entry whose `kind` is `containerKind`.
 - `testTarget` is not a target of that entry with `productType` `unit-test` and `sources` `synchronized`, or no scheme named `scheme` lists it in `testables`. `container`, `scheme`, `testTarget` or the chosen frame's symbol holds `'`.
-- `testFile` breaks the iOS `<file>` charset (step 2), does not end in `.swift`, is not inside one of the `testTarget`'s synchronized folders (`<path>/` prefix, not in its `excludedFiles`), is inside another target's folder, or already exists (Read it). The test file block holds a run of three backticks.
+- `testFile` breaks the iOS `<file>` charset (step 2), does not end in `.swift`, is not inside one of the `testTarget`'s synchronized folders, is inside another target's folder, or already exists (Read it). A folder holds a file when the folder path followed by `/` is a prefix of the file path; longest match wins; a file listed in that folder's `excludedFiles` does not count. The test file block holds a run of three backticks.
 - `testId` does not match `^[A-Za-z_][A-Za-z0-9_]*\/[A-Za-z_][A-Za-z0-9_]*\(\)$`.
-- `testCommand` is set and breaks "iOS test command": the reasons "testing.testCommand is not an xcodebuild command" or "testing.testCommand sets <flag>, which fix adds itself".
+- `testCommand` is set and breaks "iOS test command": the reasons "testing.testCommand is not an xcodebuild command", "testing.testCommand needs -project or -workspace and -scheme" (no `-project` or `-workspace`, or no `-scheme`, each as a separate argument) or "testing.testCommand sets <flag>, which fix adds itself".
 
 iOS destination, once the iOS checks pass and only with `reproducible: true` (a `reproducible: false` plan went to step 6 and never runs it): unless `config.testing.testCommand` has `-destination` as a separate argument, run `ios-destination.js` (read-only; it lists simulators) and keep its stdout line as `<destination>`. A non-zero exit has two cases. With `--dry-run` a failed lookup does not stop: the plan's `Destination` row shows ``not available (<stderr line>)`` and the dry-run screen prints as usual, since nothing runs. In apply mode a failed lookup stops before Gate 1 with "No iPhone simulator is available (<stderr line>). Nothing written."
 
@@ -213,6 +215,7 @@ Causes: `not-run`, `stale`, `no-tests`, a Bash timeout, `test-verdict.js` exit 1
 | No `mark` after the test Write or the patch Edits | Revert then keeps CrashPilot's own file as changed outside CrashPilot; `mark` right after each write |
 | `touch`, `mkdir` or a Bash redirect | Write and Edit only, after their gate |
 | Patching a build file to add a test dependency | Never; the agent marks such a crash not reproducible |
+| An intro, recap, bullets or advice around a screen | The screen starts its message; its question or end line ends the run |
 | Text between tool calls, or more than the one background line | Work silently; one `Designing the regression test…` line, end the turn |
 | Retrying a denied Write, Edit or Gradle run in another form | Rule 8 |
 | Building again with added flags or build settings after `build-failed` | Failure path quoting `firstError`; build settings go only in `testing.testCommand` |

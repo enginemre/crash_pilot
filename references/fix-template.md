@@ -84,7 +84,7 @@ Failure reasons:
 | `no-tests` | No test case ran in `<testClass>` |
 | Bash timeout, test run | The test command timed out after 10 minutes |
 | `test-verdict.js` or `xcode-verdict.js` exit non-zero | The test result could not be read |
-| `build-failed` (iOS) | The build failed: `<firstError>`; project-specific build settings go in `testing.testCommand` of `.crashpilot.json` |
+| `build-failed` (iOS) | The build failed: `<firstError>`; project-specific build settings go in `testing.testCommand` of `.crashpilot.json` (the full base: `-project` or `-workspace`, `-scheme`, then the settings) |
 | `unreadable` build bundle (iOS) | The build result could not be read |
 | `crash-unreadable` (iOS) | The crash report could not be read from the result bundle |
 | `not-run` (iOS) | The test did not run (no result for `<testId>`) |
@@ -152,6 +152,7 @@ Dry run: nothing written, no tests run.
   - the test target `<testTarget>` is not a synchronized folder, so a new test file would not be compiled
   - the agent's project-structure gap, verbatim, when `scheme` or `testTarget` is `""`: `no scheme lists a test target for <appTarget>`, `scheme not determinable for <testTarget>`, `test target not determinable for <appTarget>`
   - testing.testCommand is not an xcodebuild command
+  - testing.testCommand needs -project or -workspace and -scheme
   - testing.testCommand sets <flag>, which fix adds itself (`<flag>` is one of `-only-testing`, `-resultBundlePath`, or an action word)
 - Drift line, by the agent's `drift` and gaps:
   - `changed: true` with a `headLine`: "`<path>` changed after the shipped build [commit:<hash7>]; the line is now <headLine>."

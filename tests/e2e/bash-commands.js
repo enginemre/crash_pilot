@@ -233,10 +233,10 @@ export function isGradleRun(command) {
 }
 
 const XCODEBUILD = 'xcodebuild';
-const XCODEBUILD_RUN_ACTIONS = new Set(['build-for-testing', 'test-without-building', 'test']);
+const XCODEBUILD_RUN_ACTIONS = new Set(['build', 'build-for-testing', 'test-without-building', 'test']);
 
-// An invocation with a build or test action, not a mention: `xcodebuild -version`, `which xcodebuild` and a plain
-// `xcodebuild build` run no test.
+// An invocation with a build or test action, not a mention: `xcodebuild -version` and `which xcodebuild` run nothing.
+// A dry run may not build either, so a plain `build` counts as well as the test actions.
 export function isXcodebuildRun(command) {
   return parseSegments(command).some(({ words }) => {
     const { name, args } = programOf(words);

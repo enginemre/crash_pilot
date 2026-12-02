@@ -1203,3 +1203,42 @@ test("fix references define the carried iOS texts", () => {
   assert.ok(step5.includes("skip this step"), "an open structure gap skips the iOS siblings step");
   assert.ok(step5.includes("`reproducible` follows the crash alone"));
 });
+
+test("final review fixes: guide, template, skill, agent and docs agree on iOS destination, testCommand and ownership rules", () => {
+  const guide = readFixReference("testing-guide.md");
+  const ios = guide.slice(guide.indexOf("\n## iOS\n"));
+  assert.ok(!ios.includes("fix stops before planning"), "the guide no longer stops before planning on a lookup failure");
+  for (const needle of ["not available (<stderr line>)", "Apply mode stops before Gate 1", "only when `reproducible` is `true`"]) {
+    assert.ok(ios.includes(needle), `the guide's destination rule must say ${needle}`);
+  }
+  for (const needle of ["replaces the whole base", "-project", "-workspace", "-scheme", "testing.testCommand needs -project or -workspace and -scheme", "one platform per repo"]) {
+    assert.ok(ios.includes(needle), `the guide's iOS test command must say ${needle}`);
+  }
+  assert.ok(ios.includes("or `xcode-verdict.js` exits non-zero"), "the iOS verdict table says exits non-zero");
+  assert.ok(!ios.includes("xcode-verdict.js` exit 1"), "no iOS exit 1 wording");
+  assert.ok(guide.includes("or `test-verdict.js` exit 1."), "the Android wording is unchanged");
+  assert.ok(ios.includes("`skills/rca/SKILL.md`") && !ios.includes("(`rca-template.md`)"), "the symbol reduction lives in the rca skill");
+  assert.ok(ios.includes("may be passed unreduced") && ios.includes("`parseIosSymbol`") && ios.includes("300 characters"), "an unreduced Frames symbol is accepted");
+
+  const template = readFixReference("fix-template.md");
+  assert.ok(template.includes("testing.testCommand needs -project or -workspace and -scheme"), "the template has the refusal reason");
+  assert.ok(template.includes("the full base: `-project` or `-workspace`, `-scheme`, then the settings"), "build-failed points at the base shape");
+
+  const skill = readFixSkill();
+  const step5 = fixSection("## Step 5: Check the plan", "## Step 6: Not reproducible");
+  assert.ok(step5.includes("testing.testCommand needs -project or -workspace and -scheme"), "step 5 refuses a testCommand with no container or scheme");
+  const ownership = "the folder path followed by `/` is a prefix of the file path; longest match wins; a file listed in that folder's `excludedFiles` does not count";
+  assert.ok(step5.includes(ownership), "step 5 defines folder ownership");
+  assert.ok(readFileSync(new URL("regression-validator.md", agentsDir), "utf8").includes(ownership), "the agent defines folder ownership the same way");
+  assert.ok(skill.includes("A screen starts its message and its end line ends the run: no intro, recap, bullets or advice."), "the output contract");
+  assert.ok(skill.includes("| An intro, recap, bullets or advice around a screen |"), "common mistakes has the screen-wrapping row");
+  assert.ok(skill.split("\n").length < 500);
+
+  const config = readFileSync(new URL("../docs/reference/crashpilot-config.md", import.meta.url), "utf8");
+  for (const needle of ["replaces the whole base", "-scheme", "-project", "-workspace", "-resultBundlePath", "-only-testing", "-destination", "DemoShop", "SWIFT_ENABLE_EXPLICIT_MODULES=NO", "one platform"]) {
+    assert.ok(config.includes(needle), `crashpilot-config.md must say ${needle}`);
+  }
+  assert.ok(config.startsWith("---\ntype: config\ndoc_kind: reference\n"), "the config doc stays a reference");
+  const snapshot = readFileSync(new URL("../docs/reference/fix-snapshot-output.md", import.meta.url), "utf8");
+  assert.ok(snapshot.includes("right after each patch edit that changed its file") && !snapshot.includes("applies the patch edits"), "the snapshot doc follows Ruling 28");
+});

@@ -241,10 +241,10 @@ The plan holds two commands, built from the same parts. Show them exactly as the
 
 `<base>`:
 
-- `config.testing.testCommand` is set: it is the base: verbatim, plus the destination when it sets none (below). It is repo-controlled; Gate 1 shows it verbatim, with that destination appended. It must start with `xcodebuild `. It must not contain an action word (`build`, `build-for-testing`, `test`, `test-without-building`, `clean`, `archive`, `analyze`), `-only-testing` or `-resultBundlePath`: fix adds those itself. Otherwise refuse the plan: "testing.testCommand is not an xcodebuild command", or "testing.testCommand sets <flag>, which fix adds itself" (`<flag>` is `-only-testing`, `-resultBundlePath` or the action word).
+- `config.testing.testCommand` is set: it is the base: verbatim, plus the destination when it sets none (below). It is repo-controlled; Gate 1 shows it verbatim, with that destination appended. It replaces the whole base, so it holds the container and the scheme too: `xcodebuild -project '<x>.xcodeproj'` or `-workspace '<x>.xcworkspace'`, then `-scheme '<scheme>'`, then any `SETTING=value`. The key serves one platform per repo: a repo with both apps sets it for one. It must start with `xcodebuild `, with `-project` or `-workspace` and `-scheme` each as a separate argument. It must not contain an action word (`build`, `build-for-testing`, `test`, `test-without-building`, `clean`, `archive`, `analyze`), `-only-testing` or `-resultBundlePath`: fix adds those itself. Otherwise refuse the plan: "testing.testCommand is not an xcodebuild command", "testing.testCommand needs -project or -workspace and -scheme", or "testing.testCommand sets <flag>, which fix adds itself" (`<flag>` is `-only-testing`, `-resultBundlePath` or the action word).
 - Otherwise: `xcodebuild <container> -scheme '<scheme>'`.
 
-Destination is part of `<base>`: append ` -destination '<id=UDID>'`, with the value that `ios-destination.js` prints, unless `<base>` already has a `-destination` as a separate argument (a whitespace-separated word equal to `-destination`; a longer word or text inside a quoted value does not count). A `testCommand` that sets one is used as it is, and `ios-destination.js` is not called. When `ios-destination.js` is needed and exits non-zero, fix stops before planning with "No iPhone simulator is available (<stderr line>). Nothing written." (`fix-template.md`).
+Destination is part of `<base>`: append ` -destination '<id=UDID>'`, with the value that `ios-destination.js` prints, unless `<base>` already has a `-destination` as a separate argument (a whitespace-separated word equal to `-destination`; a longer word or text inside a quoted value does not count). A `testCommand` that sets one is used as it is, and `ios-destination.js` is not called. The lookup runs after the plan checks, only when `reproducible` is `true`. When `ios-destination.js` is needed and exits non-zero, `--dry-run` does not stop: the plan's Destination row shows `not available (<stderr line>)`, since nothing runs. Apply mode stops before Gate 1 with "No iPhone simulator is available (<stderr line>). Nothing written." (`fix-template.md`).
 
 | Step | Command |
 | --- | --- |
@@ -302,7 +302,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/xcode-verdict.js" verdict '<root>' '--bundle
 
 - `--expect=swift-trap`, from the plan.
 - `--crash-file=<basename>`: the mapped file's basename.
-- `--crash-symbol=<symbol>`: the mapped symbol, reduced as the RCA reduces it (`rca-template.md`).
+- `--crash-symbol=<symbol>`: the mapped symbol, reduced as the RCA reduces it (`<symbol>` in `skills/rca/SKILL.md`). The Frames symbol may be passed unreduced: the script normalizes both sides with `parseIosSymbol`; the cap is 300 characters.
 - `--crash-line=<L>`: only when the Android line-test condition holds: the agent's `drift.changed` is `false` and its gaps hold no `working tree differs from the shipped build at line <L>`. Otherwise leave it out; the Gate 2 screen says the line was not checked.
 
 Red needs `status: "red"` and `reproduces: true`. `reproduces` is `true` when the crash is a Swift trap and the file (`locationMatched`), the symbol (`symbolMatched`) and, when `--crash-line` was given, the line all match. There is no stack file to open: the verdict JSON is the evidence.
@@ -312,7 +312,7 @@ Red needs `status: "red"` and `reproduces: true`. `reproduces` is `true` when th
 | Red run | `red` and `reproduces: true` | The crash is reproduced | Draft the patch, then Gate 2 |
 | Red run | `red` and `reproduces: false` | Red for another reason: not the crash. Name the failed field: `expectMatched`, `locationMatched` or `symbolMatched` | Restore; RCA plus manual notes |
 | Red run | `green` | The test passes before the patch: not the crash | Restore; RCA plus manual notes |
-| Any run | `not-run`, `no-tests`, `build-failed`, `crash-unreadable`, a Bash timeout, or `xcode-verdict.js` exit 1 | The test did not run, or its result cannot be judged | Failure path |
+| Any run | `not-run`, `no-tests`, `build-failed`, `crash-unreadable`, a Bash timeout, or `xcode-verdict.js` exits non-zero | The test did not run, or its result cannot be judged | Failure path |
 | Green run | `green` | The patch fixes the crash | Suite question, then result |
 | Green run | `red` | The patch does not fix it | Failure path |
 

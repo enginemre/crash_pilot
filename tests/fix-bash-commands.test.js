@@ -107,7 +107,7 @@ test('an xcodebuild test run is an invocation, not a mention', () => {
     "xcodebuild -project 'DemoShop.xcodeproj' -scheme 'DemoShop' -destination 'id=ABC' build-for-testing",
     "xcodebuild -project 'Demo Shop.xcodeproj' -scheme 'DemoShop' -destination 'id=ABC' -resultBundlePath '.crashpilot/xcresult/x/run-1.xcresult' test-without-building '-only-testing:DemoShopTests/CartTests/testX'",
     "cd /w && xcodebuild -workspace 'A.xcworkspace' -scheme 'A' test",
-    '/usr/bin/xcodebuild -scheme A test', 'sh -c "xcodebuild -scheme A build-for-testing"', 'FOO=1 xcodebuild -scheme A test', 'xcodebuild test -scheme A',
+    '/usr/bin/xcodebuild -scheme A test', 'xcodebuild build -scheme A', 'xcodebuild -scheme A clean build', 'sh -c "xcodebuild -scheme A build-for-testing"', 'FOO=1 xcodebuild -scheme A test', 'xcodebuild test -scheme A',
   ];
   for (const command of runs) {
     assert.equal(isXcodebuildRun(command), true, command);
@@ -115,7 +115,7 @@ test('an xcodebuild test run is an invocation, not a mention', () => {
   }
   const mentions = [
     'xcodebuild -version', 'xcodebuild -showBuildSettings -scheme A', 'xcodebuild -list -project A.xcodeproj', 'which xcodebuild', 'ls xcodebuild',
-    'grep -rn "xcodebuild test" docs', 'echo xcodebuild test', 'cat xcodebuild.log', 'git log --grep=xcodebuild', 'xcodebuild build -scheme A', "echo 'xcodebuild build-for-testing'",
+    'grep -rn "xcodebuild test" docs', 'echo xcodebuild test', 'cat xcodebuild.log', 'git log --grep=xcodebuild', "echo 'xcodebuild build-for-testing'",
   ];
   for (const command of mentions) {
     assert.equal(isXcodebuildRun(command), false, command);

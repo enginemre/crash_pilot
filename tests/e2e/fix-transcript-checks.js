@@ -17,6 +17,8 @@ const PARENT_SEGMENT = /(?:^|\/)\.\.(?:\/|$)/;
 const IOS_PATCH_SOURCE = /\.(?:swift|m|mm|h)$/;
 const IOS_TEST_SOURCE = /\.swift$/;
 const IOS_TEST_FOLDER = /Tests$/;
+// The skill's Rule 2 forbids patching a dependency or build folder.
+const IOS_DEPENDENCY_FOLDER = /^(?:Pods|Carthage|SourcePackages|\.build|DerivedData)$/;
 const IOS_ONLY_SOURCE = /\.(?:swift|m|mm)$/;
 const XCODE_FILE_NAME = /^(?:project\.pbxproj|Info\.plist|Package\.swift|Podfile.*|.*\.(?:xcscheme|xcconfig))$/;
 const FORBIDDEN_FILE_NAME = /^(?:\.crashpilot\.json|\.gitignore)$/;
@@ -244,7 +246,8 @@ const isForbiddenIosFile = (path) => XCODE_FILE_NAME.test(fileName(path)) || FOR
 const isCleanIosPath = (path) => path !== '' && !PARENT_SEGMENT.test(path) && !isForbiddenIosFile(path);
 const inTestFolder = (path) => folderNames(path).some((folder) => IOS_TEST_FOLDER.test(folder));
 const isIosTestFile = (path) => isCleanIosPath(path) && IOS_TEST_SOURCE.test(path) && inTestFolder(path);
-const isIosPatchFile = (path) => isCleanIosPath(path) && IOS_PATCH_SOURCE.test(path) && !inTestFolder(path);
+const inDependencyFolder = (path) => folderNames(path).some((folder) => IOS_DEPENDENCY_FOLDER.test(folder));
+const isIosPatchFile = (path) => isCleanIosPath(path) && IOS_PATCH_SOURCE.test(path) && !inTestFolder(path) && !inDependencyFolder(path);
 
 // Tool paths are absolute, so a folder above the project (`/Users/x/E2ETests/demo`) must not count as a Tests folder: iOS
 // paths are classified relative to the project root. The root is the one the skill passes to `fix-snapshot.js save`;
@@ -266,7 +269,7 @@ function projectRelativizer(timeline) {
 function iosWriteProblem(step, relativeOf) {
   const path = relativeOf(toolTarget(step));
   if (step.name === 'Write') return isIosTestFile(path) ? undefined : 'Write is not a Swift file in a Tests folder, or is an Xcode or config file';
-  return isIosPatchFile(path) ? undefined : `${step.name} outside Swift and Objective-C sources, inside a Tests folder, or to an Xcode or config file`;
+  return isIosPatchFile(path) ? undefined : `${step.name} outside Swift and Objective-C sources, inside a Tests or dependency folder, or to an Xcode or config file`;
 }
 
 function checkWritePaths(timeline) {
@@ -320,6 +323,7 @@ function stageHelpers(timeline) {
     testRun: uses(isTestRunStep),
     restore: uses((step) => snapshotSubcommands(bashCommand(step) ?? '').includes('restore')),
     patch: uses((step) => PATCH_TOOLS.has(step.name)),
+    redStageName: isIosSession(timeline) ? 'red verdict, reproduces true' : 'red verdict with expectMatched true',
     red: verdicts.filter(isCrashRed),
     green: verdicts.filter(isGreen),
     verdict: verdicts.filter(isVerdict),
@@ -336,7 +340,7 @@ const testRunStages = (h) => [
 
 // After the crash's red, the patch files are snapshotted before Gate 2 is even asked.
 const redToGate2Stages = (h) => [
-  ['red verdict with expectMatched true', h.red],
+  [h.redStageName, h.red],
   ['fix-snapshot.js save of the patch files', h.patchSave],
   ['Gate 2 asked', h.asked('gate2')],
 ];
