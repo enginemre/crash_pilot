@@ -67,6 +67,8 @@ test("platform rules reference has Android and iOS rules", () => {
     "no in-app frame maps to a local file",
     "never with a `file:line`",
     "or a bare `at` with nothing after it",
+    "above the first frame that has a `(<file>:<line>)` whose file is not `<compiler-generated>`",
+    "decided from the thread text before any `locate-frame.js` call",
   ]) {
     assert.ok(text.includes(needle), `platform rules must keep the iOS rule: ${needle}`);
   }

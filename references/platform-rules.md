@@ -133,7 +133,7 @@ Check it before any frame is chosen: signature 1 on the `blameFrame`, signatures
 | --- | --- |
 | 1. `blameFrame` with `owner: DEVELOPER` and no `file` or no `line` | `blamed: true`, `line` missing |
 | 2. A crashed thread with no frame that has a `(<file>:<line>)` outside `<compiler-generated>` | every frame is bare or `<compiler-generated>` |
-| 3. A crashed-thread frame whose symbol is a raw address (`0x` + hex) or `<redacted>`, or a bare `at` with nothing after it, above the first frame `locate-frame.js` maps (anywhere in the thread when none maps). It is an unsymbolicated app frame | `at 0x000000010a3b4c5d`, `at <redacted>`, `at` |
+| 3. A crashed-thread frame whose symbol is a raw address (`0x` + hex) or `<redacted>`, or a bare `at` with nothing after it, above the first frame that has a `(<file>:<line>)` whose file is not `<compiler-generated>` (anywhere in the thread when no such frame exists). It is an unsymbolicated app frame, decided from the thread text before any `locate-frame.js` call | `at 0x000000010a3b4c5d`, `at <redacted>`, `at` |
 
 Never a stop on its own: `<compiler-generated>` frames, `thunk for`, `partial apply for`, `protocol witness for`, `closure #N in …` without a file. They are compiler glue; keep walking.
 
