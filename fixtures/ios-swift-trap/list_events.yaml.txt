@@ -1,0 +1,156 @@
+- name: projects/123456789012/apps/1:123456789012:ios:0a1b2c3d4e5f6a7b/events/7b3e9a1c5d2f4806a1b3c5d7e9f02468_6931204857710293846
+  eventId: |
+    '6931204857710293846'
+  platform: |
+    IOS
+  eventTime: |
+    '2025-10-30T06:56:43.147Z'
+  issue: |
+    id: 9a8b7c6d5e4f30211203f4e5d6c7b8a9
+    title: [DemoShop] CartViewModel.swift - CartViewModel.applyCoupon(expired:)
+    subtitle: SIGTRAP
+    errorType: FATAL
+    sampleEvent: projects/123456789012/apps/1:123456789012:ios:0a1b2c3d4e5f6a7b/events/7b3e9a1c5d2f4806a1b3c5d7e9f02468_6931204857710293846
+  version: |
+    displayVersion: 4.12.0 (4120)
+    buildVersion: '4120'
+  device: |
+    manufacturer: Apple
+    model: iPhone16,2
+  operatingSystem: |
+    displayVersion: iOS 26.1
+  installationUuid: |
+    1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed
+  crashlyticsSessionId: |
+    7b3e9a1c5d2f4806a1b3c5d7e9f02468
+  customKeys: |
+    user_tier: gold
+    screen: checkout
+  breadcrumbs: |-
+    [2025-10-30T06:56:38.000Z] cart_opened { items: 3 }
+    [2025-10-30T06:56:40.500Z] coupon_entered { code: SPRING25 }
+    [2025-10-30T06:56:43.100Z] coupon_apply_tapped { screen: checkout }
+  logs: |-
+    [2025-10-30T06:56:43.050Z] CartViewModel: applyCoupon called
+  blameFrame: |
+    line: '11'
+    file: CartViewModel.swift
+    symbol: CartViewModel.applyCoupon(expired:)
+    offset: '11'
+    address: '4295000000'
+    library: DemoShop
+    owner: DEVELOPER
+    blamed: true
+  threads: |-
+    Thread:  (crashed)
+    at _assertionFailure(_:_:file:line:flags:)
+    at CartViewModel.applyCoupon(expired:) (CartViewModel.swift:11)
+    at closure #1 in CheckoutView.body.getter
+    at partial apply for closure #1 in CheckoutView.body.getter (<compiler-generated>:4294967295)
+    at ObserveOn.onCore(_:) (ObserveOn.swift:209)
+    at UIApplicationMain
+    ... frames omitted ...
+- name: projects/123456789012/apps/1:123456789012:ios:0a1b2c3d4e5f6a7b/events/2d4f6a8c0e1b3d5f7a9c1e3b5d7f9a02_6931198402236651908
+  eventId: |
+    '6931198402236651908'
+  platform: |
+    IOS
+  eventTime: |
+    '2025-10-30T05:12:09.420Z'
+  issue: |
+    id: 9a8b7c6d5e4f30211203f4e5d6c7b8a9
+    title: [DemoShop] CartViewModel.swift - CartViewModel.applyCoupon(expired:)
+    subtitle: SIGTRAP
+    errorType: FATAL
+    sampleEvent: projects/123456789012/apps/1:123456789012:ios:0a1b2c3d4e5f6a7b/events/7b3e9a1c5d2f4806a1b3c5d7e9f02468_6931204857710293846
+  version: |
+    displayVersion: 4.12.0 (4120)
+    buildVersion: '4120'
+  device: |
+    manufacturer: Apple
+    model: iPhone15,3
+  operatingSystem: |
+    displayVersion: iOS 26.0.1
+  installationUuid: |
+    6c0f1e2d-3a4b-4c5d-8e6f-7a8b9c0d1e2f
+  crashlyticsSessionId: |
+    2d4f6a8c0e1b3d5f7a9c1e3b5d7f9a02
+  customKeys: |
+    user_tier: silver
+    screen: checkout
+  breadcrumbs: |-
+    [2025-10-30T05:12:03.000Z] cart_opened { items: 1 }
+    [2025-10-30T05:12:07.250Z] coupon_entered { code: SPRING25 }
+    [2025-10-30T05:12:09.400Z] coupon_apply_tapped { screen: checkout }
+  logs: |-
+    [2025-10-30T05:12:09.350Z] CartViewModel: applyCoupon called
+  blameFrame: |
+    line: '11'
+    file: CartViewModel.swift
+    symbol: CartViewModel.applyCoupon(expired:)
+    offset: '11'
+    address: '4295000000'
+    library: DemoShop
+    owner: DEVELOPER
+    blamed: true
+  threads: |-
+    Thread:  (crashed)
+    at _assertionFailure(_:_:file:line:flags:)
+    at CartViewModel.applyCoupon(expired:) (CartViewModel.swift:11)
+    at closure #1 in CheckoutView.body.getter
+    at partial apply for closure #1 in CheckoutView.body.getter (<compiler-generated>:4294967295)
+    at ObserveOn.onCore(_:) (ObserveOn.swift:209)
+    at UIApplicationMain
+    ... frames omitted ...
+- name: projects/123456789012/apps/1:123456789012:ios:0a1b2c3d4e5f6a7b/events/c4e6a8b0d2f4163758a9bacbdcedfe01_6918773350192846521
+  eventId: |
+    '6918773350192846521'
+  platform: |
+    IOS
+  eventTime: |
+    '2025-10-28T09:14:02.000Z'
+  issue: |
+    id: 9a8b7c6d5e4f30211203f4e5d6c7b8a9
+    title: [DemoShop] CartViewModel.swift - CartViewModel.applyCoupon(expired:)
+    subtitle: SIGTRAP
+    errorType: FATAL
+    sampleEvent: projects/123456789012/apps/1:123456789012:ios:0a1b2c3d4e5f6a7b/events/7b3e9a1c5d2f4806a1b3c5d7e9f02468_6931204857710293846
+  version: |
+    displayVersion: 4.11.0 (4110)
+    buildVersion: '4110'
+  device: |
+    manufacturer: Apple
+    model: iPhone17,1
+  operatingSystem: |
+    displayVersion: iOS 26.1
+  installationUuid: |
+    3f8a2b1c-9d4e-4f60-a7b8-c9d0e1f2a3b4
+  crashlyticsSessionId: |
+    c4e6a8b0d2f4163758a9bacbdcedfe01
+  customKeys: |
+    user_tier: gold
+    screen: checkout
+  breadcrumbs: |-
+    [2025-10-28T09:13:57.000Z] cart_opened { items: 2 }
+    [2025-10-28T09:13:59.500Z] coupon_entered { code: SPRING25 }
+    [2025-10-28T09:14:01.950Z] coupon_apply_tapped { screen: checkout }
+  logs: |-
+    [2025-10-28T09:14:01.900Z] CartViewModel: applyCoupon called
+  blameFrame: |
+    line: '11'
+    file: CartViewModel.swift
+    symbol: CartViewModel.applyCoupon(expired:)
+    offset: '11'
+    address: '4295000000'
+    library: DemoShop
+    owner: DEVELOPER
+    blamed: true
+  threads: |-
+    Thread:  (crashed)
+    at _assertionFailure(_:_:file:line:flags:)
+    at CartViewModel.applyCoupon(expired:) (CartViewModel.swift:11)
+    at closure #1 in CheckoutView.body.getter
+    at partial apply for closure #1 in CheckoutView.body.getter (<compiler-generated>:4294967295)
+    at ObserveOn.onCore(_:) (ObserveOn.swift:209)
+    at UIApplicationMain
+    ... frames omitted ...
