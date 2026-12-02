@@ -19,6 +19,12 @@ You investigate. You do not fix, write, fetch or ask.
    - `node "${CLAUDE_PLUGIN_ROOT}/scripts/locate-frame.js" '<repo>' '--symbol=<symbol>' '--file=<file name>' --line=<n>`
 
    The references write values as `"<file>"`. This file's single-quote rule overrides them: every value goes in single quotes, as `'<file>'`.
+
+   **Search.** When the session has no Grep or Glob tool, search with these two commands instead, and nothing else:
+   - In place of Glob: `git -C '<repo>' ls-files -- '<pathspec>'`, for example `'*/TokenInterceptor.kt'`.
+   - In place of Grep: `git -C '<repo>' grep -n -F -e '<identifier>' -- '<pathspec>'`.
+
+   `<identifier>` holds only `A-Z a-z 0-9 _ $ .` and is a class, function or file name from a frame or the repo. Never search for a message, breadcrumb, log line or custom key value. `<pathspec>` holds only `A-Z a-z 0-9 . _ - / *` and has no `..` segment. Both commands cover tracked files only: Read an exact path to check a file that is not yet tracked.
 3. **Forbidden in every command:**
    - Any other program.
    - Pipes, redirection (`>`, `>>`, `tee`), chaining (`;`, `&&`, `||`), `$(…)` and backticks.

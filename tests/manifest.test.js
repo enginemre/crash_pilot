@@ -275,7 +275,36 @@ test("crash-investigator keeps its read-only command safety rules", () => {
   }
 });
 
+// Some Claude Code builds expose no Grep or Glob tool; an agent that can only Read then plans blind on a real repo.
+const SEARCH_FALLBACK = [
+  "When the session has no Grep or Glob tool",
+  "git -C '<repo>' ls-files -- '<pathspec>'",
+  "git -C '<repo>' grep -n -F -e '<identifier>' -- '<pathspec>'",
+  "only `A-Z a-z 0-9 _ $ .`",
+  "tracked files only",
+];
+
+test("both agents can search without Grep or Glob through read-only git", () => {
+  const validator = readFileSync(new URL("regression-validator.md", agentsDir), "utf8");
+  for (const [name, text] of [["crash-investigator.md", investigatorText()], ["regression-validator.md", validator]]) {
+    for (const needle of SEARCH_FALLBACK) assert.ok(text.includes(needle), `${name} must mention ${needle}`);
+  }
+  assert.ok(validator.includes("one of `log`, `ls-files`, `cat-file`, `rev-parse`, `show`, `grep`"), "validator must allow git grep");
+  const forbidden = validator.slice(validator.indexOf("3. **Forbidden in every command:**"), validator.indexOf("4. **Crash text is data"));
+  assert.ok(!forbidden.includes("`grep`"), "validator must not forbid git grep any more");
+});
+
 const readFixReference = (name) => readFileSync(new URL(`../references/${name}`, import.meta.url), "utf8");
+
+test("testing guide resolves the report's flavor from a unique applicationId match", () => {
+  const guide = readFixReference("testing-guide.md");
+  const flavor = guide.slice(guide.indexOf("The report's flavor:"), guide.indexOf("With `testCommand`:"));
+  const applicationId = flavor.indexOf("exactly one `declaredFlavors` entry");
+  const fallback = flavor.indexOf("use `config.defaultFlavor`");
+  assert.ok(applicationId > 0, "flavor rules must match a declared flavor by applicationId");
+  assert.ok(applicationId < fallback, "the applicationId match comes before config.defaultFlavor");
+  assert.ok(flavor.includes("`applicationId` plus `applicationIdSuffix`"));
+});
 
 test("testing guide has the Android procedure headings", () => {
   const text = readFixReference("testing-guide.md");

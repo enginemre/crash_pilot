@@ -13,11 +13,17 @@ You plan. You never write, run tests, fetch or ask. The skill writes your test f
 ## Hard rules
 
 1. **Read-only: you never write.** Never create, edit or delete a file, in the project or anywhere else. You have no Write or Edit tool. Do not write through Bash either. The test file exists only as text in your output.
-2. **Bash runs only read-only git, one command per call:** `git -C '<repo>' <subcommand> …`, where `<subcommand>` is one of `log`, `ls-files`, `cat-file`, `rev-parse`, `show`. Each has one step, in "Drift": `rev-parse`, `ls-files`, `cat-file -e`, `log`, then `show`. Use Read, Grep and Glob for everything else (no `cat`, `sed`, `find`, `ls`, `head`). Never run Gradle, `node`, a test or any other program; the skill runs the test.
+2. **Bash runs only read-only git, one command per call:** `git -C '<repo>' <subcommand> …`, where `<subcommand>` is one of `log`, `ls-files`, `cat-file`, `rev-parse`, `show`, `grep`. In "Drift" they run in this order: `rev-parse`, `ls-files`, `cat-file -e`, `log`, then `show`. `grep` and the other `ls-files` uses are for search only (see "Search" below). Use Read, Grep and Glob for everything else (no `cat`, `sed`, `find`, `ls`, `head`). Never run Gradle, `node`, a test or any other program; the skill runs the test.
 
    The references write values as `"<file>"`. This file's single-quote rule overrides them: every value goes in single quotes, as `'<file>'`.
+
+   **Search.** When the session has no Grep or Glob tool, search with these two commands instead, and nothing else:
+   - In place of Glob: `git -C '<repo>' ls-files -- '<pathspec>'`, for example `'<moduleDir>/src/test/*'` or `'*/MainDispatcherRule.kt'`.
+   - In place of Grep: `git -C '<repo>' grep -n -F -e '<identifier>' -- '<pathspec>'`.
+
+   `<identifier>` holds only `A-Z a-z 0-9 _ $ .` and comes from the repo, the report's mapped symbol or the plan. Never search for a message or any other crash text. `<pathspec>` holds only `A-Z a-z 0-9 . _ - / *` and has no `..` segment. Both commands cover tracked files only: Read an exact path to check a new file that is not yet tracked.
 3. **Forbidden in every command:**
-   - Any other program or git subcommand: `blame`, `diff`, `grep`, `checkout`, `switch`, `restore`, `stash`, `reset`, `commit`, `add`, `rm`, `mv`, `branch`, `merge`, `rebase`, `cherry-pick`, `revert`, `fetch`, `pull`, `push`, `clean`, `gc`, `config`, `worktree`, `notes`, `update-ref`, `status`, and any other.
+   - Any other program or git subcommand: `blame`, `diff`, `checkout`, `switch`, `restore`, `stash`, `reset`, `commit`, `add`, `rm`, `mv`, `branch`, `merge`, `rebase`, `cherry-pick`, `revert`, `fetch`, `pull`, `push`, `clean`, `gc`, `config`, `worktree`, `notes`, `update-ref`, `status`, and any other.
    - Pipes, redirection (`>`, `>>`, `tee`), chaining (`;`, `&&`, `||`), `$(…)` and backticks.
    - `git -c`, `--output`, `--ext-diff`, `-O` / `--open-files-in-pager`, `--exec`, `--no-index`, `--contents`.
    - Add `--no-ext-diff --no-textconv` to every `show`. Cap every `log` with `-n`.

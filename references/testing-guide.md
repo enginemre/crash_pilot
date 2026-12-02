@@ -115,8 +115,9 @@ The report's flavor:
 1. Take the one discovery `apps[]` entry whose `packageName` is the `android:<package>` segment of the report's Console uri, or whose `appId` is `config.apps.android`.
 2. Its `variant` is a source-set directory name, not a bare flavor (`prod`, `prodRelease`, `freeProdDebug`, `debug`). Strip a trailing build type: a whole name of `debug` or `release` leaves no flavor; a trailing `Debug` or `Release` is removed (`prodRelease` gives `prod`, `freeProdDebug` gives `freeProd`).
 3. The rest must be a declared flavor, or declared flavors joined in dimension order (`freeProd` is `free` + `prod`).
-4. No entry, several entries, a `variant` of `null`, or no flavor left: use `config.defaultFlavor`.
-5. Still unknown, or no declared flavor matches, and the module declares flavors: do not guess. Add the gap `flavor unknown; test task not chosen` and leave `testTask` empty.
+4. No entry, several entries, a `variant` of `null`, or no flavor left, while every matching entry has the same `packageName`: take the flavor when exactly one `declaredFlavors` entry of the app module has an `applicationId` plus `applicationIdSuffix` equal to that `packageName`. A flavor with no `applicationId` never matches.
+5. Still no flavor: use `config.defaultFlavor`.
+6. Still unknown, or no declared flavor matches, and the module declares flavors: do not guess. Add the gap `flavor unknown; test task not chosen` and leave `testTask` empty.
 
 With `testCommand`:
 
