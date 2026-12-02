@@ -60,6 +60,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/test-verdict.js" '<root>' '<moduleDir>' '<te
 node "${CLAUDE_PLUGIN_ROOT}/scripts/ios-destination.js"
 node "${CLAUDE_PLUGIN_ROOT}/scripts/xcode-verdict.js" next-bundle '<root>' '--issue=<issueId>'
 node "${CLAUDE_PLUGIN_ROOT}/scripts/xcode-verdict.js" build-result '<root>' '--bundle=<relpath>'
+node "${CLAUDE_PLUGIN_ROOT}/scripts/xcode-verdict.js" verdict '<root>' '--bundle=<relpath>' '--test-id=<testId>' '--expect=swift-trap' '--crash-file=<basename>' '--crash-symbol=<symbol>'
 node "${CLAUDE_PLUGIN_ROOT}/scripts/xcode-verdict.js" verdict '<root>' '--bundle=<relpath>' '--test-id=<testId>' '--expect=swift-trap' '--crash-file=<basename>' '--crash-line=<L>' '--crash-symbol=<symbol>'
 <base> build-for-testing -quiet -resultBundlePath '<bundle>'
 <base> test-without-building -quiet '-only-testing:<testTarget>/<testId>' -resultBundlePath '<bundle>'
@@ -70,7 +71,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/xcode-verdict.js" verdict '<root>' '--bundle
 - `--after`: the test file for the red run, the last patched file for the green run.
 - `--fresh` stays directly after `'<issueId>'`, and only on the first save of a run.
 - iOS, as "iOS test command" says: `<base>` is `testing.testCommand` verbatim when set, else `xcodebuild <container> -scheme '<scheme>'` (`<container>`: `-workspace '<path>'` or `-project '<path>'`, from the plan's `container` and `containerKind`). Then ` -destination '<destination>'` is appended, unless `<base>` already has `-destination` as a separate argument; `<destination>` is the stdout line of `ios-destination.js` (`id=<UDID>`). The suite command is the test form with `'-only-testing:<testTarget>'` in place of `'-only-testing:<testTarget>/<testId>'`.
-- `<bundle>` of an xcodebuild step, and `<relpath>` of the `build-result` or `verdict` after it: the path `next-bundle` printed right before that step. `<basename>`: the file name of `<file>`. `<symbol>`: the chosen frame's symbol, reduced as "iOS judging the verdict" says. Leave out `'--crash-line=<L>'` unless step 10's line-test condition holds.
+- `<bundle>` of an xcodebuild step, and `<relpath>` of the `build-result` or `verdict` after it: the path `next-bundle` printed right before that step. `<basename>`: the file name of `<file>`. `<symbol>`: the chosen frame's symbol, reduced as "iOS judging the verdict" says. The `verdict` form with `'--crash-line=<L>'` only when step 10's line-test condition holds; otherwise the form without it.
 - **iOS run** (the red run, the green run and a `Retry`): `next-bundle`, the build step with that bundle, then `build-result`; on `built`, `next-bundle` again, the test step with the new bundle, then `verdict` on it, whatever xcodebuild's exit code. A Bash timeout of either step, a build status other than `built`, or an `xcode-verdict.js` non-zero exit: step 13 ("iOS running it").
 
 ## Step 1: Args
