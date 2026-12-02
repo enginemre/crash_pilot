@@ -2,7 +2,7 @@ import {
   VALUE_RULES, VERSION_KEY, VERSION_TOKEN, VERSION_LIST_ITEM, VERSION_LIST_SEPARATOR, VERSION_LIST_OPEN, IPV4_SHAPED_ITEM,
   BARE_VERSION_START,
   USER_HEADER, BLOCK_INDICATOR, isRedactablePair,
-  EVENT_ID_INLINE, EVENT_ID_BLOCK_HEADER, EVENT_ID_BODY, EVENT_ID_DIGITS,
+  EVENT_ID_INLINE, EVENT_ID_RESOURCE, EVENT_ID_BLOCK_HEADER, EVENT_ID_BODY, EVENT_ID_DIGITS,
 } from './redact-rules.js';
 import { bracedLayout, findValueEnd } from './redact-braced.js';
 
@@ -167,17 +167,20 @@ function wholeSpanCheck(spans) {
   };
 }
 
-// The digits of an event id: after an `eventId` key in the text, or the whole line when it is a block scalar body or
-// the value under an `eventId` key in an object (`wholeLine`).
+const lastDigitsSpan = (m) => [m.index + m[0].length - EVENT_ID_DIGITS, m.index + m[0].length];
+
+// The digits of an event id: after an `eventId` key in the text, in an event resource name, or the whole line when it
+// is a block scalar body or the value under an `eventId` key in an object (`wholeLine`). Sorted and disjoint.
 function eventIdSpans(text, wholeLine) {
+  const spans = [];
   if (wholeLine) {
     const body = EVENT_ID_BODY.exec(text);
-    if (!body) return [];
-    const start = text.indexOf(body[1]);
-    return [[start, start + EVENT_ID_DIGITS]];
+    const start = body ? text.indexOf(body[1]) : -1;
+    if (start >= 0) spans.push([start, start + EVENT_ID_DIGITS]);
   }
-  if (!text.includes('eventId')) return [];
-  return [...text.matchAll(EVENT_ID_INLINE)].map((m) => [m.index + m[0].length - EVENT_ID_DIGITS, m.index + m[0].length]);
+  if (text.includes('eventId')) spans.push(...[...text.matchAll(EVENT_ID_INLINE)].map(lastDigitsSpan));
+  if (text.includes('/events/')) spans.push(...[...text.matchAll(EVENT_ID_RESOURCE)].map(lastDigitsSpan));
+  return disjointSpans(spans);
 }
 
 // A match is skipped only when it lies wholly inside a version token; one that starts inside and runs past is masked.

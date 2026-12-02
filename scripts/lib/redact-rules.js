@@ -56,6 +56,9 @@ export const USER_HEADER = new RegExp(`^(\\s*(?:-\\s+)?)user\\s*:\\s*(?:${BLOCK_
 // are the last 19 characters of an inline match.
 export const EVENT_ID_INLINE = /(?<![\w.-])eventId["']?\s*[:=]\s*["']?\d{19}(?!\d)/g;
 export const EVENT_ID_BLOCK_HEADER = new RegExp(`^\\s*(?:-\\s+)*eventId\\s*:\\s*${BLOCK_HEADER}\\s*$`);
+// The id of an event resource name (`.../events/<hex>_<id>`): exactly 19 digits after a hex session part. The digits
+// are the last 19 characters of a match; the hex part is bounded so matching stays linear.
+export const EVENT_ID_RESOURCE = /\/events\/[0-9A-Fa-f]{1,64}_\d{19}(?!\d)/g;
 export const EVENT_ID_BODY = /^\s*["']?(\d{19})["']?\s*$/;
 export const EVENT_ID_DIGITS = 19;
 
@@ -95,10 +98,9 @@ export const VALUE_RULES = [
     // (Mastercard 2-series; a wider `2` prefix would take compact `20…` timestamps). Luhn-checked. A contiguous card
     // may also follow `_`, or `-` after a letter or digit (`4.12.0_4111…`, `x-4111…`); a `-` after anything else is a
     // sign. Grouped forms keep the narrow boundary: started inside a longer digit sequence, a rejected match would
-    // consume the start of the card after it. The id in an event resource name (`events/<hex>_<id>`) is not a card;
-    // the hex part is bounded so the lookbehind stays linear.
+    // consume the start of the card after it.
     name: 'card-number',
-    re: /(?:(?<![\w.:/+-])(?:\d{4} \d{4} \d{4} \d{4}|\d{4}-\d{4}-\d{4}-\d{4}|\d{4} \d{6} \d{5}|\d{4}-\d{6}-\d{5})|(?:(?<![A-Za-z0-9.:/+-])(?<!\/events\/[0-9A-Za-z]{1,64}_)|(?<=[A-Za-z0-9]-))(?:[3-6]\d{12,18}|2\d{15}))(?![\w:/]|[.-]\d)/g,
+    re: /(?:(?<![\w.:/+-])(?:\d{4} \d{4} \d{4} \d{4}|\d{4}-\d{4}-\d{4}-\d{4}|\d{4} \d{6} \d{5}|\d{4}-\d{6}-\d{5})|(?:(?<![A-Za-z0-9.:/+-])|(?<=[A-Za-z0-9]-))(?:[3-6]\d{12,18}|2\d{15}))(?![\w:/]|[.-]\d)/g,
     accept: (m) => passesLuhn(m) && hasCardPrefix(m),
     skipInVersionKeys: true,
     skipInEventIds: true,

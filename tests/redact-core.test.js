@@ -323,6 +323,18 @@ test('event ids are not card numbers, in eventId values and event resource names
   assert.equal(redactValue({ eventId: `'${id}'` }).value.eventId, `'${id}'`);
   // A card next to an event id, and the same digits under another key, are still masked.
   assert.equal(redactText(`eventId: ${id}, card 6011111111111117`).text, `eventId: ${id}, card ${REDACTED}`);
+  // Only exactly 19 digits after a hex session part are an event id; any other card in a URL or breadcrumb is masked.
+  for (const [input, secret] of [
+    ['/events/x_4111111111111111', '4111111111111111'],
+    ['/events/abc_6011111111111117', '6011111111111117'],
+    ['/events/zzzz_4111111111111111', '4111111111111111'],
+    ['/api/events/order_4222222222222', '4222222222222'],
+    ['breadcrumb: GET https://api.example.com/events/x_4111111111111111 200', '4111111111111111'],
+  ]) {
+    const { text } = redactText(input);
+    assert.ok(!text.includes(secret), `leaked in ${input}`);
+    assert.ok(text.includes(REDACTED), input);
+  }
   assert.equal(redactText('paid with 6011111111111117 at checkout').text, `paid with ${REDACTED} at checkout`);
   assert.equal(redactText(`note: ${id}`).text, `note: ${REDACTED}`);
   assert.equal(redactText(`  eventId: |\n    '${id}'\n  note: |\n    ${id}\n`).text, `  eventId: |\n    '${id}'\n  note: |\n    ${REDACTED}\n`);
