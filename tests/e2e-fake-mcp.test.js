@@ -237,6 +237,26 @@ test('the same hook redacts, and does not withhold, the well-formed reply', () =
   assert.match(run.stdout, /\[REDACTED\]/);
 });
 
+const iosFixtures = join(dirname(fileURLToPath(import.meta.url)), '..', 'fixtures', 'ios-swift-trap');
+
+test('the iOS gate fixture is served through the real hook with identifiers masked and the iOS frame facts kept', () => {
+  const raw = callToolRaw('crashlytics_list_events', { CRASHPILOT_FAKE_FIXTURES: iosFixtures });
+  const run = runHookOn('crashlytics_list_events', raw);
+  assert.equal(run.status, 0, run.stderr);
+  const text = JSON.parse(run.stdout).hookSpecificOutput.updatedToolOutput.content[0].text;
+  assert.ok(!text.includes('withheld'));
+  assert.match(text, /crashlyticsSessionId: \|\n\s+\[REDACTED\]/);
+  assert.match(text, /installationUuid: \|\n\s+\[REDACTED\]/);
+  assert.ok(!text.includes('1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed'), 'installation uuid leaked');
+  for (const kept of ['CartViewModel.swift:11', '[DemoShop] CartViewModel.swift', 'SIGTRAP', '6931204857710293846']) {
+    assert.ok(text.includes(kept), `${kept} was lost`);
+  }
+  assert.match(text, /\/events\/[0-9a-f]{32}_\d{19}$/m);
+  const names = text.match(/^- name: .*$/gm);
+  assert.equal(names.length, 3);
+  for (const line of names) assert.match(line, /\/events\/[0-9a-f]{32}_\d{19}$/);
+});
+
 function makeConfig(t, args) {
   const out = mkdtempSync(join(tmpdir(), 'crashpilot-cfg-'));
   t.after(() => rmSync(out, { recursive: true, force: true }));
