@@ -61,6 +61,17 @@ test("platform rules reference has Android and iOS rules", () => {
   for (const heading of ["Choosing the frame to analyze (iOS)", "Missing-dSYM guardrail", "Frame naming (Swift and Objective-C)", "Crash kind", "Crash classes and evidence (iOS)", "Usually not unit-reproducible (iOS)"]) {
     assert.ok(text.includes(`### ${heading}`), `platform rules must have the heading ${heading}`);
   }
+  for (const needle of [
+    "Check it before any frame is chosen",
+    "A frame mapped later never cancels a stop",
+    "no in-app frame maps to a local file",
+    "never with a `file:line`",
+    "or a bare `at` with nothing after it",
+  ]) {
+    assert.ok(text.includes(needle), `platform rules must keep the iOS rule: ${needle}`);
+  }
+  assert.ok(!text.includes("top candidates"), "the guardrail must not use the undefined top candidates");
+  assert.ok(!text.includes("Report the first app call site"), "no unmapped call site may be reported");
   const template = readFileSync(new URL("../references/rca-template.md", import.meta.url), "utf8");
   assert.ok(template.includes("Blamed exception (<eventId>): `SIGTRAP`"), "rca template must show the iOS Blamed exception form");
   const mcp = readFileSync(new URL("../references/crashlytics-mcp.md", import.meta.url), "utf8");

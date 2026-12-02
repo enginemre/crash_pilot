@@ -122,18 +122,18 @@ Do this first. The Missing-dSYM guardrail below runs on what you choose here.
 - A candidate is in-app only when `locate-frame.js` maps it (`found` or `ambiguous`). The locator skips `Pods`, `Carthage`, `SourcePackages`, `.build`, `DerivedData` and `build`, so a dependency frame that has a file (`ObserveOn.swift:198`) comes back `not-found`.
 - At most 3 `locate-frame.js` calls in total, `blameFrame` included. The first `found` or `ambiguous` is the chosen frame.
 - `weak-match` is never chosen: keep walking, and record its paths as "unconfirmed" in the Evidence.
-- No candidate maps: the fault is in system or dependency code driven by app state. Report the first app call site in `threads` if one exists, otherwise "no in-app frame; root cause not locatable from this trace". Do not pick a library line as the fix site.
+- No candidate maps (locate status `not-in-app`): the result is "no in-app frame maps to a local file; root cause not locatable from this trace". A frame may be named by its symbol only, marked unmapped, never with a `file:line`. Do not pick a library line as the fix site.
 - Frames after `... frames omitted ...` do not exist. Do not infer them.
 
 ### Missing-dSYM guardrail
 
-Run it on the chosen frame, or on the `blameFrame` and top candidates when none was chosen. Stop signatures:
+Check it before any frame is chosen: signature 1 on the `blameFrame`, signatures 2 and 3 on the crashed thread text. A frame mapped later never cancels a stop that signature 1 or 3 raised. Stop signatures:
 
 | Signature | Example |
 | --- | --- |
-| `blameFrame` with `owner: DEVELOPER` and no `file` or no `line` | `blamed: true`, `line` missing |
-| A `blameFrame` or candidate symbol that is a raw address (`0x` + hex) or `<redacted>` | `at 0x000000010a3b4c5d`, `at <redacted>` |
-| A crashed thread with no frame that has a `(<file>:<line>)` outside `<compiler-generated>` | every frame is bare or `<compiler-generated>` |
+| 1. `blameFrame` with `owner: DEVELOPER` and no `file` or no `line` | `blamed: true`, `line` missing |
+| 2. A crashed thread with no frame that has a `(<file>:<line>)` outside `<compiler-generated>` | every frame is bare or `<compiler-generated>` |
+| 3. A crashed-thread frame whose symbol is a raw address (`0x` + hex) or `<redacted>`, or a bare `at` with nothing after it, above the first frame `locate-frame.js` maps (anywhere in the thread when none maps). It is an unsymbolicated app frame | `at 0x000000010a3b4c5d`, `at <redacted>`, `at` |
 
 Never a stop on its own: `<compiler-generated>` frames, `thunk for`, `partial apply for`, `protocol witness for`, `closure #N in …` without a file. They are compiler glue; keep walking.
 
