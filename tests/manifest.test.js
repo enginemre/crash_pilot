@@ -1306,6 +1306,27 @@ test("release-boundary-output.md covers the iOS version literals", () => {
   }
 });
 
+test("E final review: the iOS reference docs follow the script behaviour, and the skills keep the title literal", () => {
+  const verdict = readRepo("docs/reference/xcode-verdict-output.md");
+  for (const needle of [
+    "followed by the three usage lines",
+    "quotes the option as given",
+    "are set only when the status is `red`",
+    "`<basename>: <message>`",
+    "and the build results do not say failed",
+    "`errorCount` above 0",
+    "only when the case crashed",
+  ]) assert.ok(verdict.includes(needle), `xcode-verdict-output.md says ${needle}`);
+  assert.ok(!verdict.includes("`<reason>` is a fixed phrase. It never contains a path or tool output."), "the doc no longer promises one fixed phrase for every usage error");
+  const destination = readRepo("docs/reference/ios-destination-output.md");
+  for (const needle of ["`.iOS-<major>`", "parses but has no `devices` object"]) assert.ok(destination.includes(needle), `ios-destination-output.md says ${needle}`);
+  assert.ok(readRepo("docs/reference/release-boundary-output.md").includes("The keys are not scoped per file type"), "release-boundary-output.md says the keys apply to every version file");
+  const fixLiteral = readRepo("skills/fix/SKILL.md").split("\n").find((line) => line.startsWith("- Option labels, `Designing the regression test…`"));
+  assert.ok(fixLiteral.includes("the issue title and subtitle"), "the fix skill's literal list names the issue title and subtitle");
+  assert.ok(readRepo("skills/rca/SKILL.md").includes("The Issue section's `title` and `subtitle` stay literal too, because fix prints the title."), "rca Save keeps the issue title and subtitle literal");
+  assert.ok(readRepo("references/rca-template.md").includes("The Issue section's `title` and `subtitle` are verbatim too"), "rca-template keeps the saved Issue section title verbatim");
+});
+
 test("the reference index and README point at the iOS docs", () => {
   const index = readRepo("docs/reference/index.md");
   for (const file of ["xcode-verdict-output.md", "ios-destination-output.md"]) assert.ok(index.includes(`(${file})`), `index links ${file}`);

@@ -38,7 +38,7 @@ The bundle path must be exactly `.crashpilot/xcresult/<id>/run-<n>.xcresult`:
 - no `..` and no backslash;
 - four parts.
 
-It must also resolve to a directory inside `<root>`. A path that breaks the form, or resolves outside the root, is a usage error. A well-formed path with no bundle behind it gives `unreadable` (`build-result`) or `not-run` (`verdict`).
+A path that breaks the form is a usage error, and so is an existing bundle whose real path is outside `<root>`. A well-formed path with no bundle behind it gives `unreadable` (`build-result`) or `not-run` (`verdict`).
 
 ### `build-result`
 
@@ -48,7 +48,7 @@ Runs `xcresulttool get build-results --format json` on the bundle and prints:
 | --- | --- | --- |
 | `status` | `"built"`, `"build-failed"` or `"unreadable"` | See below. |
 | `errorCount` | integer | The bundle's `errorCount`, else the number of its errors. `0` when `unreadable`. |
-| `firstError` | string or null | `<basename>:<line>: <message>` for the first error with a source location (the line is one-based; xcresulttool's `StartingLineNumber` is zero-based). Without a located error: the first message other than `Testing cancelled because the build failed.`. `null` when built, unreadable or no message. Never a directory part. |
+| `firstError` | string or null | `<basename>:<line>: <message>` for the first error with a source location (the line is one-based; xcresulttool's `StartingLineNumber` is zero-based), or `<basename>: <message>` when that location has no line. The message is capped at 300 characters plus `...`. Without a located error: the first message other than `Testing cancelled because the build failed.`. `null` when built, unreadable or no message. Never a directory part. |
 
 | Status | When |
 | --- | --- |
@@ -71,6 +71,8 @@ Judges the one test case whose identifier equals `--test-id` exactly.
 
 ## Verdict fields
 
+`expectMatched`, `locationMatched`, `symbolMatched`, `testStackReason` and `reproduces` are set only when the status is `red` and `--expect` was given. On every other status, and on a `red` without `--expect`, they are `null`, and `lineChecked` is `true` (a default, not a check).
+
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `status` | string | See Statuses. |
@@ -82,11 +84,11 @@ Judges the one test case whose identifier equals `--test-id` exactly.
 | `crash.exceptionType` | string or null | For example `EXC_BREAKPOINT`. |
 | `crash.signal` | string or null | For example `SIGTRAP`. |
 | `crash.frame` | object or null | `{ file, line, symbol }`: the first frame with a source file and line that is not in the test bundle, with `file` as a basename. See the frame rule below. |
-| `fatalMessage` | string or null | The text after `Fatal error: ` in the run's standard output and error, capped at 300 characters. |
+| `fatalMessage` | string or null | The text after `Fatal error: ` in the run's standard output and error, capped at 300 characters. That output is read only when the case crashed; otherwise `null`. |
 | `expectMatched` | boolean or null | The crash kind matches `--expect`. |
 | `locationMatched` | boolean or null | `null` without `--crash-file`. Otherwise, `crash.frame.file` equals it, and also `crash.frame.line` equals `--crash-line` when that is given. |
 | `symbolMatched` | boolean or null | `null` without `--crash-symbol`. Otherwise, both symbols parse and share the innermost type and the method. An Objective-C symbol has no method, so for it only the type counts. |
-| `lineChecked` | boolean | With `--expect`: `true` only when `--crash-line` was given and the match is not on the test's own stack. |
+| `lineChecked` | boolean | On a `red` with `--expect`: `true` only when `--crash-line` was given and the match is not on the test's own stack. Otherwise `true`. |
 | `testStackReason` | string or null | For an `objc-exception` matched on the test's own stack: the failure message without its `(<Name>)` suffix, capped. |
 | `reproduces` | boolean or null | The red rule. Fix reaches Gate 2 only when it is `true`. |
 
@@ -100,8 +102,8 @@ Judges the one test case whose identifier equals `--test-id` exactly.
 
 | Status | When |
 | --- | --- |
-| `not-run` | The case is not in the bundle, or the bundle is missing or unreadable. xcodebuild exits 0 on 0 tests, so a missing case never counts. |
-| `build-failed` | The case is not in the bundle, and the bundle's build results say failed or hold errors. |
+| `not-run` | The case is not in the bundle and the build results do not say failed, or the bundle is missing or unreadable. xcodebuild exits 0 on 0 tests, so a missing case never counts. |
+| `build-failed` | The case is not in the bundle, and the bundle's build results have status `failed` or an `errorCount` above 0. |
 | `green` | The case result is `Passed`. |
 | `no-tests` | The case result is neither `Passed` nor `Failed`, for example `Skipped`. |
 | `red` | The case result is `Failed`. |
@@ -125,7 +127,8 @@ Otherwise it is `false`. The kind matches as follows:
 | Condition | stdout | stderr | Exit code |
 | --- | --- | --- | --- |
 | `next-bundle` path printed, or any JSON result, including `red`, `not-run` and `unreadable` | the path or the JSON document | empty | 0 |
-| Unknown command, missing or extra argument, a value that breaks a rule above, or an issue id that is empty after sanitizing | empty | one line `crashpilot-xcode-verdict: <reason>` | 2 |
+| A value that breaks a rule above, a `--bundle` that resolves outside the root, or an issue id that is empty after sanitizing | empty | one line `crashpilot-xcode-verdict: <reason>` | 2 |
+| Unknown command, unknown or malformed option, missing root, extra argument, or a missing `--issue`, `--bundle` or `--test-id` | empty | `crashpilot-xcode-verdict: <reason>` followed by the three usage lines | 2 |
 | Any other failure | empty | `crashpilot-xcode-verdict: unexpected error` | 1 |
 
-`<reason>` is a fixed phrase. It never contains a path or tool output. Examples: `--bundle must be .crashpilot/xcresult/<id>/run-<n>.xcresult` and `--crash-line needs --crash-file`.
+For a value-rule error, `<reason>` is a fixed phrase, for example `--bundle must be .crashpilot/xcresult/<id>/run-<n>.xcresult` or `--crash-line needs --crash-file`. For an unknown or malformed option, `<reason>` is Node's `parseArgs` message, which quotes the option as given. No message carries tool output.

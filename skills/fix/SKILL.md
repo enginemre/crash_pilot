@@ -43,7 +43,7 @@ References (read them; this file says only how to apply them):
 - `AskUserQuestion` is in your tool list: use it for every question. Listed by name only (deferred): load it with ToolSearch in your first tool call.
 - Not available, cannot be loaded, or denied before Gate 1 (headless `claude -p`, CI): never auto-approve a gate and never auto-pick a path. Use the step's non-interactive ending. A denied Gate 1 question counts as Gate 1 dismissed (nothing written), and any question denied after it counts as dismissed.
 - Only the exact label approves a gate: `Write and run` at Gate 1, `Apply patch` at Gate 2. Any other answer, including free text under Other ("just apply it"), counts as `Cancel`.
-- Option labels, `Designing the regression test…` and `PROVISIONAL — red not yet observed` are literal. Question sentences, failure reasons, stop texts and end lines follow the user's conversation language ("Fixed texts" in `fix-template.md`); this file gives them in English.
+- Option labels, `Designing the regression test…`, `PROVISIONAL — red not yet observed`, and the issue title and subtitle of a screen's first line (the saved report's `title` and `subtitle` verbatim, `[<LIBRARY>]` part and case included) are literal. Question sentences, failure reasons, stop texts and end lines follow the user's conversation language ("Fixed texts" in `fix-template.md`); this file gives them in English.
 - A dismissed question counts as the safe answer: Gate 1 `Cancel`, Gate 2 `Cancel`, the suite question `Skip`, and `Keep changes` for the failure and Gate-2-cancelled questions.
 
 ## Commands

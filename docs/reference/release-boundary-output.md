@@ -59,6 +59,8 @@ On the literal path the same search also covers iOS version files. It looks in `
 - **`MARKETING_VERSION` (`*.pbxproj`, `*.xcconfig`, XcodeGen, Tuist):** the literal must follow `MARKETING_VERSION` on the same line, with up to 30 non-digit characters between them. Those characters may include quotes, as in `MARKETING_VERSION = 4.12.0;`, `MARKETING_VERSION: "4.12.0"` or `"MARKETING_VERSION": "4.12.0"`. The stand-alone rule of the Android literal applies.
 - **`*.plist`:** an added line `<string>4.12.0</string>` counts only when the line before it in the new file is `<key>CFBundleShortVersionString</key>`. That is the key on the previous line, as Info.plist writes it. A `<string>` line under any other key is not a boundary. `previous.version` comes from a removed `<string>…</string>` line in the same hunk.
 
+The keys are not scoped per file type. `MARKETING_VERSION`, `versionName` and `VERSION_NAME` are one pattern applied to every non-plist version file. A `MARKETING_VERSION=4.12.0` line in a `gradle.properties` therefore counts as a boundary too, and so does a `versionName` line in an `.xcconfig`.
+
 Tags follow the same rules as on Android. An `ios-4.12.0` tag has no preferred rank of its own, so it falls under "the rest in sort order".
 
 ## Limits
