@@ -51,6 +51,14 @@ export const BLOCK_INDICATOR = new RegExp(`^${BLOCK_HEADER}$`);
 // A `user:` line, optionally a list item, optionally opening a block scalar; group 1 is its indent.
 export const USER_HEADER = new RegExp(`^(\\s*(?:-\\s+)?)user\\s*:\\s*(?:${BLOCK_HEADER})?\\s*$`);
 
+// Crashlytics event ids are 19-digit decimals and evidence (citations, sampled-event matching), but about 4% pass the
+// Luhn check. The card rule skips the id after an `eventId` key, inline or as the body of a block scalar. The digits
+// are the last 19 characters of an inline match.
+export const EVENT_ID_INLINE = /(?<![\w.-])eventId["']?\s*[:=]\s*["']?\d{19}(?!\d)/g;
+export const EVENT_ID_BLOCK_HEADER = new RegExp(`^\\s*(?:-\\s+)*eventId\\s*:\\s*${BLOCK_HEADER}\\s*$`);
+export const EVENT_ID_BODY = /^\s*["']?(\d{19})["']?\s*$/;
+export const EVENT_ID_DIGITS = 19;
+
 // Contiguous 16-digit runs starting with `2` are cards only in the Mastercard 2221-2720 range.
 function hasCardPrefix(match) {
   if (!/^2\d{15}$/.test(match)) return true;
@@ -87,11 +95,13 @@ export const VALUE_RULES = [
     // (Mastercard 2-series; a wider `2` prefix would take compact `20…` timestamps). Luhn-checked. A contiguous card
     // may also follow `_`, or `-` after a letter or digit (`4.12.0_4111…`, `x-4111…`); a `-` after anything else is a
     // sign. Grouped forms keep the narrow boundary: started inside a longer digit sequence, a rejected match would
-    // consume the start of the card after it.
+    // consume the start of the card after it. The id in an event resource name (`events/<hex>_<id>`) is not a card;
+    // the hex part is bounded so the lookbehind stays linear.
     name: 'card-number',
-    re: /(?:(?<![\w.:/+-])(?:\d{4} \d{4} \d{4} \d{4}|\d{4}-\d{4}-\d{4}-\d{4}|\d{4} \d{6} \d{5}|\d{4}-\d{6}-\d{5})|(?:(?<![A-Za-z0-9.:/+-])|(?<=[A-Za-z0-9]-))(?:[3-6]\d{12,18}|2\d{15}))(?![\w:/]|[.-]\d)/g,
+    re: /(?:(?<![\w.:/+-])(?:\d{4} \d{4} \d{4} \d{4}|\d{4}-\d{4}-\d{4}-\d{4}|\d{4} \d{6} \d{5}|\d{4}-\d{6}-\d{5})|(?:(?<![A-Za-z0-9.:/+-])(?<!\/events\/[0-9A-Za-z]{1,64}_)|(?<=[A-Za-z0-9]-))(?:[3-6]\d{12,18}|2\d{15}))(?![\w:/]|[.-]\d)/g,
     accept: (m) => passesLuhn(m) && hasCardPrefix(m),
     skipInVersionKeys: true,
+    skipInEventIds: true,
   },
   {
     name: 'ipv6',

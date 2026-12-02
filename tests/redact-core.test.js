@@ -306,6 +306,29 @@ test('contiguous card numbers of 13 to 19 digits are masked', () => {
   }
 });
 
+test('event ids are not card numbers, in eventId values and event resource names', () => {
+  // 6931198402236651907 is a Luhn-valid 19-digit Crashlytics event id.
+  const id = '6931198402236651907';
+  const kept = [
+    `  eventId: |\n    '${id}'\n`,
+    `eventId: ${id}`,
+    `eventId: '${id}'`,
+    `{ "eventId": "${id}" }`,
+    `- name: projects/123456789012/apps/1:123456789012:ios:0a1b2c3d4e5f6a7b/events/c0ffee00c0ffee00c0ffee00c0ffee00_${id}`,
+    `sampleEvent: projects/123456789012/apps/1:123456789012:android:0a1b2c3d4e5f6a7b/events/67A3B2C1000000011B2C3D4E5F607182_${id}`,
+    `  name: |\n    projects/1/apps/x/events/abc_${id}\n[event:${id}]\n`,
+  ];
+  for (const sample of kept) assert.equal(redactText(sample).text, sample, sample);
+  assert.equal(redactValue({ eventId: id }).value.eventId, id);
+  assert.equal(redactValue({ eventId: `'${id}'` }).value.eventId, `'${id}'`);
+  // A card next to an event id, and the same digits under another key, are still masked.
+  assert.equal(redactText(`eventId: ${id}, card 6011111111111117`).text, `eventId: ${id}, card ${REDACTED}`);
+  assert.equal(redactText('paid with 6011111111111117 at checkout').text, `paid with ${REDACTED} at checkout`);
+  assert.equal(redactText(`note: ${id}`).text, `note: ${REDACTED}`);
+  assert.equal(redactText(`  eventId: |\n    '${id}'\n  note: |\n    ${id}\n`).text, `  eventId: |\n    '${id}'\n  note: |\n    ${REDACTED}\n`);
+  assert.equal(redactValue({ note: id }).value.note, REDACTED);
+});
+
 test('timestamps, compact dates, hashes and build numbers are not card numbers', () => {
   // Each compact timestamp below passes the Luhn check; a `2` prefix is a card only in the 2221-2720 range.
   for (const sample of ['at 20251030065648', 'at 20251030065643141', 'at 2025103006564313', 'eventTimeMs: 1730271403147',
