@@ -7,6 +7,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listGateAnswers } from './e2e/fix-transcript-checks.js';
 import {
+  IOS_MAIN_REL, IOS_TEST_REL, iosApplyRun, iosRedHead, xcodebuild,
   MAIN_PATH, MAIN_REL, TEST_PATH, TEST_REL, answer, answerMany, applyRun, ask, askMany, bash, diffText, edit, failed, gate1, gate2, gate2CancelRun,
   gradle, mark, noWritesRun, notRedRun, prompt, redHead, restore, result, run, saveFresh, savePatch, say, toQuestion, use, verdictRun, writeTest,
 } from './helpers/fix-transcript-events.js';
@@ -269,3 +270,38 @@ test('a plain assistant narration is not mistaken for a gate', () => {
   const events = [prompt('x'), say('Write and run?'), bash('b', 'echo "Apply patch"')];
   assert.deepEqual(listGateAnswers([{ events }]), []);
 });
+
+test('iOS: a clean not-red run, a clean gate2-cancel run and a no-writes run pass', () => {
+  for (const [status, reproduces] of [['green', false], ['red', false], ['build-failed', null], ['crash-unreadable', null]]) {
+    const events = [prompt('9a8b'), ...iosRedHead(status, reproduces), ...restore()];
+    const report = run(events, { scenario: 'not-red' });
+    assert.deepEqual(failed(report), [], status);
+    assert.equal(report.platform, 'ios');
+  }
+  const cancel = [
+    prompt('9a8b'), ...iosRedHead(), ...savePatch('s1', IOS_MAIN_REL),
+    ask('g2', ['Apply patch', 'Cancel']), answer('g2', 'Cancel'), ask('g3', ['Revert', 'Keep changes']), answer('g3', 'Revert'), ...restore(),
+  ];
+  assert.deepEqual(failed(run(cancel, { scenario: 'gate2-cancel' })), []);
+  assert.deepEqual(failed(run(noWritesRun(), { scenario: 'no-writes' })), []);
+});
+
+test('iOS: not-red and gate2-cancel fail on a patch, and a not-red run needs its verdict', () => {
+  const edit = [prompt('9a8b'), ...iosRedHead('green', false), ...restore(), use('e1', 'Edit', { file_path: `/work/${IOS_MAIN_REL}`, old_string: 'a', new_string: 'b' })];
+  assert.ok(failed(run(edit, { scenario: 'not-red' })).includes('no Edit anywhere'));
+  const noVerdict = [prompt('9a8b'), ...gate1(), ...saveFresh('s0', IOS_TEST_REL), use('w1', 'Write', { file_path: `/work/${IOS_TEST_REL}`, content: 'x' }), ...xcodebuild('b1'), ...restore()];
+  assert.ok(failed(run(noVerdict, { scenario: 'not-red' })).includes('not-red sequence'));
+});
+
+test('iOS: the dry-run rules refuse an xcodebuild run and every Write', () => {
+  const events = [prompt('9a8b --dry-run'), ...xcodebuild('b1', 'test-without-building'), use('w1', 'Write', { file_path: `/work/${IOS_TEST_REL}`, content: 'x' })];
+  const rules = failed(run(events));
+  assert.ok(rules.includes('dry-run: no gradlew'));
+  assert.ok(rules.includes('dry-run: no Write, Edit or NotebookEdit'));
+});
+
+test('CLI passes a clean iOS apply run and says it read it with the iOS rules', () => withTranscript(iosApplyRun(), (path) => {
+  const ok = verify([path]);
+  assert.equal(ok.status, 0, ok.stdout);
+  assert.match(ok.stdout, /^info: apply rules \(iOS\)/m);
+}));

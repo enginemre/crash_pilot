@@ -4,6 +4,7 @@
 // is an alias of not-red);
 // without it, `--dry-run` or a dry-run command in the first user message gives the dry-run rules and anything
 // else the apply rules. Prints rule names and short command excerpts only.
+// A session with an xcodebuild run or a Swift write is read with the iOS rules; the info line says so.
 // Known residual: a git write built at run time is not seen (`"$(git ...)"` inside double quotes, `xargs git`,
 // `find -exec git`, `eval`).
 import { readFileSync } from 'node:fs';
@@ -61,5 +62,5 @@ const lines = [
   ...report.results.map(formatResult),
 ];
 lines.forEach((line) => console.log(line));
-console.log(`info: ${report.scenario} rules, ${sources.length - 1} subagent transcripts checked`);
+console.log(`info: ${report.scenario} rules${report.platform === 'ios' ? ' (iOS)' : ''}, ${sources.length - 1} subagent transcripts checked`);
 process.exit(lines.some((line) => line.startsWith('FAIL')) ? 1 : 0);

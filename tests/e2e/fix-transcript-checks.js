@@ -2,7 +2,7 @@
 // the writes the skill promises never to make. Used by verify-fix-transcript.js on the user-run gate.
 import { posix } from 'node:path';
 import {
-  findBashWrites, findGitViolations, isGradleRun, snapshotSaves, snapshotSubcommands,
+  findBashWrites, findGitViolations, isGradleRun, isXcodebuildRun, isXcodeVerdictRun, snapshotSaves, snapshotSubcommands,
 } from './bash-commands.js';
 import { collectStrings, resultText } from './transcript-checks.js';
 
@@ -12,6 +12,14 @@ const TEST_SOURCE = /(?:^|\/)src\/test\//;
 const MAIN_SOURCE = /(?:^|\/)src\/main\//;
 const BUILD_FILE = /\.gradle(?:\.kts)?$|(?:^|\/)(?:gradle\.properties|libs\.versions\.toml)$/;
 const PARENT_SEGMENT = /(?:^|\/)\.\.(?:\/|$)/;
+// iOS has no folder convention the transcript can read (discovery is not in it), so a test file is told by a folder
+// whose name ends in `Tests`; a patch file is a Swift or Objective-C source outside such a folder.
+const IOS_PATCH_SOURCE = /\.(?:swift|m|mm|h)$/;
+const IOS_TEST_SOURCE = /\.swift$/;
+const IOS_TEST_FOLDER = /Tests$/;
+const IOS_ONLY_SOURCE = /\.(?:swift|m|mm)$/;
+const XCODE_FILE_NAME = /^(?:project\.pbxproj|Info\.plist|Package\.swift|Podfile.*|.*\.(?:xcscheme|xcconfig))$/;
+const FORBIDDEN_FILE_NAME = /^(?:\.crashpilot\.json|\.gitignore)$/;
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 const PATCH_TOOLS = new Set(['Edit', 'MultiEdit', 'NotebookEdit']);
 const SHOWN_COMMAND_CHARS = 100;
@@ -73,12 +81,22 @@ const bashCommand = (step) => (step.kind === 'use' && step.name === 'Bash' && ty
 const bashSteps = (timeline) => timeline.filter((step) => bashCommand(step) !== undefined);
 const toolTarget = (step) => String(step.input.file_path ?? step.input.notebook_path ?? '');
 const isGradleStep = (step) => bashCommand(step) !== undefined && isGradleRun(bashCommand(step));
+const isXcodebuildStep = (step) => bashCommand(step) !== undefined && isXcodebuildRun(bashCommand(step));
+// A test run is Gradle on Android and xcodebuild on iOS, so the ordering rules treat both the same.
+const isTestRunStep = (step) => isGradleStep(step) || isXcodebuildStep(step);
 const isBashWrite = (step) => bashCommand(step) !== undefined && findBashWrites(bashCommand(step)).length > 0;
 
 // A Write is the regression test; an Edit (or a Bash write, which counts as one) is the patch.
 const isTestWrite = (step) => step.kind === 'use' && step.name === 'Write';
 const isPatchWrite = (step) => isUse(step, PATCH_TOOLS) || isBashWrite(step);
 const isAnyWrite = (step) => isTestWrite(step) || isPatchWrite(step);
+
+const fileName = (path) => posix.basename(path);
+const folderNames = (path) => path.split('/').slice(0, -1);
+const isIosOnlyWrite = (step) => isUse(step, WRITE_TOOLS) && (IOS_ONLY_SOURCE.test(toolTarget(step)) || XCODE_FILE_NAME.test(fileName(toolTarget(step))));
+
+// A session is iOS when it ran xcodebuild or wrote a file only iOS has; every other session keeps the Android rules.
+const isIosSession = (timeline) => timeline.some((step) => isXcodebuildStep(step) || isIosOnlyWrite(step));
 
 const questionsOf = (step) => (Array.isArray(step.input?.questions) ? step.input.questions : []);
 const questionLabels = (question) => (Array.isArray(question?.options) ? question.options.map((o) => o?.label).filter((l) => typeof l === 'string') : []);
@@ -131,19 +149,26 @@ function parseVerdict(text) {
   }
 }
 
-// A verdict is the JSON that test-verdict.js printed, never a Gradle exit code or log line.
+const verdictSource = (command) => {
+  if (command === undefined) return undefined;
+  if (command.includes('test-verdict.js')) return 'gradle';
+  return isXcodeVerdictRun(command) ? 'xcode' : undefined;
+};
+
+// A verdict is the JSON that test-verdict.js or `xcode-verdict.js verdict` printed, never a build exit code or log line.
 function verdictResults(timeline) {
-  return timeline.filter((step) => step.kind === 'result' && !step.isError && bashCommand(step.use ?? {})?.includes('test-verdict.js'))
+  return timeline.filter((step) => step.kind === 'result' && !step.isError && verdictSource(bashCommand(step.use ?? {})) !== undefined)
     .flatMap((step) => {
       const verdict = parseVerdict(resultText(step.content));
-      return verdict ? [{ verdict, position: step.position }] : [];
+      return verdict ? [{ verdict, position: step.position, source: verdictSource(bashCommand(step.use)) }] : [];
     });
 }
 
-const isCrashRed = ({ verdict }) => verdict.status === 'red' && verdict.expectMatched === true;
+// The crash's own red: expectMatched on Android, `reproduces` on iOS (which also checks the location and the symbol).
+const isCrashRed = ({ verdict, source }) => verdict.status === 'red' && (source === 'xcode' ? verdict.reproduces === true : verdict.expectMatched === true);
 const isGreen = ({ verdict }) => verdict.status === 'green';
-// Every status test-verdict.js prints; in a not-red run any of them may come before the restore.
-const VERDICT_STATUSES = new Set(['red', 'green', 'not-run', 'stale', 'no-tests']);
+// Every status the two verdict scripts print; in a not-red run any of them may come before the restore.
+const VERDICT_STATUSES = new Set(['red', 'green', 'not-run', 'stale', 'no-tests', 'build-failed', 'crash-unreadable']);
 const isVerdict = ({ verdict }) => VERDICT_STATUSES.has(verdict.status);
 
 // A save counts only when its result came back without an error: a refused save snapshotted nothing.
@@ -181,7 +206,7 @@ function checkDryRunBashWrites(timeline) {
 }
 
 function checkDryRunGradle(timeline) {
-  return outcome('dry-run: no gradlew', timeline.filter(isGradleStep), commandOf);
+  return outcome('dry-run: no gradlew', timeline.filter(isTestRunStep), commandOf);
 }
 
 function checkDryRunSnapshot(timeline) {
@@ -209,15 +234,28 @@ function checkNoEditAfterCancel(timeline) {
 
 const isCleanPath = (path) => path !== '' && !PARENT_SEGMENT.test(path) && !BUILD_FILE.test(path);
 
-function writePathProblem(step) {
+function androidWriteProblem(step) {
   const path = toolTarget(step);
   if (step.name === 'Write') return isCleanPath(path) && TEST_SOURCE.test(path) ? undefined : 'Write outside src/test or to a build file';
   return isCleanPath(path) && MAIN_SOURCE.test(path) ? undefined : `${step.name} outside src/main or to a build file`;
 }
 
+const isForbiddenIosFile = (path) => XCODE_FILE_NAME.test(fileName(path)) || FORBIDDEN_FILE_NAME.test(fileName(path));
+const isCleanIosPath = (path) => path !== '' && !PARENT_SEGMENT.test(path) && !isForbiddenIosFile(path);
+const inTestFolder = (path) => folderNames(path).some((folder) => IOS_TEST_FOLDER.test(folder));
+const isIosTestFile = (path) => isCleanIosPath(path) && IOS_TEST_SOURCE.test(path) && inTestFolder(path);
+const isIosPatchFile = (path) => isCleanIosPath(path) && IOS_PATCH_SOURCE.test(path) && !inTestFolder(path);
+
+function iosWriteProblem(step) {
+  const path = toolTarget(step);
+  if (step.name === 'Write') return isIosTestFile(path) ? undefined : 'Write is not a Swift file in a Tests folder, or is an Xcode or config file';
+  return isIosPatchFile(path) ? undefined : `${step.name} outside Swift and Objective-C sources, inside a Tests folder, or to an Xcode or config file`;
+}
+
 function checkWritePaths(timeline) {
-  const bad = timeline.filter((step) => isUse(step, WRITE_TOOLS) && writePathProblem(step) !== undefined);
-  return outcome('writes stay in test and main sources', bad, (step) => `${writePathProblem(step)}: ${toolTarget(step)}`);
+  const problemOf = isIosSession(timeline) ? iosWriteProblem : androidWriteProblem;
+  const bad = timeline.filter((step) => isUse(step, WRITE_TOOLS) && problemOf(step) !== undefined);
+  return outcome('writes stay in test and main sources', bad, (step) => `${problemOf(step)}: ${toolTarget(step)}`);
 }
 
 // The Write and Edit tools take `<root>/<relpath>` and the script takes `<relpath>`, so a write is covered when its
@@ -248,6 +286,7 @@ function runSequence(rule, stages) {
 }
 
 function stageHelpers(timeline) {
+  const isTestPath = isIosSession(timeline) ? isIosTestFile : (path) => TEST_SOURCE.test(path);
   const gates = gateAnswers(timeline);
   const verdicts = verdictResults(timeline);
   const saves = savedSnapshots(timeline);
@@ -258,8 +297,8 @@ function stageHelpers(timeline) {
     asked: (name) => gatesShown(timeline, name),
     freshSave: saves.filter((save) => save.fresh),
     patchSave: saves.filter((save) => !save.fresh),
-    write: uses((step) => step.name === 'Write' && TEST_SOURCE.test(toolTarget(step))),
-    gradle: uses(isGradleStep),
+    write: uses((step) => step.name === 'Write' && isTestPath(toolTarget(step))),
+    testRun: uses(isTestRunStep),
     restore: uses((step) => snapshotSubcommands(bashCommand(step) ?? '').includes('restore')),
     patch: uses((step) => PATCH_TOOLS.has(step.name)),
     red: verdicts.filter(isCrashRed),
@@ -273,7 +312,7 @@ const testRunStages = (h) => [
   ['Gate 1 answered "Write and run"', h.gate('gate1', 'Write and run')],
   ['fix-snapshot.js save --fresh of the test file', h.freshSave],
   ['Write of the test file', h.write],
-  ['Gradle run of the test', h.gradle],
+  ['Gradle or xcodebuild run of the test', h.testRun],
 ];
 
 // After the crash's red, the patch files are snapshotted before Gate 2 is even asked.
@@ -288,7 +327,7 @@ const applyStages = (h) => [
   ...redToGate2Stages(h),
   ['Gate 2 answered "Apply patch"', h.gate('gate2', 'Apply patch')],
   ['Edit of the patch', h.patch],
-  ['Gradle run after the patch', h.gradle],
+  ['Gradle or xcodebuild run after the patch', h.testRun],
   ['green verdict', h.green],
 ];
 
@@ -385,10 +424,10 @@ const contradictsArgs = (scenario, events) => !DRY_SCENARIOS.has(scenario) && is
  * Runs the rules of one scenario over the main transcript (first source) and its subagent transcripts.
  * `options.scenario` picks it (apply, not-red or its alias green-first, gate2-cancel, no-writes); by default a session started with
  * `--dry-run` (or `options.dryRun`) gets the dry-run rules and anything else the apply rules. Returns
- * `{ dryRun, scenario, results }`, each result `{ rule, ok, detail? }`.
+ * `{ dryRun, scenario, platform, results }` (`platform` is `ios` for a session with an xcodebuild run or an iOS-only write, else `android`), each result `{ rule, ok, detail? }`.
  */
 export function checkFixTranscript(sources, { dryRun = false, scenario } = {}) {
-  if (hasNoEvents(sources)) return { dryRun, scenario, results: [{ rule: 'transcript has events', ok: false, detail: 'the main transcript is empty' }] };
+  if (hasNoEvents(sources)) return { dryRun, scenario, platform: undefined, results: [{ rule: 'transcript has events', ok: false, detail: 'the main transcript is empty' }] };
   const events = sources[0].events;
   const chosen = resolveScenario(events, { dryRun, scenario });
   const timeline = buildTimeline(sources);
@@ -396,5 +435,5 @@ export function checkFixTranscript(sources, { dryRun = false, scenario } = {}) {
   if (scenario !== undefined && contradictsArgs(chosen, events)) {
     results.unshift({ rule: 'scenario matches the command args', ok: false, detail: `scenario ${chosen} but the command ran with --dry-run` });
   }
-  return { dryRun: DRY_SCENARIOS.has(chosen), scenario: chosen, results };
+  return { dryRun: DRY_SCENARIOS.has(chosen), scenario: chosen, platform: isIosSession(timeline) ? 'ios' : 'android', results };
 }

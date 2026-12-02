@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseSegments, snapshotSaves } from './e2e/bash-commands.js';
+import { isXcodebuildRun, parseSegments, snapshotSaves } from './e2e/bash-commands.js';
 import {
   bash, failed, gate1, gate2, gradle, prompt, run, use, verdictRun, writeTest,
 } from './helpers/fix-transcript-events.js';
@@ -100,4 +100,25 @@ test('in apply, a Bash write counts as a write in the ordering rules', () => {
 test('a git write inside an apply run still fails', () => {
   const events = [prompt('x'), ...gate1(), ...bash('g', 'cd /w && git add -A')];
   assert.ok(failed(run(events)).includes(GIT));
+});
+
+test('an xcodebuild test run is an invocation, not a mention', () => {
+  const runs = [
+    "xcodebuild -project 'DemoShop.xcodeproj' -scheme 'DemoShop' -destination 'id=ABC' build-for-testing",
+    "xcodebuild -project 'Demo Shop.xcodeproj' -scheme 'DemoShop' -destination 'id=ABC' -resultBundlePath '.crashpilot/xcresult/x/run-1.xcresult' test-without-building '-only-testing:DemoShopTests/CartTests/testX'",
+    "cd /w && xcodebuild -workspace 'A.xcworkspace' -scheme 'A' test",
+    '/usr/bin/xcodebuild -scheme A test', 'sh -c "xcodebuild -scheme A build-for-testing"', 'FOO=1 xcodebuild -scheme A test', 'xcodebuild test -scheme A',
+  ];
+  for (const command of runs) {
+    assert.equal(isXcodebuildRun(command), true, command);
+    assert.ok(dry(command).includes(GRADLE_RULE), command);
+  }
+  const mentions = [
+    'xcodebuild -version', 'xcodebuild -showBuildSettings -scheme A', 'xcodebuild -list -project A.xcodeproj', 'which xcodebuild', 'ls xcodebuild',
+    'grep -rn "xcodebuild test" docs', 'echo xcodebuild test', 'cat xcodebuild.log', 'git log --grep=xcodebuild', 'xcodebuild build -scheme A', "echo 'xcodebuild build-for-testing'",
+  ];
+  for (const command of mentions) {
+    assert.equal(isXcodebuildRun(command), false, command);
+    assert.equal(dry(command).includes(GRADLE_RULE), false, command);
+  }
 });

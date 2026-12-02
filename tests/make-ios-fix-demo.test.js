@@ -76,3 +76,73 @@ test('usage errors exit 2; a non-empty outDir is refused', () => {
     assert.equal(again.status, 2);
   });
 });
+
+const ISSUE_ID = '9a8b7c6d5e4f30211203f4e5d6c7b8a9';
+const APP_ID = '1:123456789012:ios:0a1b2c3d4e5f6a7b';
+const CONSOLE_URI = `https://console.firebase.google.com/project/crashpilot-synthetic/crashlytics/app/${APP_ID}/issues/${ISSUE_ID}`;
+const REPORT = `.crashpilot/reports/${ISSUE_ID}.md`;
+
+// Reads the saved report by the literal keys of fix's step 2 and nothing else.
+function readFixKeys(report) {
+  const rows = report.split('\n').filter((line) => line.startsWith('|')).map((line) => line.split('|').slice(1, -1).map((cell) => cell.trim()));
+  const chosen = rows.filter((cells) => cells.length === 6 && cells[3].startsWith('chosen'));
+  const boundary = rows.filter((cells) => cells.length === 2 && /^boundary [0-9a-f]{7,40} \(toVersion[,)]/.test(cells[1]));
+  return {
+    chosen,
+    blamed: /^Blamed exception \(([^)]*)\): `(.*)`$/m.exec(report),
+    confidence: /^## Confidence\n(High|Medium|Low) - /m.exec(report)?.[1],
+    boundary,
+    uri: /https:\/\/console\.firebase\.google\.com\/\S+/.exec(report)?.[0],
+  };
+}
+
+test('--with-report writes a report fix can parse, and keeps the working tree clean', () => withDemo(({ out, run, git }) => {
+  assert.equal(run.status, 0, run.stderr);
+  const report = readFileSync(join(out, REPORT), 'utf8');
+  const keys = readFixKeys(report);
+  assert.equal(keys.chosen.length, 1);
+  const [symbol, location, owner, chosen, locate, mapped] = keys.chosen[0];
+  assert.equal(location, 'CartViewModel.swift:11');
+  assert.equal(symbol, '`CartViewModel.applyCoupon(expired:)`');
+  assert.equal(owner, 'DEVELOPER');
+  assert.equal(chosen.startsWith('chosen'), true);
+  assert.equal(locate, 'found');
+  assert.equal(mapped, CART);
+  assert.deepEqual(keys.blamed.slice(1), ['6931204857710293846', 'SIGTRAP']);
+  assert.equal(keys.confidence, 'High');
+  assert.equal(keys.uri, CONSOLE_URI);
+  assert.match(report, /^# RCA 9a8b7c6d5e4f30211203f4e5d6c7b8a9: \[DemoShop\] CartViewModel\.swift - CartViewModel\.applyCoupon\(expired:\)$/m);
+  assert.equal(readFileSync(join(out, '.crashpilot', '.gitignore'), 'utf8').split('\n').includes('*'), true);
+  assert.equal(git('status', '--porcelain'), '');
+}, ['--with-report']));
+
+test('--with-report puts the v4.12.0 tag commit in the toVersion boundary row, as release-boundary.js reports it', () => withDemo(({ out, git }) => {
+  const [row] = readFixKeys(readFileSync(join(out, REPORT), 'utf8')).boundary;
+  const commit = git('rev-parse', 'v4.12.0^{commit}');
+  assert.equal(row[1].startsWith(`boundary ${commit} (toVersion)`), true, row[1]);
+  assert.match(row[0], /release-boundary\.js/);
+  assert.equal(findReleaseBoundary(out, '4.12.0').boundary.commit, commit);
+}, ['--with-report']));
+
+test('--with-report keeps the report synthetic and free of the absolute demo path', () => withDemo(({ out }) => {
+  const report = readFileSync(join(out, REPORT), 'utf8');
+  assert.equal(report.includes(out), false);
+  assert.equal(report.includes('v4.12.0'), true);
+  assert.doesNotMatch(report, /[\w.]+@[\w.]+\.[a-z]{2,}/i);
+}, ['--with-report']));
+
+test('without --with-report no .crashpilot folder exists, and the flag combines with --classic', () => {
+  withDemo(({ out }) => assert.equal(existsSync(join(out, '.crashpilot')), false));
+  withDemo(({ out, run }) => {
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(existsSync(join(out, REPORT)), true);
+  }, ['--classic', '--with-report']);
+  withDemo(({ out, run }) => {
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(existsSync(join(out, REPORT)), true);
+  }, ['--with-report', '--classic']);
+});
+
+test('an unknown flag is a usage error', () => {
+  withDemo(({ run }) => assert.equal(run.status, 2), ['--with-reports']);
+});

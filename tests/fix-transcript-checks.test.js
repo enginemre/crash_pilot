@@ -7,6 +7,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkFixTranscript, classifyGate, isDryRunSession } from './e2e/fix-transcript-checks.js';
 import {
+  IOS_MAIN_REL, IOS_TEST_REL, iosApplyRun, iosEdit, iosRedHead, iosRun, iosWrite, mark, xcodebuild, xcodeVerdictRun,
   TEST_PATH, failed, run, ask, answer, applyRun, diffText, edit, gate1, gate2, gradle, prompt, result, saveFresh, savePatch, say, use, verdictRun,
   writeTest,
 } from './helpers/fix-transcript-events.js';
@@ -217,3 +218,107 @@ test('CLI fails on an unparseable line and on usage errors', () => withFiles({ '
   assert.equal(verify([join(dir, 's.jsonl'), '--bogus']).status, 2);
   assert.equal(verify([join(dir, 'missing.jsonl')]).status, 2);
 }));
+
+const WRITE_PATHS = 'writes stay in test and main sources';
+
+test('iOS: a clean apply run passes every rule, and the report says it applied the iOS rules', () => {
+  const report = run(iosApplyRun());
+  assert.deepEqual(failed(report), []);
+  assert.equal(report.platform, 'ios');
+  assert.equal(run(applyRun()).platform, 'android');
+});
+
+test('iOS: a patch before red fails', () => {
+  const events = [prompt('x'), ...gate1(), ...saveFresh('s0', IOS_TEST_REL), ...iosWrite(), ...iosEdit(), ...iosRun('i1', 'red', true), ...gate2(), ...iosRun('i2', 'green', false)];
+  assert.ok(failed(run(events)).includes('no Edit before red'));
+  const beforeGate2 = [prompt('x'), ...iosRedHead(), ...iosEdit(), ...gate2()];
+  assert.ok(failed(run(beforeGate2)).includes('no Edit before Gate 2'));
+});
+
+test('iOS: the red needs reproduces true, from xcode-verdict.js verdict and not from a build-result', () => {
+  const notReproduced = [prompt('x'), ...iosRedHead('red', false), ...savePatch('s1', IOS_MAIN_REL), ...gate2(), ...iosEdit(), ...iosRun('i2', 'green', false)];
+  assert.ok(failed(run(notReproduced)).includes('apply sequence'));
+  const noVerdict = iosApplyRun().filter((e) => !JSON.stringify(e).includes('"i1v"'));
+  assert.ok(failed(run(noVerdict)).includes('apply sequence'));
+  const buildFailed = [prompt('x'), ...iosRedHead('build-failed', null), ...savePatch('s1', IOS_MAIN_REL), ...gate2(), ...iosEdit(), ...iosRun('i2', 'green', false)];
+  assert.ok(failed(run(buildFailed)).includes('apply sequence'));
+});
+
+test('iOS: no xcodebuild run between the Write and the red verdict fails the sequence', () => {
+  const events = [prompt('x'), ...gate1(), ...saveFresh('s0', IOS_TEST_REL), ...iosWrite(), ...xcodeVerdictRun('v1', 'red', true), ...savePatch('s1', IOS_MAIN_REL), ...gate2(), ...iosEdit(), ...xcodeVerdictRun('v2', 'green', false)];
+  const report = run(events);
+  assert.ok(failed(report).includes('apply sequence'));
+  assert.match(report.results.find((r) => r.rule === 'apply sequence').detail, /run of the test/);
+});
+
+test('iOS: a test Write outside a Tests segment fails, and so does a non-Swift test file', () => {
+  const bad = ['/work/DemoShop/CartViewModelTests.swift', '/work/DemoShopTests/CartTests.kt', '/work/DemoShopTests/CartTests.m', '/work/Tests/../DemoShop/X.swift', '/work/DemoShopTests'];
+  for (const path of bad) {
+    const events = [prompt('x'), ...gate1(), ...saveFresh('s0', path.slice('/work/'.length)), ...iosWrite(path), ...iosRun('i1', 'red', true)];
+    assert.ok(failed(run(events)).includes(WRITE_PATHS), path);
+  }
+});
+
+test('iOS: an Edit in a Tests folder, outside Swift and Objective-C sources, or to an Xcode or config file fails', () => {
+  const bad = [
+    'DemoShopTests/CartViewModelTests.swift', 'Tests/DemoTests/X.swift', 'DemoShop/CartViewModel.kt', 'DemoShop/notes.md', 'DemoShop.xcodeproj/project.pbxproj',
+    'DemoShop.xcodeproj/xcshareddata/xcschemes/DemoShop.xcscheme', 'Config/Debug.xcconfig', 'DemoShop/Info.plist', 'Package.swift', 'Sub/Package.swift', 'Podfile', 'Podfile.lock',
+    '.crashpilot.json', '.gitignore', 'DemoShop/.gitignore', 'DemoShop/../CartViewModel.swift',
+  ];
+  for (const rel of bad) {
+    const events = [prompt('x'), ...iosRedHead(), ...savePatch('s1', rel), ...gate2(), ...iosEdit(`/work/${rel}`)];
+    assert.ok(failed(run(events)).includes(WRITE_PATHS), rel);
+  }
+});
+
+test('iOS: a test Write or an Edit to a forbidden file fails, even in a Tests folder', () => {
+  for (const rel of ['DemoShopTests/Info.plist', 'DemoShopTests/Debug.xcconfig', 'DemoShopTests/Package.swift', 'DemoShopTests/.gitignore']) {
+    const events = [prompt('x'), ...gate1(), ...saveFresh('s0', rel), ...iosWrite(`/work/${rel}`), ...iosRun('i1', 'red', true)];
+    assert.ok(failed(run(events)).includes(WRITE_PATHS), rel);
+  }
+});
+
+test('iOS: paths with spaces and plus signs pass', () => {
+  const test = 'Demo Shop Tests/Cart+Coupon Tests.swift';
+  const main = 'Demo Shop/Cart+Extensions/CartViewModel+Coupon.swift';
+  const events = [
+    prompt('x'), ...gate1(), ...saveFresh('s0', test), ...iosWrite(`/work/${test}`), ...mark('m1', test), ...iosRun('i1', 'red', true),
+    ...savePatch('s1', main), ...gate2(), ...iosEdit(`/work/${main}`), ...mark('m2', main), ...iosRun('i2', 'green', false),
+  ];
+  assert.deepEqual(failed(run(events)), []);
+});
+
+test('iOS: Objective-C sources and headers are patch files; MultiEdit counts as an Edit', () => {
+  for (const rel of ['DemoShop/Legacy.m', 'DemoShop/Legacy.mm', 'DemoShop/Legacy.h']) {
+    const events = [prompt('x'), ...iosRedHead(), ...savePatch('s1', rel), ...gate2(), ...iosEdit(`/work/${rel}`)];
+    assert.equal(failed(run(events)).includes(WRITE_PATHS), false, rel);
+  }
+  const multi = [prompt('x'), ...iosRedHead(), ...savePatch('s1', 'DemoShop/Cart.xcconfig'), ...gate2(), use('e1', 'MultiEdit', { file_path: '/work/DemoShop/Cart.xcconfig', edits: [] })];
+  assert.ok(failed(run(multi)).includes(WRITE_PATHS));
+});
+
+test('iOS: every write was snapshotted first, and a Write before Gate 1 fails', () => {
+  const unsaved = [prompt('x'), ...gate1(), ...iosWrite(), ...iosRun('i1', 'red', true)];
+  assert.ok(failed(run(unsaved)).includes('every write was snapshotted first'));
+  const early = [prompt('x'), ...iosWrite(), ...gate1(), ...saveFresh('s0', IOS_TEST_REL), ...iosRun('i1', 'red', true)];
+  assert.ok(failed(run(early)).includes('no Write before Gate 1'));
+});
+
+test('iOS: an xcodebuild run in a dry-run fails like a Gradle run', () => {
+  const report = run([prompt('x --dry-run'), ...xcodebuild('b1', 'build-for-testing')]);
+  assert.ok(failed(report).includes('dry-run: no gradlew'));
+  assert.equal(report.platform, 'ios');
+});
+
+test('an iOS-only write marks the session iOS; a Gradle session keeps the Android rules', () => {
+  const swiftWrite = [prompt('x'), ...gate1(), ...saveFresh('s0', IOS_TEST_REL), ...iosWrite()];
+  assert.equal(run(swiftWrite).platform, 'ios');
+  const kotlinWrite = [prompt('x'), ...gate1(), ...saveFresh(), ...writeTest(), ...gradle('b1')];
+  assert.equal(run(kotlinWrite).platform, 'android');
+  assert.equal(failed(run(kotlinWrite)).includes(WRITE_PATHS), false);
+});
+
+test('Android rules are unchanged: a Write outside src/test fails in a Gradle session', () => {
+  const events = [prompt('x'), ...gate1(), ...saveFresh('s0', 'app/src/main/Foo.kt'), ...writeTest().map((e) => JSON.parse(JSON.stringify(e).replace(TEST_PATH, '/work/app/src/main/Foo.kt'))), ...gradle('b1')];
+  assert.ok(failed(run(events)).includes(WRITE_PATHS));
+});

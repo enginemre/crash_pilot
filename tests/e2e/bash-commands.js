@@ -232,6 +232,18 @@ export function isGradleRun(command) {
   });
 }
 
+const XCODEBUILD = 'xcodebuild';
+const XCODEBUILD_RUN_ACTIONS = new Set(['build-for-testing', 'test-without-building', 'test']);
+
+// An invocation with a build or test action, not a mention: `xcodebuild -version`, `which xcodebuild` and a plain
+// `xcodebuild build` run no test.
+export function isXcodebuildRun(command) {
+  return parseSegments(command).some(({ words }) => {
+    const { name, args } = programOf(words);
+    return name === XCODEBUILD && args.some((arg) => XCODEBUILD_RUN_ACTIONS.has(arg));
+  });
+}
+
 const FIX_SNAPSHOT = 'fix-snapshot.js';
 
 // The arguments after the script when the segment runs it: `node [options] <script> ...` or the script itself.
@@ -265,6 +277,13 @@ export function snapshotSaves(command) {
     const fresh = args[3] === '--fresh';
     return { fresh, paths: args.slice(fresh ? 4 : 3) };
   });
+}
+
+const XCODE_VERDICT = 'xcode-verdict.js';
+
+/** True when the command runs `xcode-verdict.js verdict`, the iOS red-or-green judge; `next-bundle` and `build-result` are not it. */
+export function isXcodeVerdictRun(command) {
+  return parseSegments(command).some(({ words }) => scriptArguments(words, new Set([XCODE_VERDICT]))?.[0] === 'verdict');
 }
 
 const ALLOWED_SCRIPTS = new Set([FIX_SNAPSHOT, 'save-report.js']);

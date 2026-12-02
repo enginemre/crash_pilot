@@ -71,6 +71,40 @@ export const noWritesRun = () => [
   use('rd', 'Read', { file_path: '/work/.crashpilot/reports/x.md' }), say('Plan only.'),
 ];
 
+// iOS: the test file is a new Swift file in a Tests folder; the patch is an existing Swift file outside it.
+export const IOS_TEST_REL = 'DemoShopTests/CartViewModelExpiredCouponTests.swift';
+export const IOS_MAIN_REL = 'DemoShop/CartViewModel.swift';
+export const IOS_TEST_PATH = `/work/${IOS_TEST_REL}`;
+export const IOS_MAIN_PATH = `/work/${IOS_MAIN_REL}`;
+const XCODEBUILD = "xcodebuild -project 'DemoShop.xcodeproj' -scheme 'DemoShop' -destination 'id=00000000-0000-0000-0000-000000000000'";
+const XCODE_VERDICT = 'node "/plugin/scripts/xcode-verdict.js"';
+export const xcodebuild = (id, action = 'build-for-testing') => bash(id, `${XCODEBUILD} -resultBundlePath '.crashpilot/xcresult/5f2c/run-1.xcresult' ${action}`, '** BUILD SUCCEEDED **');
+export const iosWrite = (path = IOS_TEST_PATH) => [use('w1', 'Write', { file_path: path, content: 'import XCTest' })];
+export const iosEdit = (path = IOS_MAIN_PATH, id = 'e1') => [use(id, 'Edit', { file_path: path, old_string: 'a', new_string: 'b' })];
+export const iosVerdict = (status, reproduces) => [{
+  type: 'text', text: JSON.stringify({ status, testId: 'CartViewModelTests/testX', result: 'Failed', crashed: true, reproduces }, null, 2),
+}];
+export const xcodeVerdictRun = (id, status, reproduces) => [
+  use(id, 'Bash', { command: `${XCODE_VERDICT} verdict '/work' '--bundle=.crashpilot/xcresult/5f2c/run-2.xcresult' '--test-id=CartViewModelTests/testX' '--expect=swift-trap'` }),
+  result(id, iosVerdict(status, reproduces)),
+];
+// One iOS run: next-bundle, the build step, build-result, next-bundle, the test step, then the verdict.
+export const iosRun = (id, status, reproduces) => [
+  ...bash(`${id}n`, `${XCODE_VERDICT} next-bundle '/work' '--issue=5f2c'`, '.crashpilot/xcresult/5f2c/run-1.xcresult'),
+  ...xcodebuild(`${id}b`, 'build-for-testing'),
+  ...bash(`${id}r`, `${XCODE_VERDICT} build-result '/work' '--bundle=.crashpilot/xcresult/5f2c/run-1.xcresult'`, '{"status":"built"}'),
+  ...bash(`${id}m`, `${XCODE_VERDICT} next-bundle '/work' '--issue=5f2c'`, '.crashpilot/xcresult/5f2c/run-2.xcresult'),
+  ...xcodebuild(`${id}t`, 'test-without-building'),
+  ...xcodeVerdictRun(`${id}v`, status, reproduces),
+];
+export const iosRedHead = (status = 'red', reproduces = true) => [
+  ...gate1(), ...saveFresh('s0', IOS_TEST_REL), ...iosWrite(), ...mark('m1', IOS_TEST_REL), ...iosRun('i1', status, reproduces),
+];
+export const iosApplyRun = () => [
+  prompt('9a8b7c6d5e4f30211203f4e5d6c7b8a9'), ...iosRedHead(),
+  ...savePatch('s1', IOS_MAIN_REL), ...gate2(), ...iosEdit(), ...mark('m2', IOS_MAIN_REL), ...iosRun('i2', 'green', false),
+];
+
 export const run = (events, options = {}, subagents = []) => checkFixTranscript(
   [{ label: undefined, events }, ...subagents.map((sub, i) => ({ label: `agent-${i}.jsonl`, events: sub }))], options,
 );

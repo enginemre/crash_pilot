@@ -2,13 +2,18 @@
 // Builds the buildable demo iOS project for the user-run iOS `/crashpilot:fix` gate: a git repo whose history
 // mirrors the Android demo (v4.10.0, v4.11.0 adds the coupon crash, v4.12.0) so the iOS fake-MCP fixtures match its code.
 // `--classic` makes the test target a classic PBXGroup target (new files are NOT compiled; fix must refuse it).
+// `--with-report` also saves a synthetic RCA under the git-ignored .crashpilot/, so `/crashpilot:fix` runs without rca first.
 // It never runs xcodebuild and never reads or writes the user's git config or identity.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { findReleaseBoundary } from '../../scripts/lib/release-boundary.js';
+import { saveReport } from '../../scripts/save-report.js';
+import { DEMO_ISSUE_ID, buildDemoReport } from './ios-demo-report.js';
 
-const USAGE = 'usage: make-ios-fix-demo.js <outDir> [--classic]';
+const USAGE = 'usage: make-ios-fix-demo.js <outDir> [--classic] [--with-report]';
+const FLAGS = ['--classic', '--with-report'];
 const MAIN_BRANCH = 'main';
 const FIXED_BRANCH = 'already-fixed';
 const here = dirname(fileURLToPath(import.meta.url));
@@ -72,10 +77,9 @@ final class CartViewModelTests: XCTestCase {
 class UsageError extends Error {}
 
 function parseArgs(argv) {
-  const classic = argv.includes('--classic');
-  const rest = argv.filter((arg) => arg !== '--classic');
+  const rest = argv.filter((arg) => !FLAGS.includes(arg));
   if (rest.length !== 1 || rest[0].startsWith('--')) throw new UsageError(USAGE);
-  return { outDir: resolve(rest[0]), classic };
+  return { outDir: resolve(rest[0]), classic: argv.includes('--classic'), withReport: argv.includes('--with-report') };
 }
 
 function git(repo, args) {
@@ -126,16 +130,29 @@ function addAlreadyFixedBranch(repo) {
   git(repo, ['checkout', '-q', MAIN_BRANCH]);
 }
 
+// The boundary commits only exist once the history is built, so the report is composed from the finished repo.
+function readReportHistory(repo) {
+  const candidate = findReleaseBoundary(repo, '4.11.0');
+  const [date, author, subject] = git(repo, ['log', '-1', '--format=%cs%x1f%an%x1f%s', candidate.boundary.commit]).trim().split('\x1f');
+  return { toBoundary: findReleaseBoundary(repo, '4.12.0'), fromBoundary: candidate, candidate: { commit: candidate.boundary.commit, date, author, subject } };
+}
+
+function writeDemoReport(repo) {
+  saveReport(repo, DEMO_ISSUE_ID, buildDemoReport(readReportHistory(repo)));
+}
+
 function main(argv) {
-  const { outDir, classic } = parseArgs(argv);
+  const { outDir, classic, withReport } = parseArgs(argv);
   if (existsSync(outDir) && readdirSync(outDir).length > 0) throw new UsageError(`outDir is not empty: ${outDir}`);
   mkdirSync(outDir, { recursive: true });
   buildHistory(outDir, classic ? 'classic' : 'synced');
   addAlreadyFixedBranch(outDir);
+  if (withReport) writeDemoReport(outDir);
   console.log([
     `iOS demo project ready: ${outDir} (${classic ? 'classic' : 'synchronized'} test target)`,
     `History on ${MAIN_BRANCH}: ${RELEASES.map((r) => `v${r.version}`).join(', ')} (HEAD = v4.12.0); branch ${FIXED_BRANCH}: applyCoupon returns instead of trapping`,
     'Crash line: DemoShop/CartViewModel.swift:11 (fatalError "Coupon expired")',
+    ...(withReport ? [`Saved report: .crashpilot/reports/${DEMO_ISSUE_ID}.md (run /crashpilot:fix ${DEMO_ISSUE_ID} in the demo)`] : []),
     `Build check: cd ${outDir} && xcodebuild test -project DemoShop.xcodeproj -scheme DemoShop -destination "$(node <repo>/scripts/ios-destination.js)" -quiet`,
   ].join('\n'));
 }
