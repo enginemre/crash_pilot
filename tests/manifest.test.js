@@ -200,6 +200,11 @@ test("rca skill handles iOS apps, frames and the dSYM stop", () => {
     "DEBUG_INFORMATION_FORMAT = dwarf-with-dsym",
     "crashed thread",
     "iOS fix is not available in this version",
+    "`implicit closure #N (…) in `",
+    "`unsafeMutableAddressor`",
+    "`CartViewModel.total.getter : Swift.Double` becomes `CartViewModel.total()`",
+    "`closure #1 in CheckoutView.body.getter` becomes `CheckoutView.body()`",
+    "earlier frame <reduced symbol> unconfirmed (weak-match)",
     "<n> values masked",
     "Usage: /crashpilot:rca <issue-id or Console URL> [--app <appId>] | --fixture <name>",
   ]) {
