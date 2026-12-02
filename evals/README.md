@@ -20,4 +20,6 @@ All cases use the bundled synthetic fixtures (`/crashpilot:rca --fixture …`). 
 
 Not covered: `doctor`, `triage` and `fix`. They need a live Crashlytics MCP server, a project with a real build, or interactive dialogs, so an offline eval would not test what they do. Their scripts are covered by `npm test`.
 
+The runner grants tools with `--allow-tools`. On a machine whose managed settings set `allowManagedPermissionRulesOnly`, those grants are ignored: every Bash call and every Read of the plugin's files is denied, and only `rca-fixture-bad-arguments` can pass. Run the suite on a machine without that policy, or in CI.
+
 These cases cost model calls. Running them is a manual step; `npm test` only checks that the case files are well formed (`tests/evals.test.js`). Results go to `evals/results/`, which is git-ignored.
