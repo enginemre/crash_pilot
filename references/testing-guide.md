@@ -209,7 +209,7 @@ How CrashPilot designs and runs a regression test for a mapped Swift crash. "Rul
 | Value | Rule |
 | --- | --- |
 | Test target | A target of product type `unit-test` that a scheme lists as a testable. A UI-test target never counts. |
-| Scheme | Among the schemes that list the test target: the one named like the app target that contains the mapped file's folder, else the one named like the project, else the only one. Never a scheme named like the test target when another scheme lists it. None of these applies: do not guess; refuse the plan with a reason that names the missing value. |
+| Scheme | Among the schemes that list the test target: the one named like the app target that contains the mapped file's folder, else the one named like the project, else the only one. Never a scheme named like the test target when another scheme lists it. None of these applies: do not guess; refuse the plan with a reason that names the missing value (the agent's gap, `fix-template.md` "Plan refusal reasons, iOS"). |
 | Container | `-workspace '<ws>'` only when a workspace in discovery lists the project in `projects`. A workspace with empty `projects`, or one under `.swiftpm/`, never counts. Otherwise `-project '<proj>'`. |
 | Siblings | 2-3 `.swift` files in the test target's synchronized folder, closest to the mapped type. A test of the same type comes first. Read only; never edit. |
 | Framework | `xctest`: siblings with `import XCTest` and `XCTestCase`. `swift-testing`: `import Testing` and `@Test`. The siblings win over the hint; add the gap `test stack hint differs from the module: <hint> vs <found>` when they differ. |
@@ -241,10 +241,10 @@ The plan holds two commands, built from the same parts. Show them exactly as the
 
 `<base>`:
 
-- `config.testing.testCommand` is set: it is the base, verbatim. It is repo-controlled; Gate 1 shows it verbatim. It must start with `xcodebuild `. It must not contain an action word (`build`, `build-for-testing`, `test`, `test-without-building`, `clean`, `archive`, `analyze`), `-only-testing` or `-resultBundlePath`: fix adds those itself. Otherwise refuse the plan: "testing.testCommand is not an xcodebuild command", or "testing.testCommand sets <flag>, which fix adds itself" (`<flag>` is `-only-testing`, `-resultBundlePath` or the action word).
+- `config.testing.testCommand` is set: it is the base: verbatim, plus the destination when it sets none (below). It is repo-controlled; Gate 1 shows it verbatim, with that destination appended. It must start with `xcodebuild `. It must not contain an action word (`build`, `build-for-testing`, `test`, `test-without-building`, `clean`, `archive`, `analyze`), `-only-testing` or `-resultBundlePath`: fix adds those itself. Otherwise refuse the plan: "testing.testCommand is not an xcodebuild command", or "testing.testCommand sets <flag>, which fix adds itself" (`<flag>` is `-only-testing`, `-resultBundlePath` or the action word).
 - Otherwise: `xcodebuild <container> -scheme '<scheme>'`.
 
-Destination is part of `<base>`: append ` -destination '<id=UDID>'`, with the value that `ios-destination.js` prints, unless `<base>` already has a `-destination` as a separate argument (a whitespace-separated word equal to `-destination`; a longer word or text inside a quoted value does not count). A `testCommand` that sets one is used as it is, and `ios-destination.js` is not called. When `ios-destination.js` is needed and exits non-zero, refuse the plan with its stderr line.
+Destination is part of `<base>`: append ` -destination '<id=UDID>'`, with the value that `ios-destination.js` prints, unless `<base>` already has a `-destination` as a separate argument (a whitespace-separated word equal to `-destination`; a longer word or text inside a quoted value does not count). A `testCommand` that sets one is used as it is, and `ios-destination.js` is not called. When `ios-destination.js` is needed and exits non-zero, fix stops before planning with "No iPhone simulator is available (<stderr line>). Nothing written." (`fix-template.md`).
 
 | Step | Command |
 | --- | --- |
@@ -280,6 +280,9 @@ Suite, after green and only when the user picks `Run suite`: the suite command, 
 - Zero exit: the suite passed.
 - Any other exit: a failure with the reason "The `<testTarget>` test target failed; the regression test was green". Name the failing tests from xcodebuild's output.
 - Bash timeout: a failure with the reason "The `<testTarget>` test target timed out; the regression test was green".
+- The suite's build step gives `build-failed` or `unreadable`, or times out: a failure with the reason "The `<testTarget>` test target did not build; the regression test was green". The suite command does not run.
+
+Every suite failure keeps the patch: the failure question offers `Keep changes` first, as on Android.
 
 ### iOS designing for red
 

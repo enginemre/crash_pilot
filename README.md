@@ -4,7 +4,7 @@ CrashPilot is a Claude Code plugin that turns Firebase Crashlytics crashes into 
 
 ## Status
 
-Pre-release (slice 4: Android and iOS RCA; fix is Android only).
+Pre-release (slice 4: Android and iOS RCA; fix for Android crashes and iOS Swift traps).
 
 ## Commands
 
@@ -12,11 +12,11 @@ Pre-release (slice 4: Android and iOS RCA; fix is Android only).
 | --- | --- |
 | `/crashpilot:doctor [project-root]` | Checks the project, the Firebase MCP, sign-in and symbol upload, and lets you choose and save the Firebase app per platform. |
 | `/crashpilot:rca <issue-id or Console URL> [--app <appId>]` | Android and iOS root-cause analysis of one Crashlytics issue: reads up to 3 events, maps the crashing frame to local code, ranks candidate commits with read-only git, and prints a compact, evidence-cited RCA. Stops with the mapping-upload fix on obfuscated Android traces and the dSYM-upload fix on unsymbolicated iOS traces. Saves the full report to `.crashpilot/reports/<issue>.md` only when you choose Save. |
-| `/crashpilot:fix <issue-id or Console URL> [--dry-run]` | Proposes a regression test in the project's style from the saved RCA (run `rca` and choose Save first; the mapping must be `found` with Confidence High or Medium). Gate 1 writes and runs the test; a patch is shown only after the test is observed red with the crash's exception; Gate 2 applies it and requires green. Never commits. |
+| `/crashpilot:fix <issue-id or Console URL> [--dry-run]` | Proposes a regression test in the project's style from the saved RCA (run `rca` and choose Save first; the mapping must be `found` with Confidence High or Medium). Gate 1 writes and runs the test; a patch is shown only after the test is observed red with the crash's exception (on iOS, the crash's Swift trap); Gate 2 applies it and requires green. Never commits. |
 
-`rca` uses the app from `--app`, else `apps.android` or `apps.ios` in `.crashpilot.json`, else asks you. Its investigator agent runs read-only git commands; Claude Code asks you to approve each call. `fix` does not support iOS reports yet.
+`rca` uses the app from `--app`, else `apps.android` or `apps.ios` in `.crashpilot.json`, else asks you. Its investigator agent runs read-only git commands; Claude Code asks you to approve each call. On iOS, `fix` reproduces a Swift trap with an XCTest or Swift Testing test in the test target's synchronized folder, built and run with `xcodebuild` on an iPhone simulator; other iOS crash kinds get the RCA with manual repro notes.
 
-`fix` calls no Crashlytics tool; it reads the saved report only. It writes only the new test file, the approved patch edits in the mapped module's `src/main`, and byte-exact snapshots under `.crashpilot/snapshots/<issue>/` that Revert uses (never git). Revert puts back only what fix wrote: a file you change during the run is kept as it is. `--dry-run` writes nothing and runs no test. `fix` pre-approves only its own scripts, so on top of its two gates Claude Code asks you to approve each test write, patch edit and Gradle run; a denied prompt stops that step, and fix never retries it another way.
+`fix` calls no Crashlytics tool; it reads the saved report only. It writes only the new test file, the approved patch edits in the mapped module's `src/main` (on iOS, in up to 3 existing app source files, never a project, scheme or package file), and byte-exact snapshots under `.crashpilot/snapshots/<issue>/` that Revert uses (never git). Revert puts back only what fix wrote: a file you change during the run is kept as it is. `--dry-run` writes nothing and runs no test. `fix` pre-approves only its own scripts, so on top of its two gates Claude Code asks you to approve each test write, patch edit and Gradle run or xcodebuild step; a denied prompt stops that step, and fix never retries it another way.
 
 ## Install
 

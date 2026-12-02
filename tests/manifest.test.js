@@ -711,7 +711,7 @@ test("regression-validator plans iOS tests from discovery's Xcode facts", () => 
     "testing-guide.md iOS test stack names the missing-import outcome");
 });
 
-const FIX_SCRIPTS = ["discovery", "fix-snapshot", "test-verdict"];
+const FIX_SCRIPTS = ["discovery", "fix-snapshot", "test-verdict", "xcode-verdict"];
 const readFixSkill = () => readFileSync(new URL("fix/SKILL.md", skillsDir), "utf8");
 const fixBody = () => {
   const text = readFixSkill();
@@ -721,12 +721,16 @@ const fixBody = () => {
 test("fix skill frontmatter pre-approves only its scripts and read tools, never Write, Edit or Gradle", () => {
   const fields = parseFrontmatter(readFixSkill());
   assert.equal(fields["argument-hint"], "<issue-id or Console URL> [--dry-run]");
+  assert.match(fields.description, /iOS/, "the description says fix covers iOS");
   const expected = [
     ...FIX_SCRIPTS.map((name) => `Bash(node "\${CLAUDE_PLUGIN_ROOT}/scripts/${name}.js" *)`),
+    // ios-destination.js takes no argument (any argument exits 2), so its entry has no wildcard.
+    'Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/ios-destination.js")',
     "Read", "Glob", "Grep", "Agent",
   ];
-  // Each Write, Edit and Gradle run must also pass Claude Code's own permission prompt.
+  // Each Write, Edit, Gradle run and xcodebuild step must also pass Claude Code's own permission prompt.
   assert.deepEqual(fields["allowed-tools"].split(/, (?=[A-Z])/), expected);
+  assert.doesNotMatch(fields["allowed-tools"], /xcodebuild|gradlew|Write|Edit/);
 });
 
 test("fix skill quotes the gate texts and option labels verbatim", () => {
@@ -797,7 +801,6 @@ test("fix template is the single source of the fix skill's reasons and stop text
     "could not check for uncommitted changes",
     "Revert failed for <paths> (<stderr line>)",
     "Discovery failed (<stderr line>). Run `/crashpilot:doctor`.",
-    "iOS fix is not available in this version; Android only.",
     "The saved RCA maps the frame to several files; rerun interactively to choose one:",
     "No saved RCA for `<id>`. Run `/crashpilot:rca <id>`, choose Save, then rerun `/crashpilot:fix <id>`.",
     "Fix needs an in-app frame mapped to a local file; the saved RCA has none (<status>).",
@@ -929,7 +932,8 @@ test("fix marks what it wrote, and Revert keeps a file changed outside CrashPilo
   for (const needle of [
     "**Mark what you wrote.**",
     "`fix-snapshot.js mark` with `<testFile>`",
-    "when at least one Edit changed a file, `fix-snapshot.js mark` those files once",
+    // Ruling 28: mark after each Edit, so a user edit made while a later Edit prompt is open is never marked as CrashPilot's.
+    "right after each patch Edit that changed its file",
     "`changed outside CrashPilot`",
     "The written files could not be recorded, so Revert cannot remove them (<stderr line>)",
     "Kept <paths>: changed outside CrashPilot during the run, so Revert left them as they are.",
@@ -981,6 +985,13 @@ test("README says fix asks permission for each write and run", () => {
   assert.ok(readme.includes("Claude Code asks you to approve each test write, patch edit and Gradle run"));
 });
 
+test("README says fix covers iOS Swift traps", () => {
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  assert.ok(readme.includes("Swift trap"), "README must say iOS fix covers Swift traps");
+  assert.ok(readme.includes("xcodebuild step"), "README must say each xcodebuild step asks for approval");
+  assert.doesNotMatch(readme, /fix is Android only|does not support iOS reports/);
+});
+
 test("iOS destination is part of <base>, so a testCommand that sets one is not given a second", () => {
   const guide = readFixReference("testing-guide.md");
   const ios = guide.slice(guide.indexOf("\n## iOS\n"));
@@ -1002,4 +1013,159 @@ test("fix template defines the iOS failure screen's second line for every iOS ca
     assert.ok(table.includes(needle), `the second-line table must hold ${needle}`);
   }
   assert.ok(template.includes('or "no output line" when'), "the iOS decisive line falls back to \"no output line\"");
+});
+
+const fixSection = (from, to) => {
+  const body = fixBody();
+  const start = body.indexOf(from);
+  assert.ok(start >= 0, `fix skill must have ${from}`);
+  const end = to ? body.indexOf(to, start) : body.length;
+  assert.ok(end > start, `fix skill must have ${to} after ${from}`);
+  return body.slice(start, end);
+};
+
+test("fix skill runs the iOS steps in the pre-approved quoted form", () => {
+  const body = fixBody();
+  for (const needle of [
+    `node "\${CLAUDE_PLUGIN_ROOT}/scripts/ios-destination.js"`,
+    `node "\${CLAUDE_PLUGIN_ROOT}/scripts/xcode-verdict.js" next-bundle '<root>' '--issue=<issueId>'`,
+    `node "\${CLAUDE_PLUGIN_ROOT}/scripts/xcode-verdict.js" build-result '<root>' '--bundle=<relpath>'`,
+    `node "\${CLAUDE_PLUGIN_ROOT}/scripts/xcode-verdict.js" verdict '<root>' '--bundle=<relpath>' '--test-id=<testId>' '--expect=swift-trap' '--crash-file=<basename>'`,
+    "'--crash-symbol=<symbol>'",
+    "xcodebuild <container> -scheme '<scheme>'",
+    "-destination '<destination>'",
+    "<base> build-for-testing -quiet -resultBundlePath '<bundle>'",
+    "<base> test-without-building -quiet '-only-testing:<testTarget>/<testId>' -resultBundlePath '<bundle>'",
+    "'-only-testing:<testTarget>'",
+    "\"iOS test command\"",
+    "\"iOS running it\"",
+    "\"iOS judging the verdict\"",
+  ]) {
+    assert.ok(body.includes(needle), `fix skill must show ${needle}`);
+  }
+  // Every xcodebuild step gets a fresh bundle (an existing path exits 64), and only the scripts judge the steps.
+  const run = body.split("\n").find((line) => line.includes("**iOS run**"));
+  assert.ok(run, "fix skill must define the iOS run");
+  const order = ["`next-bundle`", "the build step", "`build-result`", "`next-bundle`", "the test step", "`verdict`"];
+  let at = -1;
+  for (const step of order) {
+    const next = run.indexOf(step, at + 1);
+    assert.ok(next > at, `the iOS run must have ${step} after the previous step: ${run}`);
+    at = next;
+  }
+  const step12 = fixSection("## Step 12: Green", "## Step 13: Failure path");
+  assert.ok(step12.includes("Run the whole `<testTarget>` test target?"), "the iOS suite question");
+  assert.ok(step12.includes("after a fresh build step"), "the iOS suite builds first");
+  for (const verdict of ["`reproduces: true`", "'--crash-line=<L>'"]) {
+    assert.ok(fixSection("## Step 10: Red", "## Step 11: Not red").includes(verdict), `fix step 10 must name ${verdict}`);
+  }
+  assert.ok(body.includes("Write `<testFile>`, then build and run `<testId>`?"), "the iOS Gate 1 question");
+});
+
+test("fix skill takes the platform from the report's Console uri", () => {
+  const entry = fixSection("## Step 2: Entry", "## Step 3: Discovery");
+  for (const needle of ["Console uri", "`ios:<bundle>`", "third", "`A-Z a-z 0-9 . _ - / + space`", "`.swift`",
+    "`Pods`", "`Carthage`", "`SourcePackages`", "`.build`", "`DerivedData`",
+    "The mapped file `<file>` is not an app Swift source file; iOS fix supports `.swift` files outside dependency folders only."]) {
+    assert.ok(entry.includes(needle), `fix step 2 must mention ${needle}`);
+  }
+  const stop = "iOS fix is not available in this version; Android only.";
+  assert.ok(!readFixSkill().includes(stop), "fix accepts iOS reports");
+  assert.ok(!readFixReference("fix-template.md").includes(stop), "the template drops the iOS stop row");
+  assert.ok(!fixSection("## Step 1: Args", "## Step 2: Entry").includes("`ios:`"), "step 1 no longer stops on an ios: URL");
+  assert.ok(readFixReference("fix-template.md").includes(
+    "The mapped file `<file>` is not an app Swift source file; iOS fix supports `.swift` files outside dependency folders only."));
+  const discovery = fixSection("## Step 3: Discovery", "## Step 4: Delegate");
+  for (const needle of ["`xcode`", "`testStack.ios`", "-destination", "No iPhone simulator is available (<stderr line>). Nothing written."]) {
+    assert.ok(discovery.includes(needle), `fix step 3 must mention ${needle}`);
+  }
+  assert.ok(fixSection("## Step 4: Delegate", "## Step 5: Check the plan").includes("Platform"), "the agent gets the platform");
+});
+
+test("fix skill checks the iOS plan before any write", () => {
+  const step5 = fixSection("## Step 5: Check the plan", "## Step 6: Not reproducible");
+  for (const needle of [
+    "`^[A-Za-z_][A-Za-z0-9_]*\\/[A-Za-z_][A-Za-z0-9_]*\\(\\)$`",
+    "`unit-test`",
+    "synchronized folder",
+    "another target's folder",
+    "`swift-trap`",
+    "the test target `<testTarget>` is not a synchronized folder, so a new test file would not be compiled",
+    "the agent's gap",
+  ]) {
+    assert.ok(step5.includes(needle), `fix step 5 must check ${needle}`);
+  }
+  // A structure refusal comes before the missing-test-file-block stop, so the user sees the refusal reason.
+  const step4 = fixSection("## Step 4: Delegate", "## Step 5: Check the plan");
+  assert.ok(step4.includes("`testFile`, `testId`, `scheme` or `testTarget` is `\"\"`"), "step 4 sends a structure gap to the step 5 refusal");
+});
+
+test("fix skill keeps the iOS patch inside the app's sources", () => {
+  const rule2 = fixBody().split("\n").find((line) => line.startsWith("2. **Writes, and only after their gate.**"));
+  for (const needle of ["`.swift`", "`.m`", "`.mm`", "`.h`", "`project.pbxproj`", "`*.xcscheme`", "`*.xcconfig`", "`Info.plist`",
+    "`Package.swift`", "`Podfile*`", "at most 3"]) {
+    assert.ok(rule2.includes(needle), `fix Rule 2 must name ${needle}`);
+  }
+  const rules = fixSection("## Rules for every step", "### Can you ask the user?");
+  assert.ok(rules.includes("`xcode-verdict.js`"), "red and green come only from the verdict scripts");
+  assert.match(rules, /xcodebuild's exit code/, "xcodebuild's exit code is never a verdict");
+});
+
+test("fix skill lists the iOS common mistakes", () => {
+  const mistakes = fixSection("## Common mistakes");
+  for (const needle of ["`build-failed`", "added flags", "exit 65", "`next-bundle`", "synchronized folder"]) {
+    assert.ok(mistakes.includes(needle), `fix common mistakes must name ${needle}`);
+  }
+  assert.ok(readFixSkill().split("\n").length < 500, "keep the fix skill under 500 lines");
+});
+
+test("fix stops say unreadable for a report word it cannot read (Ruling 25)", () => {
+  const entry = fixSection("## Step 2: Entry", "## Step 3: Discovery");
+  assert.ok(entry.includes("the literal `unreadable` in place of"), "fix step 2 must print `unreadable`, not the raw word");
+  assert.ok(entry.includes("in place of `Low`"), "an unreadable Confidence word is not called Low");
+  assert.ok(readFixReference("fix-template.md").includes("| Unreadable Locate status or Confidence word | `unreadable` in place of `<status>`, or of `Low` | literal | — |"));
+});
+
+test("fix names its own unrecorded file on Revert and marks after each Edit (Rulings 26 and 28)", () => {
+  const line = "Kept <paths>: written by CrashPilot but not recorded, so Revert left them as they are.";
+  assert.ok(fixBody().includes(line), "fix Rule 9 must give the unrecorded line");
+  assert.ok(readFixReference("fix-template.md").includes(`| ${line} | translated |`), "fix-template.md Fixed texts must hold the unrecorded line");
+  assert.ok(!fixBody().includes("those files once"), "mark runs after each Edit, not once after all");
+  const step10 = fixSection("## Step 10: Red", "## Step 11: Not red");
+  assert.ok(step10.includes("right after each patch Edit that changed its file"));
+  assert.ok(step10.includes("no further Edit"), "a refused mark stops the remaining Edits");
+});
+
+test("fix references define the carried iOS texts", () => {
+  const template = readFixReference("fix-template.md");
+  for (const needle of [
+    "| Gate 1 (iOS) | Write `<testFile>`, then build and run `<testId>`? | translated | `Write and run` / `Cancel` |",
+    "| No simulator (iOS) | No iPhone simulator is available (<stderr line>). Nothing written. | translated | — |",
+    "the agent's project-structure gap, verbatim",
+    "`no scheme lists a test target for <appTarget>`",
+    "`scheme not determinable for <testTarget>`",
+    "`test target not determinable for <appTarget>`",
+    "| Destination | `<destination>`, or from `testing.testCommand` when it sets its own `-destination` |",
+    "| Gradle verdict (`not-run`, `stale`, `no-tests`, `red` after the patch) |",
+    "`build-failed` from `verdict`",
+    "The `<testTarget>` test target did not build; the regression test was green",
+    "Suite: `<testTarget>` failed; regression test green",
+    "Suite: `<testTarget>` <passed|skipped>",
+    "or its `git show` failed",
+    "`next-bundle` gives each step its path right before it runs",
+  ]) {
+    assert.ok(template.includes(needle), `fix-template.md must hold ${needle}`);
+  }
+  const guide = readFixReference("testing-guide.md");
+  const ios = guide.slice(guide.indexOf("\n## iOS\n"));
+  assert.ok(ios.includes("it is the base: verbatim, plus the destination"), "testCommand gets the destination appended");
+  assert.ok(ios.includes("No iPhone simulator is available (<stderr line>). Nothing written."), "the guide gives the simulator stop, not a plan refusal");
+  assert.ok(!ios.includes("exits non-zero, refuse the plan with its stderr line"));
+  assert.ok(ios.includes("The `<testTarget>` test target did not build; the regression test was green"), "the suite's build step has its failure");
+  const agent = readFileSync(new URL("regression-validator.md", agentsDir), "utf8");
+  assert.ok(agent.includes("`fakes` or `none` on iOS"), "iOS style.mocking is fakes or none");
+  assert.ok(agent.includes("when `reproducible` is `false` or they are unresolved"));
+  const step5 = agent.slice(agent.indexOf("5. **Siblings and framework.**"), agent.indexOf("6. **Reproducibility.** Apply \"iOS reproducibility\""));
+  assert.ok(step5.includes("skip this step"), "an open structure gap skips the iOS siblings step");
+  assert.ok(step5.includes("`reproducible` follows the crash alone"));
 });
