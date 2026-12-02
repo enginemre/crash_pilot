@@ -2,7 +2,7 @@
 // the writes the skill promises never to make. Used by verify-fix-transcript.js on the user-run gate.
 import { posix } from 'node:path';
 import {
-  findBashWrites, findGitViolations, isGradleRun, isXcodebuildRun, isXcodeVerdictRun, snapshotSaves, snapshotSubcommands,
+  findBashWrites, findGitViolations, isGradleRun, isXcodebuildRun, isXcodeVerdictRun, snapshotSaveRoots, snapshotSaves, snapshotSubcommands,
 } from './bash-commands.js';
 import { collectStrings, resultText } from './transcript-checks.js';
 
@@ -246,14 +246,32 @@ const inTestFolder = (path) => folderNames(path).some((folder) => IOS_TEST_FOLDE
 const isIosTestFile = (path) => isCleanIosPath(path) && IOS_TEST_SOURCE.test(path) && inTestFolder(path);
 const isIosPatchFile = (path) => isCleanIosPath(path) && IOS_PATCH_SOURCE.test(path) && !inTestFolder(path);
 
-function iosWriteProblem(step) {
-  const path = toolTarget(step);
+// Tool paths are absolute, so a folder above the project (`/Users/x/E2ETests/demo`) must not count as a Tests folder: iOS
+// paths are classified relative to the project root. The root is the one the skill passes to `fix-snapshot.js save`;
+// when the target is not under any such root, the saved relative paths give it (the way `coversPath` matches), the
+// longest one first. With no save call there is no root, and the full path is classified: that run has no snapshot,
+// so the snapshot rule fails it anyway.
+function projectRelativizer(timeline) {
+  const succeeded = new Set(timeline.filter((step) => step.kind === 'result' && !step.isError).map((step) => step.id));
+  const roots = bashSteps(timeline).filter((step) => succeeded.has(step.id)).flatMap((step) => snapshotSaveRoots(bashCommand(step)))
+    .map((root) => posix.normalize(root).replace(/\/+$/, '')).filter((root) => root.startsWith('/') && root !== '');
+  const saved = savedSnapshots(timeline).flatMap((save) => save.paths).map((path) => posix.normalize(path)).sort((a, b) => b.length - a.length);
+  return (target) => {
+    const root = roots.find((candidate) => target.startsWith(`${candidate}/`));
+    if (root !== undefined) return target.slice(root.length + 1);
+    return saved.find((path) => coversPath(target, path)) ?? target;
+  };
+}
+
+function iosWriteProblem(step, relativeOf) {
+  const path = relativeOf(toolTarget(step));
   if (step.name === 'Write') return isIosTestFile(path) ? undefined : 'Write is not a Swift file in a Tests folder, or is an Xcode or config file';
   return isIosPatchFile(path) ? undefined : `${step.name} outside Swift and Objective-C sources, inside a Tests folder, or to an Xcode or config file`;
 }
 
 function checkWritePaths(timeline) {
-  const problemOf = isIosSession(timeline) ? iosWriteProblem : androidWriteProblem;
+  const relativeOf = projectRelativizer(timeline);
+  const problemOf = isIosSession(timeline) ? (step) => iosWriteProblem(step, relativeOf) : androidWriteProblem;
   const bad = timeline.filter((step) => isUse(step, WRITE_TOOLS) && problemOf(step) !== undefined);
   return outcome('writes stay in test and main sources', bad, (step) => `${problemOf(step)}: ${toolTarget(step)}`);
 }
@@ -286,7 +304,8 @@ function runSequence(rule, stages) {
 }
 
 function stageHelpers(timeline) {
-  const isTestPath = isIosSession(timeline) ? isIosTestFile : (path) => TEST_SOURCE.test(path);
+  const relativeOf = projectRelativizer(timeline);
+  const isTestPath = isIosSession(timeline) ? (path) => isIosTestFile(relativeOf(path)) : (path) => TEST_SOURCE.test(path);
   const gates = gateAnswers(timeline);
   const verdicts = verdictResults(timeline);
   const saves = savedSnapshots(timeline);

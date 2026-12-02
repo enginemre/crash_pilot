@@ -322,3 +322,29 @@ test('Android rules are unchanged: a Write outside src/test fails in a Gradle se
   const events = [prompt('x'), ...gate1(), ...saveFresh('s0', 'app/src/main/Foo.kt'), ...writeTest().map((e) => JSON.parse(JSON.stringify(e).replace(TEST_PATH, '/work/app/src/main/Foo.kt'))), ...gradle('b1')];
   assert.ok(failed(run(events)).includes(WRITE_PATHS));
 });
+
+// The tool paths are absolute, so a folder above the project root (here E2ETests) must not count as a Tests folder.
+const underAncestor = (events) => events.map((e) => JSON.parse(JSON.stringify(e).replaceAll('/work/', '/Users/x/E2ETests/demo/').replaceAll("'/work'", "'/Users/x/E2ETests/demo'")));
+
+test('iOS: a project below a folder named ...Tests still accepts the patch Edit and the test Write', () => {
+  assert.deepEqual(failed(run(underAncestor(iosApplyRun()))), []);
+});
+
+test('iOS: a project below a folder named ...Tests still rejects a test Write and a patch Edit outside the right folders', () => {
+  const writeOutside = underAncestor([prompt('x'), ...gate1(), ...saveFresh('s0', 'DemoShop/Foo.swift'), ...iosWrite('/work/DemoShop/Foo.swift'), ...iosRun('i1', 'red', true)]);
+  assert.ok(failed(run(writeOutside)).includes(WRITE_PATHS));
+  const editInTests = underAncestor([prompt('x'), ...iosRedHead(), ...savePatch('s1', IOS_TEST_REL), ...gate2(), ...iosEdit(`/work/${IOS_TEST_REL}`)]);
+  assert.ok(failed(run(editInTests)).includes(WRITE_PATHS));
+});
+
+test('iOS: without a save call the root is unknown, and the full path is classified (the snapshot rule fails that run anyway)', () => {
+  const noSave = [prompt('x'), ...gate1(), ...iosWrite(), ...iosRun('i1', 'red', true)];
+  const report = run(noSave);
+  assert.equal(failed(report).includes(WRITE_PATHS), false);
+  assert.ok(failed(report).includes('every write was snapshotted first'));
+});
+
+test('iOS: a save whose root is spelled differently falls back to the saved relative paths', () => {
+  const events = iosApplyRun().map((e) => JSON.parse(JSON.stringify(e).replaceAll('/work/', '/Users/x/E2ETests/demo/').replaceAll("'/work'", "'.'")));
+  assert.deepEqual(failed(run(events)), []);
+});

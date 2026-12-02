@@ -286,6 +286,11 @@ export function isXcodeVerdictRun(command) {
   return parseSegments(command).some(({ words }) => scriptArguments(words, new Set([XCODE_VERDICT]))?.[0] === 'verdict');
 }
 
+/** The `<root>` argument of every `fix-snapshot.js save <root> ...` call in the command: the project root the skill passes. */
+export function snapshotSaveRoots(command) {
+  return snapshotCalls(command).filter((args) => args[0] === 'save' && args[1] !== undefined).map((args) => args[1]);
+}
+
 const ALLOWED_SCRIPTS = new Set([FIX_SNAPSHOT, 'save-report.js']);
 const WRITING_PROGRAMS = new Set(['tee', 'patch', 'cp', 'mv', 'mkdir', 'rm', 'rmdir', 'touch']);
 const SED_IN_PLACE = /^-[A-Za-z]*i|^--in-place/;
