@@ -680,8 +680,22 @@ test("regression-validator plans iOS tests from discovery's Xcode facts", () => 
   const target = ios.slice(ios.indexOf("- Test target:"), ios.indexOf("2. **Drift.**"));
   for (const gap of ["test target is not a synchronized folder: <testTarget>", "no scheme lists a test target for <appTarget>",
     "scheme not determinable for <testTarget>", "test target not determinable for <appTarget>"]) {
-    const sentence = target.slice(target.indexOf(gap) - 200, target.indexOf(gap) + gap.length);
-    assert.ok(target.includes(gap) && !sentence.includes("`reproducible: false`"), `the gap ${gap} must not set reproducible: false`);
+    const at = target.indexOf(gap);
+    assert.ok(at >= 0, `the iOS procedure must give the gap ${gap}`);
+    const sentence = target.slice(Math.max(0, at - 200), at + gap.length);
+    assert.ok(!sentence.includes("`reproducible: false`"), `the gap ${gap} must not set reproducible: false`);
+  }
+  // No stale copy of the old wording survives anywhere in the file: one iOS section, one step 1, one Android procedure.
+  const count = (needle) => text.split(needle).length - 1;
+  assert.equal(count("### iOS procedure"), 1, "### iOS procedure appears once");
+  assert.equal(count("1. **Target and scheme.**"), 1, "iOS step 1 appears once");
+  assert.equal(count("1. **Module.**"), 1, "the Android procedure appears once");
+  assert.equal(count("2. **Drift.** See \"Drift\" below, with the same git commands."), 1, "the iOS Drift step appears once");
+  for (const gap of ["test target is not a synchronized folder: <testTarget>", "no scheme lists a test target for <appTarget>",
+    "scheme not determinable for <testTarget>", "test target not determinable for <appTarget>"]) {
+    for (const line of text.split("\n").filter((l) => l.includes(gap))) {
+      assert.ok(!line.includes("reproducible: false"), `no line may pair ${gap} with reproducible: false`);
+    }
   }
   assert.ok(target.includes("`reproducible` stays as the crash warrants"), "structure gaps keep reproducible as the crash warrants");
   assert.ok(target.includes("`testTarget` stays named") && target.includes("`testFile` and `testId` are `\"\"`"),
