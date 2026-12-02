@@ -118,7 +118,7 @@ test("the iOS dSYM guardrail stops only unsymbolicated blame, never a symbolicat
   assert.ok(skill.includes("does not map although its type is in-app"), "an unreduced accessor may come back weak-match or not-found");
   assert.ok(!skill.includes("comes back `weak-match` although"), "an unreduced accessor is not always weak-match");
   const template = read("references/rca-template.md");
-  assert.ok(template.includes("Save the report; iOS fix is not available in this version."), "the template Next rule needs the iOS line");
+  assert.ok(template.includes("Save the report; iOS fix is not available for <kind> in this version."), "the template Next rule needs the iOS line");
   assert.ok(template.includes("``Blamed exception (<eventId>): `<subtitle>` ``"), "the template must give the unknown-kind iOS form");
   const redaction = read("docs/reference/redaction-rules.md");
   assert.ok(redaction.includes("anywhere in the text"), "the event resource exemption applies anywhere in the text");
@@ -248,7 +248,7 @@ test("rca skill handles iOS apps, frames and the dSYM stop", () => {
     "Missing dSYM — cannot map to code",
     "DEBUG_INFORMATION_FORMAT = dwarf-with-dsym",
     "crashed thread",
-    "iOS fix is not available in this version",
+    "iOS fix is not available for <kind> in this version",
     "`implicit closure #N (…) in `",
     "`unsafeMutableAddressor`",
     "`CartViewModel.total.getter : Swift.Double` becomes `CartViewModel.total()`",
@@ -364,6 +364,17 @@ test("rca points at fix only after Save, for a found, unblocked, High or Medium 
     assert.ok(text.includes("`found`, no blocker is left, and Confidence is High or Medium"), "the fix pointer needs all three conditions");
   }
   assert.doesNotMatch(skill, /does not exist/, "fix exists in this version");
+  const iosFix = "Save the report; iOS fix is not available for <kind> in this version.";
+  const swiftTrap = "the crash kind is a Swift trap (issue subtitle `SIGTRAP`, `EXC_BREAKPOINT`, `SIGILL` or `EXC_BAD_INSTRUCTION`";
+  for (const [name, text] of [["rca skill", skill], ["rca-template.md", template]]) {
+    assert.ok(text.includes(swiftTrap), `${name}: the iOS fix pointer needs the Swift-trap condition`);
+    assert.ok(text.includes(iosFix), `${name}: other iOS kinds say fix is not available for <kind>`);
+    assert.ok(text.includes("`<kind>` is the subtitle as quoted in the report"), `${name}: <kind> is the quoted subtitle`);
+    assert.ok(!text.includes("iOS fix is not available in this version"), `${name}: the old iOS line is gone`);
+    assert.ok(!text.includes("On iOS the line never mentions fix"), `${name}: iOS no longer never mentions fix`);
+    assert.ok(!text.includes("fix stops on iOS reports"), `${name}: fix handles iOS Swift traps`);
+  }
+  assert.ok(!skill.includes("never on iOS, where"), "the common-mistakes row no longer bans the fix line on iOS");
   assert.ok(template.includes("Next: tell me which module ships CartViewModel (app or feature/cart)."), "a blocker still comes first");
 });
 
@@ -1076,10 +1087,33 @@ test("fix skill takes the platform from the report's Console uri", () => {
   assert.ok(readFixReference("fix-template.md").includes(
     "The mapped file `<file>` is not an app Swift source file; iOS fix supports `.swift` files outside dependency folders only."));
   const discovery = fixSection("## Step 3: Discovery", "## Step 4: Delegate");
-  for (const needle of ["`xcode`", "`testStack.ios`", "-destination", "No iPhone simulator is available (<stderr line>). Nothing written."]) {
+  for (const needle of ["`xcode`", "`testStack.ios`"]) {
     assert.ok(discovery.includes(needle), `fix step 3 must mention ${needle}`);
   }
+  assert.ok(!discovery.includes("ios-destination.js"), "the destination lookup is not in discovery (Ruling 5)");
+  assert.ok(!discovery.includes("No iPhone simulator"), "the simulator stop is not in discovery (Ruling 5)");
   assert.ok(fixSection("## Step 4: Delegate", "## Step 5: Check the plan").includes("Platform"), "the agent gets the platform");
+});
+
+test("fix looks up the iOS destination after the plan checks, only for a reproducible plan (Ruling 5)", () => {
+  const step5 = fixSection("## Step 5: Check the plan", "## Step 6: Not reproducible");
+  for (const needle of [
+    "`ios-destination.js`",
+    "`reproducible: true`",
+    "`-destination` as a separate argument",
+    "``not available (<stderr line>)``",
+    "With `--dry-run` a failed lookup does not stop",
+    "No iPhone simulator is available (<stderr line>). Nothing written.",
+    "before Gate 1",
+  ]) {
+    assert.ok(step5.includes(needle), `fix step 5 must mention ${needle}`);
+  }
+  assert.ok(step5.indexOf("With `reproducible: false`, go to step 6") < step5.indexOf("`ios-destination.js`"), "a not-reproducible plan goes to step 6 before any lookup");
+  assert.ok(step5.indexOf("`testCommand` is set and breaks") < step5.indexOf("`ios-destination.js`"), "the lookup follows the plan checks");
+  assert.ok(step5.indexOf("`ios-destination.js`") < step5.indexOf("Drift, on every plan screen"), "the lookup comes before the drift paragraph");
+  const template = readFixReference("fix-template.md");
+  assert.ok(template.includes("``not available (<stderr line>)`` when the lookup failed in `--dry-run`"), "the Destination row has the dry-run form");
+  assert.ok(readFixSkill().includes("the stdout line of `ios-destination.js` (step 5;"), "the Commands bullet points at step 5");
 });
 
 test("fix skill checks the iOS plan before any write", () => {
@@ -1145,7 +1179,7 @@ test("fix references define the carried iOS texts", () => {
     "`no scheme lists a test target for <appTarget>`",
     "`scheme not determinable for <testTarget>`",
     "`test target not determinable for <appTarget>`",
-    "| Destination | `<destination>`, or from `testing.testCommand` when it sets its own `-destination` |",
+    "| Destination | `<destination>`, or from `testing.testCommand` when it sets its own `-destination`, or ``not available (<stderr line>)`` when the lookup failed in `--dry-run` |",
     "| Gradle verdict (`not-run`, `stale`, `no-tests`, `red` after the patch) |",
     "`build-failed` from `verdict`",
     "The `<testTarget>` test target did not build; the regression test was green",

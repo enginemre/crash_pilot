@@ -141,7 +141,7 @@ Dry run: nothing written, no tests run.
   | --- | --- |
   | Target | `<testTarget>` in `<container>` |
   | Scheme | `<scheme>` |
-  | Destination | `<destination>`, or from `testing.testCommand` when it sets its own `-destination` |
+  | Destination | `<destination>`, or from `testing.testCommand` when it sets its own `-destination`, or ``not available (<stderr line>)`` when the lookup failed in `--dry-run` |
   | Test file | `<testFile>` (new) |
   | Test id | `<testId>` |
   | Framework | <xctest|swift-testing> (<script|inferred>) |
