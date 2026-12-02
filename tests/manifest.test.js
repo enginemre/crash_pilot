@@ -258,6 +258,34 @@ test("crash-investigator references, findings contract and no MCP tools", () => 
   assert.doesNotMatch(text, /mcp__/, "the agent must not name MCP tools");
 });
 
+test("crash-investigator and git-forensics cover iOS", () => {
+  const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+  const agent = investigatorText();
+  for (const needle of [
+    "| Platform |",
+    "`android` or `ios`",
+    "the crashed thread",
+    "`errors`",
+    "`errorType: NON_FATAL`",
+    "\"Choosing the frame to analyze (iOS)\"",
+    "Missing-dSYM guardrail",
+    "`<symbol>` reduction",
+    "A-Z a-z 0-9 . _ $ - < >",
+    "`( ) [ ] : +` and spaces",
+    "earlier frame <reduced symbol> unconfirmed (weak-match)",
+  ]) {
+    assert.ok(agent.includes(needle), `crash-investigator.md must mention ${needle}`);
+  }
+  const forensics = read("references/git-forensics.md");
+  for (const needle of ["MARKETING_VERSION", "CFBundleShortVersionString"]) {
+    assert.ok(forensics.includes(needle), `git-forensics.md must mention ${needle}`);
+  }
+  const rules = read("references/platform-rules.md");
+  const frameChoice = rules.slice(rules.indexOf("### Choosing the frame to analyze (iOS)"), rules.indexOf("### Missing-dSYM guardrail"));
+  assert.ok(!frameChoice.includes("Do this first"), "the frame choice runs after the guardrail");
+  assert.ok(frameChoice.includes("Missing-dSYM guardrail"), "the frame choice must say the guardrail runs first");
+});
+
 test("forensics docs pin the first-seen range and the version-literal line check", () => {
   const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
   const forensics = read("references/git-forensics.md");

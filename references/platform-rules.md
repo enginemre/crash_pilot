@@ -107,7 +107,7 @@ Event shape (YAML text, no `exceptions`, `threads` text form) is in `crashlytics
 
 ### Choosing the frame to analyze (iOS)
 
-Do this first. The Missing-dSYM guardrail below runs on what you choose here.
+The Missing-dSYM guardrail below runs first, on the sampled event; this choice follows it.
 
 - Only `blameFrame` carries `library` and `owner`. `threads` and `errors` frames are text: `at <symbol> (<file>:<line>)`, or a bare `at <symbol>`.
 - `[<BINARY>]` in the issue title and `blameFrame.library` name the app binary. They are evidence for the Evidence row, not a file mapping.
