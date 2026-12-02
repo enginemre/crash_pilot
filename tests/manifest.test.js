@@ -1261,3 +1261,55 @@ test("screens print the issue title verbatim and never fence a screen", () => {
   }
   assert.ok(fix.includes("`[DemoShop] CartViewModel.swift - CartViewModel.applyCoupon(expired:)`"), "fix-template.md gives the synthetic title example");
 });
+
+const readRepo = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+const FRONTMATTER_KEYS = ["type", "doc_kind", "title", "description", "tags"];
+
+function assertReferenceFrontmatter(name, text) {
+  const match = /^---\n([\s\S]*?)\n---\n/.exec(text);
+  assert.ok(match, `${name} starts with frontmatter`);
+  const keys = match[1].split("\n").map((line) => line.split(":")[0]);
+  assert.deepEqual(keys, FRONTMATTER_KEYS, `${name} has exactly the WEG frontmatter keys`);
+  assert.ok(match[1].includes("doc_kind: reference"), `${name} is a reference doc`);
+}
+
+test("xcode-verdict-output.md documents every status and usage line of the script", () => {
+  const doc = readRepo("docs/reference/xcode-verdict-output.md");
+  assertReferenceFrontmatter("xcode-verdict-output.md", doc);
+  const source = readRepo("scripts/lib/xcode-verdict.js");
+  const statuses = new Set([...source.matchAll(/status: ([^,}]+)/g)].flatMap((m) => [...m[1].matchAll(/'([a-z-]+)'/g)].map((s) => s[1])));
+  assert.deepEqual([...statuses].sort(), ["build-failed", "built", "crash-unreadable", "green", "no-tests", "not-run", "red", "unreadable"]);
+  for (const status of statuses) assert.ok(doc.includes(`\`${status}\``), `the doc names status ${status}`);
+  const usages = [...readRepo("scripts/xcode-verdict.js").matchAll(/'(?:usage: | {7})(xcode-verdict\.js [^']+)'/g)].map((m) => m[1]);
+  assert.equal(usages.length, 3);
+  for (const usage of usages) assert.ok(doc.includes(usage), `the doc shows ${usage}`);
+  for (const needle of [".crashpilot/xcresult/<safe-id>/run-<n>.xcresult", "`reproduces`", "`errorCount`", "`firstError`", "crashpilot-xcode-verdict:"]) {
+    assert.ok(doc.includes(needle), `the doc names ${needle}`);
+  }
+});
+
+test("ios-destination-output.md documents the output, pick order and exit codes", () => {
+  const doc = readRepo("docs/reference/ios-destination-output.md");
+  assertReferenceFrontmatter("ios-destination-output.md", doc);
+  const source = readRepo("scripts/ios-destination.js");
+  for (const message of ["no available iPhone simulator", "could not list simulators with xcrun simctl"]) {
+    assert.ok(source.includes(`'${message}'`), `the script still says ${message}`);
+    assert.ok(doc.includes(`\`crashpilot-ios-destination: ${message}\``), `the doc quotes ${message}`);
+  }
+  for (const needle of ["`id=<UDID>`", "| 0 |", "| 1 |", "| 2 |", "booted", "highest", "30 s"]) assert.ok(doc.includes(needle), `the doc names ${needle}`);
+});
+
+test("release-boundary-output.md covers the iOS version literals", () => {
+  const doc = readRepo("docs/reference/release-boundary-output.md");
+  for (const needle of ["MARKETING_VERSION", "CFBundleShortVersionString", "`*.pbxproj`", "`*.xcconfig`", "`*.plist`", "`*project.yml`", "`*Project.swift`", "`Tuist/**`", "previous line"]) {
+    assert.ok(doc.includes(needle), `release-boundary-output.md names ${needle}`);
+  }
+});
+
+test("the reference index and README point at the iOS docs", () => {
+  const index = readRepo("docs/reference/index.md");
+  for (const file of ["xcode-verdict-output.md", "ios-destination-output.md"]) assert.ok(index.includes(`(${file})`), `index links ${file}`);
+  const readme = readRepo("README.md");
+  assert.ok(readme.includes("(docs/reference/crashpilot-config.md"), "README links the config doc");
+  assert.ok(readme.includes("slice 4 done"), "README status says slice 4 is done");
+});
