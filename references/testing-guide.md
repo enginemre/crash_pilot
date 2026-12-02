@@ -213,7 +213,7 @@ How CrashPilot designs and runs a regression test for a mapped Swift crash. "Rul
 | Container | `-workspace '<ws>'` only when a workspace in discovery lists the project in `projects`. A workspace with empty `projects`, or one under `.swiftpm/`, never counts. Otherwise `-project '<proj>'`. |
 | Siblings | 2-3 `.swift` files in the test target's synchronized folder, closest to the mapped type. A test of the same type comes first. Read only; never edit. |
 | Framework | `xctest`: siblings with `import XCTest` and `XCTestCase`. `swift-testing`: `import Testing` and `@Test`. The siblings win over the hint; add the gap `test stack hint differs from the module: <hint> vs <found>` when they differ. |
-| Module import | The siblings' `@testable import <Module>` line, copied verbatim. Never guessed. |
+| Module import | The siblings' `@testable import <Module>` line, copied verbatim. Never guessed. No sibling shows one, or there are no siblings: the plan gives `reproducible: false` with the gap `no sibling test shows the @testable import module for <testTarget>`. |
 
 - A test target that is not a synchronized folder is a classic target: its files are listed in the project file, and a new file would not be compiled. Refuse the plan with "the test target `<testTarget>` is not a synchronized folder, so a new test file would not be compiled". This is a refusal, not "not reproducible".
 - The new file must not exist yet, and its type name must not exist anywhere in the test target.

@@ -645,6 +645,46 @@ test("regression-validator is read-only and pins its plan contract", () => {
     "testing-guide.md Designing for red is the single source of the launched-coroutine rule");
 });
 
+test("regression-validator plans iOS tests from discovery's Xcode facts", () => {
+  const text = readFileSync(new URL("regression-validator.md", agentsDir), "utf8");
+  const ios = text.slice(text.indexOf("### iOS procedure"), text.indexOf("### Drift"));
+  assert.ok(ios.length > 0 && text.includes("### iOS procedure"), "the agent needs an iOS procedure");
+  for (const needle of [
+    "`xcode`", "`testStack.ios`", "`synchronizedFolders`", "`testables`", "`containerKind`", "`testId`", "`swift-trap`",
+    "`@testable import`", "`.swiftpm`", "named like the app target",
+    "test target is not a synchronized folder: <testTarget>",
+    "no scheme lists a test target for <appTarget>",
+    "test file would fall in another target's folder: <path>",
+    "no sibling test shows the @testable import module for <testTarget>",
+  ]) {
+    assert.ok(ios.includes(needle), `the iOS procedure must mention ${needle}`);
+  }
+  assert.ok(text.includes("| `Platform` |"), "the Inputs table needs a Platform row");
+  assert.ok(text.includes("`appTarget`") && text.includes("`testClass`") && text.includes("`style.framework`"));
+  assert.ok(text.includes('`xctest` or `swift-testing`'), "style.framework allows both iOS frameworks");
+  // Both platforms keep every key: an Android plan shows the iOS keys empty, an iOS plan the Android keys.
+  for (const key of ["platform:", "container:", "containerKind:", "scheme:", "testTarget:", "testId:", "appTarget:"]) {
+    assert.match(text, new RegExp(`^${key}`, "m"), `output block must show the ${key} key`);
+  }
+  // Only a Swift trap gives swift-trap; an Objective-C exception is not reproducible in this version.
+  assert.ok(ios.includes("Objective-C exception") && ios.includes("`expectedFailure: \"swift-trap\"`"));
+  // iOS widens the mapped-path and pathspec charset to `+` and space; everything else stays forbidden.
+  assert.ok(text.includes("`A-Z a-z 0-9 . _ - / + and space`"), "rule 4 widens the iOS charset");
+  assert.ok(text.includes("never `'`, `$`, a backtick or a `..` segment"), "the forbidden characters stay forbidden");
+  assert.ok(text.includes("a Swift string literal"), "crash text in a Swift test file goes only inside a string literal");
+  assert.ok(text.includes("```crashpilot-test-file\nimport XCTest"), "the iOS example shows a Swift test file");
+  assert.ok(text.includes("iOS <os>"), "iOS devices read `<device>, iOS <os>, ...`");
+  // The Android procedure keeps its meaning.
+  assert.ok(text.includes("mapped file is not in a main source set: <file>"));
+  // Ruling 29: a failed git show in Drift step 5 is not a clean drift check.
+  const drift = text.slice(text.indexOf("### Drift"), text.indexOf("### Test file"));
+  assert.ok(drift.includes("a failed `git show` sets `changed: null`"), "a failed git show must null changed");
+  assert.ok(!drift.includes("keeps its step 4 value"), "changed is no longer left at its step 4 value");
+  const guide = readFixReference("testing-guide.md");
+  assert.ok(guide.slice(guide.indexOf("\n## iOS\n")).includes("no sibling test shows the @testable import module for <testTarget>"),
+    "testing-guide.md iOS test stack names the missing-import outcome");
+});
+
 const FIX_SCRIPTS = ["discovery", "fix-snapshot", "test-verdict"];
 const readFixSkill = () => readFileSync(new URL("fix/SKILL.md", skillsDir), "utf8");
 const fixBody = () => {
