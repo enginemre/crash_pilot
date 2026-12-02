@@ -94,7 +94,9 @@ A key is also sensitive when its last token is `token` (`fcmToken`, `pushToken`,
 
 ## Identifier keys
 
-`installationUuid`, `sessionId` and `firebaseInstallationId`. Matching uses the same tokenisation, so `session_id` also matches.
+`installationUuid`, `sessionId`, `crashlyticsSessionId` and `firebaseInstallationId`. Matching uses the same tokenisation, so `session_id` and `crashlytics_session_id` also match.
+
+The session ID also appears inside event resource names, as `events/<sessionId>_<eventId>` in an event's `name` and an issue's `sampleEvent`. Those names are not masked: `crashlytics_batch_get_events` takes them exactly as the issue returned them.
 
 ## Key rules in text
 

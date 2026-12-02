@@ -140,7 +140,7 @@ const ANYWHERE_NAMES = ['password', 'passwd', 'secret', 'private_key'].map((name
 const WHOLE_KEY_NAMES = ['address'];
 const MEMORY_ADDRESS = /^['"]?(?:0x[0-9a-f]+|\d+)['"]?$/i;
 
-export const IDENTIFIER_KEYS = ['installationUuid', 'sessionId', 'firebaseInstallationId'];
+export const IDENTIFIER_KEYS = ['installationUuid', 'sessionId', 'crashlyticsSessionId', 'firebaseInstallationId'];
 
 export function tokenizeKey(key) {
   return key

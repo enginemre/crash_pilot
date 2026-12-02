@@ -192,6 +192,23 @@ test('redacts a user.id whose value is itself a block scalar', () => {
   assert.ok(text.includes('    screen: checkout'));
 });
 
+test('masks the iOS crashlyticsSessionId, inline and as a block scalar, and keeps the event resource name', () => {
+  // Shape seen in a real iOS list_events result (2026-12-02); values are synthetic.
+  const input = [
+    '- name: |',
+    '    projects/123456789012/apps/1:123456789012:ios:0a1b2c3d4e5f6a7b/events/c0ffee00c0ffee00c0ffee00c0ffee00_2292000000000000001',
+    '  crashlyticsSessionId: |',
+    '    c0ffee00c0ffee00c0ffee00c0ffee00',
+    '  crashlytics_session_id: c0ffee00c0ffee00c0ffee00c0ffee11',
+    '',
+  ].join('\n');
+  const { text } = redactText(input);
+  assert.match(text, /crashlyticsSessionId: \|\n {4}\[REDACTED\]\n/);
+  assert.ok(text.includes('crashlytics_session_id: [REDACTED]'));
+  // batch_get_events needs the name as the issue wrote it; privacy.md lists this residual risk.
+  assert.ok(text.includes('events/c0ffee00c0ffee00c0ffee00c0ffee00_2292000000000000001'));
+});
+
 test('redacts the firebase-tools formatted event fixture', () => {
   // Generated once with firebase-tools 15.36.0 toText() and js-yaml 4.3.2 from a synthetic event.
   const fixture = readFileSync(new URL('./fixtures/redaction/firebase-tools-event.yaml.txt', import.meta.url), 'utf8');
