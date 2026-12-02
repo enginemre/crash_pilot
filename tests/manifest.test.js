@@ -676,6 +676,18 @@ test("regression-validator plans iOS tests from discovery's Xcode facts", () => 
   assert.ok(text.includes("iOS <os>"), "iOS devices read `<device>, iOS <os>, ...`");
   // The Android procedure keeps its meaning.
   assert.ok(text.includes("mapped file is not in a main source set: <file>"));
+  // Project-structure problems are plan refusals, not "not reproducible": the skill sends every `reproducible: false` to its RCA-only step.
+  const target = ios.slice(ios.indexOf("- Test target:"), ios.indexOf("2. **Drift.**"));
+  for (const gap of ["test target is not a synchronized folder: <testTarget>", "no scheme lists a test target for <appTarget>",
+    "scheme not determinable for <testTarget>", "test target not determinable for <appTarget>"]) {
+    const sentence = target.slice(target.indexOf(gap) - 200, target.indexOf(gap) + gap.length);
+    assert.ok(target.includes(gap) && !sentence.includes("`reproducible: false`"), `the gap ${gap} must not set reproducible: false`);
+  }
+  assert.ok(target.includes("`reproducible` stays as the crash warrants"), "structure gaps keep reproducible as the crash warrants");
+  assert.ok(target.includes("`testTarget` stays named") && target.includes("`testFile` and `testId` are `\"\"`"),
+    "a classic test target keeps testTarget named and empties testFile and testId");
+  assert.ok(target.includes("the skill refuses the plan when `testFile` is `\"\"`"), "the skill checks testFile for the classic refusal");
+  assert.ok(target.includes("`scheme` is `\"\"`") && target.includes("`testTarget` is `\"\"`"), "unresolved scheme or test target is emptied");
   // Ruling 29: a failed git show in Drift step 5 is not a clean drift check.
   const drift = text.slice(text.indexOf("### Drift"), text.indexOf("### Test file"));
   assert.ok(drift.includes("a failed `git show` sets `changed: null`"), "a failed git show must null changed");
