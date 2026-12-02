@@ -94,6 +94,7 @@ test("the iOS dSYM guardrail stops only unsymbolicated blame, never a symbolicat
     "`at main (AppDelegate.swift)`",
     "`objc_msgSend`",
     "No signature fires and no candidate maps: not a stop",
+    "Also never a stop on its own (signature 3 still applies)",
   ]) {
     assert.ok(guardrail.includes(needle), `the Missing-dSYM guardrail must say: ${needle}`);
   }
@@ -112,6 +113,7 @@ test("the iOS dSYM guardrail stops only unsymbolicated blame, never a symbolicat
   const iosStep4 = skill.slice(skill.indexOf("**iOS.** On the sampled event"), skill.indexOf("**iOS.** On the sampled event") + 1200);
   assert.ok(iosStep4.includes("signature 2 on the `blameFrame` and the crashed thread text"), "step 4 must say where signature 2 looks");
   assert.ok(iosStep4.includes("`at main (AppDelegate.swift)`"), "step 4 must say a file without a line is not a stop");
+  assert.ok(iosStep4.includes("is not a stop unless signature 3 fires"), "a symbolicated blameFrame never cancels signature 3");
   assert.ok(!skill.includes("`blameFrame` with no line"), "the Common-mistakes row must not keep the old signature 1");
   assert.ok(skill.includes("does not map although its type is in-app"), "an unreduced accessor may come back weak-match or not-found");
   assert.ok(!skill.includes("comes back `weak-match` although"), "an unreduced accessor is not always weak-match");
