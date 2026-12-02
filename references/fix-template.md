@@ -241,11 +241,15 @@ The second line depends on the cause:
 | A verdict (`not-run`, `stale`, `no-tests`, `red` after the patch) | Verdict: `<status>` \| tests <n>, failures <n>, errors <n>, skipped <n> |
 | Bash timeout, test run | Verdict: none (the test command timed out after 10 minutes) |
 | `test-verdict.js` exit 1 | Verdict: none (<its stderr line>) |
+| iOS verdict (`not-run`, `no-tests`, `build-failed`, `crash-unreadable`, `red` after the patch) | Verdict: `<status>` |
+| Build `unreadable` (iOS) | Verdict: none (the build result could not be read) |
+| Bash timeout, build step (iOS) | Verdict: none (the build timed out after 10 minutes) |
+| `xcode-verdict.js` exit non-zero | Verdict: none (<its stderr line>) |
 | Suite failed | Suite: `<module>:<testTask>` failed; regression test green |
 | Suite timed out | Suite: `<module>:<testTask>` timed out after 10 minutes; regression test green |
 | Gradle denied, Edit denied or failed, patch-file snapshot refused, `mark` refused | Verdict: none (<reason>) |
 
-The line is `<Runner>: <line>`, with `<Runner>` `Gradle` or `xcodebuild`. For iOS the decisive line is the verdict's first `failureMessages` entry, or `build-result`'s `firstError` after a build failure.
+The line is `<Runner>: <line>`, with `<Runner>` `Gradle` or `xcodebuild`. For iOS, `xcode-verdict.js` gives no test counts, so the iOS rows print the status alone. The decisive line is `build-result`'s `firstError` after a build failure, else the verdict's first `failureMessages` entry, or "no output line" when the status has neither (`build-failed` from `verdict`, `crash-unreadable`, `not-run`, `no-tests`, an unreadable build, a timeout).
 
 For a suite failure, the `<Runner>:` line names the failing classes (Gradle) or tests (xcodebuild).
 

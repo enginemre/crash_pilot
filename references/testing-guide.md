@@ -244,12 +244,12 @@ The plan holds two commands, built from the same parts. Show them exactly as the
 - `config.testing.testCommand` is set: it is the base, verbatim. It is repo-controlled; Gate 1 shows it verbatim. It must start with `xcodebuild `. It must not contain an action word (`build`, `build-for-testing`, `test`, `test-without-building`, `clean`, `archive`, `analyze`), `-only-testing` or `-resultBundlePath`: fix adds those itself. Otherwise refuse the plan: "testing.testCommand is not an xcodebuild command", or "testing.testCommand sets <flag>, which fix adds itself" (`<flag>` is `-only-testing`, `-resultBundlePath` or the action word).
 - Otherwise: `xcodebuild <container> -scheme '<scheme>'`.
 
-Destination: append `-destination '<id=UDID>'`, with the value that `ios-destination.js` prints, unless `<base>` already has `-destination`. When `ios-destination.js` exits non-zero, refuse the plan with its stderr line.
+Destination is part of `<base>`: append ` -destination '<id=UDID>'`, with the value that `ios-destination.js` prints, unless `<base>` already has a `-destination` as a separate argument (a whitespace-separated word equal to `-destination`; a longer word or text inside a quoted value does not count). A `testCommand` that sets one is used as it is, and `ios-destination.js` is not called. When `ios-destination.js` is needed and exits non-zero, refuse the plan with its stderr line.
 
 | Step | Command |
 | --- | --- |
-| Build | `<base> build-for-testing -destination '<dest>' -quiet -resultBundlePath '<bundle>'` |
-| Test | `<base> test-without-building -destination '<dest>' -quiet '-only-testing:<testTarget>/<testId>' -resultBundlePath '<bundle>'` |
+| Build | `<base> build-for-testing -quiet -resultBundlePath '<bundle>'` |
+| Test | `<base> test-without-building -quiet '-only-testing:<testTarget>/<testId>' -resultBundlePath '<bundle>'` |
 | Suite | The test form with `'-only-testing:<testTarget>'` in place of the test id |
 
 - `<testId>` is `<TypeName>/<funcName>()` (`Suite/name()`): `CartParserExpiredCouponTests/testParseExpiredCoupon()`.

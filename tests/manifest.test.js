@@ -914,3 +914,26 @@ test("README says fix asks permission for each write and run", () => {
   const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
   assert.ok(readme.includes("Claude Code asks you to approve each test write, patch edit and Gradle run"));
 });
+
+test("iOS destination is part of <base>, so a testCommand that sets one is not given a second", () => {
+  const guide = readFixReference("testing-guide.md");
+  const ios = guide.slice(guide.indexOf("\n## iOS\n"));
+  assert.ok(!ios.includes("-destination '<dest>'"), "the Build and Test forms must not add a second -destination");
+  assert.ok(ios.includes("as a separate argument"), "-destination is detected as a separate argument, not a substring");
+  assert.ok(ios.includes("`<base> build-for-testing -quiet -resultBundlePath '<bundle>'`"));
+  assert.ok(ios.includes("`<base> test-without-building -quiet '-only-testing:<testTarget>/<testId>' -resultBundlePath '<bundle>'`"));
+});
+
+test("fix template defines the iOS failure screen's second line for every iOS cause", () => {
+  const template = readFixReference("fix-template.md");
+  const table = template.slice(template.indexOf("The second line depends on the cause:"), template.indexOf("The line is `<Runner>: <line>`"));
+  for (const needle of [
+    "| iOS verdict (`not-run`, `no-tests`, `build-failed`, `crash-unreadable`, `red` after the patch) | Verdict: `<status>` |",
+    "| Build `unreadable` (iOS) | Verdict: none (the build result could not be read) |",
+    "| Bash timeout, build step (iOS) | Verdict: none (the build timed out after 10 minutes) |",
+    "| `xcode-verdict.js` exit non-zero | Verdict: none (<its stderr line>) |",
+  ]) {
+    assert.ok(table.includes(needle), `the second-line table must hold ${needle}`);
+  }
+  assert.ok(template.includes('or "no output line" when'), "the iOS decisive line falls back to \"no output line\"");
+});
