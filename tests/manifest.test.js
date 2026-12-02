@@ -182,6 +182,34 @@ test("rca skill body runs each script in the pre-approved form and pins its key 
   }
 });
 
+test("rca skill handles iOS apps, frames and the dSYM stop", () => {
+  const text = readRcaSkill();
+  const body = text.slice(text.indexOf("\n---\n", 4) + 5);
+  assert.ok(parseFrontmatter(text).description.includes("Android or iOS"), "the description must cover iOS");
+  assert.ok(!body.includes("iOS RCA is not available"), "the iOS stop must be gone");
+  for (const needle of [
+    "1:<digits>:ios:<hex>",
+    "apps.ios",
+    "/app/<appId>/",
+    "platform-rules.md` iOS",
+    "Choosing the frame to analyze (iOS)",
+    "Missing-dSYM guardrail",
+    "`Type.method()`",
+    "at most 3 candidates",
+    "Missing dSYM — cannot map to code",
+    "DEBUG_INFORMATION_FORMAT = dwarf-with-dsym",
+    "crashed thread",
+    "iOS fix is not available in this version",
+    "<n> values masked",
+    "Usage: /crashpilot:rca <issue-id or Console URL> [--app <appId>] | --fixture <name>",
+  ]) {
+    assert.ok(body.includes(needle), `rca skill must mention ${needle}`);
+  }
+  const leaveOut = body.split("\n").find((line) => line.includes("Leave out `user`"));
+  assert.ok(leaveOut?.includes("`crashlyticsSessionId`"), "step 7 must leave out crashlyticsSessionId");
+  assert.ok(text.split("\n").length < 500, "keep the rca skill under 500 lines");
+});
+
 test("Crashlytics reference documents the event tools the rca skill uses", () => {
   const text = readFileSync(new URL("../references/crashlytics-mcp.md", import.meta.url), "utf8");
   assert.match(text, /^## Event tools$/m);
