@@ -112,30 +112,32 @@ The Missing-dSYM guardrail below runs first, on the sampled event; this choice f
 - Only `blameFrame` carries `library` and `owner`. `threads` and `errors` frames are text: `at <symbol> (<file>:<line>)`, or a bare `at <symbol>`.
 - `[<BINARY>]` in the issue title and `blameFrame.library` name the app binary. They are evidence for the Evidence row, not a file mapping.
 - Candidate 1 is `blameFrame`, when `owner: DEVELOPER`, it has `file` and `line`, and `file` is not `<compiler-generated>`.
-- Then walk the crashed thread from the top (`Thread:  (crashed)` in `threads`; for `errorType: NON_FATAL`, the `errors` text). Skip:
-  - frames with no `(<file>:<line>)`, and `<compiler-generated>` frames (the line after it is a bogus big number);
-  - `Swift runtime failure:` frames;
+- Then walk the crashed thread from the top (`Thread:  (crashed)` in `threads`; for `errorType: NON_FATAL`, the `errors` text). Skip frames with no `(<file>:<line>)`, `<compiler-generated>` frames (the line after it is a bogus big number), and frames whose symbol starts with:
+  - `Swift runtime failure:`;
   - Swift stdlib and runtime: `_assertionFailure`, `swift_`, `libswift`;
+  - compiler glue: `thunk for`, `partial apply for`, `protocol witness for`;
   - throw machinery: `__exceptionPreprocess`, `objc_exception_throw`, `-[NSObject(NSObject) doesNotRecognizeSelector:]`, `___forwarding___`, `_CF_forwarding_prep_0`;
   - system symbols: `-[UI…`, `CF…`, `_dispatch_…`, `UIApplicationMain`.
-- Skip a thread frame identical to the `blameFrame` already tried. The remaining frames are candidates, in order.
+- Skip a thread frame identical to a tried `blameFrame` (nothing is skipped when `blameFrame` was not a candidate). The remaining frames are candidates, in order.
 - A candidate is in-app only when `locate-frame.js` maps it (`found` or `ambiguous`). The locator skips `Pods`, `Carthage`, `SourcePackages`, `.build`, `DerivedData` and `build`, so a dependency frame that has a file (`ObserveOn.swift:198`) comes back `not-found`.
 - At most 3 `locate-frame.js` calls in total, `blameFrame` included. The first `found` or `ambiguous` is the chosen frame.
 - `weak-match` is never chosen: keep walking, and record its paths as "unconfirmed" in the Evidence.
-- No candidate maps (locate status `not-in-app`): the result is "no in-app frame maps to a local file; root cause not locatable from this trace". A frame may be named by its symbol only, marked unmapped, never with a `file:line`. Do not pick a library line as the fix site.
+- No candidate maps: the locate status is the last status a `locate-frame.js` call returned (`not-found`, `weak-match` or `not-in-app`), or `not-in-app` when no call ran. The result is "no in-app frame maps to a local file; root cause not locatable from this trace". A frame may be named by its symbol only, marked unmapped, never with a `file:line`. Do not pick a library line as the fix site.
 - Frames after `... frames omitted ...` do not exist. Do not infer them.
 
 ### Missing-dSYM guardrail
 
-Check it before any frame is chosen: signature 1 on the `blameFrame`, signatures 2 and 3 on the crashed thread text. A frame mapped later never cancels a stop that signature 1 or 3 raised. Stop signatures:
+Check it before any frame is chosen: signature 1 on the `blameFrame`, signature 2 on the `blameFrame` and the crashed thread text, signature 3 on the crashed thread text. A frame mapped later never cancels a stop that a signature raised. Stop signatures:
 
 | Signature | Example |
 | --- | --- |
-| 1. `blameFrame` with `owner: DEVELOPER` and no `file` or no `line` | `blamed: true`, `line` missing |
-| 2. A crashed thread with no frame that has a `(<file>:<line>)` outside `<compiler-generated>` | every frame is bare or `<compiler-generated>` |
+| 1. `blameFrame` with `owner: DEVELOPER` and no `file`, or with a raw-address (`0x` + hex) or `<redacted>` symbol | `owner: DEVELOPER`, `file` missing; `symbol: 0x000000010a3b4c5d` |
+| 2. No `blameFrame`, or an unsymbolicated one (no symbol, a raw-address or `<redacted>` symbol, or `owner: DEVELOPER` with no `file`), and a crashed thread with no frame that has a `(<file>:<line>)` outside `<compiler-generated>`. Never when the `blameFrame` has a `file` | no `blameFrame`, and every frame is bare or `<compiler-generated>` |
 | 3. A crashed-thread frame whose symbol is a raw address (`0x` + hex) or `<redacted>`, or a bare `at` with nothing after it, above the first frame that has a `(<file>:<line>)` whose file is not `<compiler-generated>` (anywhere in the thread when no such frame exists). It is an unsymbolicated app frame, decided from the thread text before any `locate-frame.js` call | `at 0x000000010a3b4c5d`, `at <redacted>`, `at` |
 
-Never a stop on its own: `<compiler-generated>` frames, `thunk for`, `partial apply for`, `protocol witness for`, `closure #N in …` without a file. They are compiler glue; keep walking.
+Never a stop on its own: `<compiler-generated>` frames, `thunk for`, `partial apply for`, `protocol witness for`, `closure #N in …` without a file. They are compiler glue; keep walking. Also never a stop: a `blameFrame` with a `file` and no `line`, such as `at main (AppDelegate.swift)` (symbolicated; it is only not candidate 1); a named system `blameFrame` with no `file`; a crashed thread with no `(<file>:<line>)` frame under a symbolicated `blameFrame` (`EXC_BAD_ACCESS` in `objc_msgSend`, an NSException raised inside UIKit, an app frame past the frame cut).
+
+No signature fires and no candidate maps: not a stop. The "no in-app frame maps to a local file" result in the frame choice applies, with Confidence Low, and the run goes on (rca step 7), as on Android when no in-app frame exists.
 
 When a signature fires:
 

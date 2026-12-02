@@ -317,6 +317,8 @@ test('event ids are not card numbers, in eventId values and event resource names
     `- name: projects/123456789012/apps/1:123456789012:ios:0a1b2c3d4e5f6a7b/events/c0ffee00c0ffee00c0ffee00c0ffee00_${id}`,
     `sampleEvent: projects/123456789012/apps/1:123456789012:android:0a1b2c3d4e5f6a7b/events/67A3B2C1000000011B2C3D4E5F607182_${id}`,
     `  name: |\n    projects/1/apps/x/events/abc_${id}\n[event:${id}]\n`,
+    // The resource-name exemption applies anywhere in the text, a breadcrumb URL included.
+    `breadcrumb: GET https://api.example.com/events/abc_${id} 200`,
   ];
   for (const sample of kept) assert.equal(redactText(sample).text, sample, sample);
   assert.equal(redactValue({ eventId: id }).value.eventId, id);

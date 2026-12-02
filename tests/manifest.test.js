@@ -82,6 +82,53 @@ test("platform rules reference has Android and iOS rules", () => {
   }
 });
 
+test("the iOS dSYM guardrail stops only unsymbolicated blame, never a symbolicated system crash", () => {
+  const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+  const rules = read("references/platform-rules.md");
+  const guardrail = rules.slice(rules.indexOf("### Missing-dSYM guardrail"), rules.indexOf("### Frame naming (Swift and Objective-C)"));
+  for (const needle of [
+    "signature 1 on the `blameFrame`, signature 2 on the `blameFrame` and the crashed thread text, signature 3 on the crashed thread text",
+    "`blameFrame` with `owner: DEVELOPER` and no `file`, or with a raw-address (`0x` + hex) or `<redacted>` symbol",
+    "No `blameFrame`, or an unsymbolicated one (no symbol, a raw-address or `<redacted>` symbol, or `owner: DEVELOPER` with no `file`)",
+    "Never when the `blameFrame` has a `file`",
+    "`at main (AppDelegate.swift)`",
+    "`objc_msgSend`",
+    "No signature fires and no candidate maps: not a stop",
+  ]) {
+    assert.ok(guardrail.includes(needle), `the Missing-dSYM guardrail must say: ${needle}`);
+  }
+  assert.ok(!guardrail.includes("no `file` or no `line`"), "a DEVELOPER blameFrame with a file and no line is symbolicated, not a stop");
+  const frameChoice = rules.slice(rules.indexOf("### Choosing the frame to analyze (iOS)"), rules.indexOf("### Missing-dSYM guardrail"));
+  for (const needle of [
+    "whose symbol starts with",
+    "`thunk for`, `partial apply for`, `protocol witness for`",
+    "identical to a tried `blameFrame`",
+    "the last status a `locate-frame.js` call returned (`not-found`, `weak-match` or `not-in-app`), or `not-in-app` when no call ran",
+  ]) {
+    assert.ok(frameChoice.includes(needle), `the iOS frame choice must say: ${needle}`);
+  }
+  assert.ok(!frameChoice.includes("(locate status `not-in-app`)"), "the no-candidate status is the last locate result");
+  const skill = readRcaSkill();
+  const iosStep4 = skill.slice(skill.indexOf("**iOS.** On the sampled event"), skill.indexOf("**iOS.** On the sampled event") + 1200);
+  assert.ok(iosStep4.includes("signature 2 on the `blameFrame` and the crashed thread text"), "step 4 must say where signature 2 looks");
+  assert.ok(iosStep4.includes("`at main (AppDelegate.swift)`"), "step 4 must say a file without a line is not a stop");
+  assert.ok(!skill.includes("`blameFrame` with no line"), "the Common-mistakes row must not keep the old signature 1");
+  assert.ok(skill.includes("does not map although its type is in-app"), "an unreduced accessor may come back weak-match or not-found");
+  assert.ok(!skill.includes("comes back `weak-match` although"), "an unreduced accessor is not always weak-match");
+  const template = read("references/rca-template.md");
+  assert.ok(template.includes("Save the report; iOS fix is not available in this version."), "the template Next rule needs the iOS line");
+  assert.ok(template.includes("``Blamed exception (<eventId>): `<subtitle>` ``"), "the template must give the unknown-kind iOS form");
+  const redaction = read("docs/reference/redaction-rules.md");
+  assert.ok(redaction.includes("anywhere in the text"), "the event resource exemption applies anywhere in the text");
+  assert.ok(redaction.includes("Any other card match is still masked"));
+  assert.ok(!redaction.includes("Any other digit run is still masked"));
+  const readme = read("README.md");
+  for (const needle of ["`apps.ios`", "Android and iOS root-cause analysis"]) {
+    assert.ok(readme.includes(needle), `README must mention ${needle}`);
+  }
+  assert.ok(!readme.includes("slice 3: Android RCA and fix"), "README status must not name slice 3");
+});
+
 test("hooks register the spill guard before the redaction hook", () => {
   const { hooks } = readJson("hooks/hooks.json");
   const [guard] = hooks.PreToolUse;
