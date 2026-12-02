@@ -6,7 +6,8 @@ The `fix` skill prints its screens and asks its questions with this template. Th
 
 - No narration. Print a screen, ask its question, or end. A screen is at most about 40 lines plus code blocks.
 - When the agent runs in the background, print one line only: `Designing the regression test…`.
-- Literal, never translated or reworded: every option label, the background line and the dry-run patch label. The transcript checks match the option labels.
+- Literal, never translated or reworded: every option label, the background line, the dry-run patch label, and the `<issue title>` and `<subtitle>` of a screen's first line. The transcript checks match the option labels. `<issue title>` is the issue `title` verbatim, its leading `[<LIBRARY>]` part and letter case included: `[DemoShop] CartViewModel.swift - CartViewModel.applyCoupon(expired:)`, never `DemoShop CartViewModel.swift - …`.
+- The fence around a screen in this template is not part of the screen: print the screen as plain text, and fence only the code and diff blocks inside it. Never fence one screen line or the whole screen.
 - Translated into the user's conversation language: every question sentence, the dirty-target sentence, the failure reasons, the evidence lines, the end lines and the screen labels. This template gives them in English. Keep their meaning and their placeholders.
 - Values in backticks are literal in every language: paths, classes, commands, exception types. Show the test command exactly as it will run.
 - Patch text (a `diff` block) appears only on the dry-run screen, the Gate 2 screen and the result screen. The Gate 1 screen, the RCA-only screen and the failure screen carry none.

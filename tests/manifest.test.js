@@ -1242,3 +1242,22 @@ test("final review fixes: guide, template, skill, agent and docs agree on iOS de
   const snapshot = readFileSync(new URL("../docs/reference/fix-snapshot-output.md", import.meta.url), "utf8");
   assert.ok(snapshot.includes("right after each patch edit that changed its file") && !snapshot.includes("applies the patch edits"), "the snapshot doc follows Ruling 28");
 });
+
+test("screens print the issue title verbatim and never fence a screen", () => {
+  const rulesOf = (text) => {
+    const start = text.indexOf("## Rules");
+    return text.slice(start, text.indexOf("\n## ", start + 1));
+  };
+  const fix = rulesOf(readFileSync(new URL("../references/fix-template.md", import.meta.url), "utf8"));
+  const rca = rulesOf(readFileSync(new URL("../references/rca-template.md", import.meta.url), "utf8"));
+  const literal = fix.split("\n").find((line) => line.startsWith("- Literal, never translated or reworded:"));
+  assert.ok(literal, "fix-template.md keeps its literal bullet");
+  for (const needle of ["`<issue title>`", "`<subtitle>`"]) assert.ok(literal.includes(needle), `the literal bullet names ${needle}`);
+  const title = "`<issue title>` is the issue `title` verbatim, its leading `[<LIBRARY>]` part and letter case included";
+  const fence = "The fence around a screen in this template is not part of the screen: print the screen as plain text, and fence only the code and diff blocks inside it. Never fence one screen line or the whole screen.";
+  for (const [name, rules] of [["fix-template.md", fix], ["rca-template.md", rca]]) {
+    assert.ok(rules.includes(title), `${name} pins the title`);
+    assert.ok(rules.includes(fence), `${name} has the fence rule`);
+  }
+  assert.ok(fix.includes("`[DemoShop] CartViewModel.swift - CartViewModel.applyCoupon(expired:)`"), "fix-template.md gives the synthetic title example");
+});
