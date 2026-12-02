@@ -3,12 +3,13 @@ import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { CrashpilotError } from './lib/crashpilot-dir.js';
-import { UsageError, nextBundlePath, readVerdict } from './lib/xcode-verdict.js';
+import { UsageError, nextBundlePath, readBuildResult, readVerdict } from './lib/xcode-verdict.js';
 
 const PREFIX = 'crashpilot-xcode-verdict:';
 const USAGE = [
   'usage: xcode-verdict.js next-bundle <root> --issue=<id>',
-  '       xcode-verdict.js verdict <root> --bundle=<relpath> --test-id=<Type/name()> [--expect=swift-trap|objc-exception:<Name>] [--crash-file=<basename> --crash-line=<n>] [--allow-test-stack-exception]',
+  '       xcode-verdict.js build-result <root> --bundle=<relpath>',
+  '       xcode-verdict.js verdict <root> --bundle=<relpath> --test-id=<Type/name()> [--expect=swift-trap|objc-exception:<Name>] [--crash-file=<basename> [--crash-line=<n>]] [--crash-symbol=<symbol>] [--allow-test-stack-exception]',
 ].join('\n');
 const OPTIONS = {
   issue: { type: 'string' },
@@ -17,6 +18,7 @@ const OPTIONS = {
   expect: { type: 'string' },
   'crash-file': { type: 'string' },
   'crash-line': { type: 'string' },
+  'crash-symbol': { type: 'string' },
   'allow-test-stack-exception': { type: 'boolean' },
 };
 
@@ -34,28 +36,40 @@ function crashLineOf(text) {
   return Number(text);
 }
 
-function run(args, stdout) {
-  const { values, positionals } = parse(args);
-  const [command, rootArg, ...extra] = positionals;
-  if (rootArg === undefined || extra.length > 0) throw new UsageError(`expected a command and a root; ${USAGE}`);
-  const root = resolve(rootArg);
-  if (command === 'next-bundle') {
-    if (values.issue === undefined) throw new UsageError(`--issue is required; ${USAGE}`);
-    stdout.write(`${nextBundlePath(root, values.issue)}\n`);
-    return;
-  }
-  if (command !== 'verdict') throw new UsageError(USAGE);
+const printJson = (stdout, value) => stdout.write(`${JSON.stringify(value, null, 2)}\n`);
+
+function runNextBundle(root, values, stdout) {
+  if (values.issue === undefined) throw new UsageError(`--issue is required; ${USAGE}`);
+  stdout.write(`${nextBundlePath(root, values.issue)}\n`);
+}
+
+function runBuildResult(root, values, stdout) {
+  if (values.bundle === undefined) throw new UsageError(`--bundle is required; ${USAGE}`);
+  printJson(stdout, readBuildResult({ root, bundle: values.bundle }));
+}
+
+function runVerdict(root, values, stdout) {
   if (values.bundle === undefined || values['test-id'] === undefined) throw new UsageError(`--bundle and --test-id are required; ${USAGE}`);
-  const verdict = readVerdict({
+  printJson(stdout, readVerdict({
     root,
     bundle: values.bundle,
     testId: values['test-id'],
     expect: values.expect,
     crashFile: values['crash-file'],
     crashLine: crashLineOf(values['crash-line']),
+    crashSymbol: values['crash-symbol'],
     allowTestStackException: values['allow-test-stack-exception'] === true,
-  });
-  stdout.write(`${JSON.stringify(verdict, null, 2)}\n`);
+  }));
+}
+
+const COMMANDS = { 'next-bundle': runNextBundle, 'build-result': runBuildResult, verdict: runVerdict };
+
+function run(args, stdout) {
+  const { values, positionals } = parse(args);
+  const [command, rootArg, ...extra] = positionals;
+  if (rootArg === undefined || extra.length > 0) throw new UsageError(`expected a command and a root; ${USAGE}`);
+  if (!Object.hasOwn(COMMANDS, command)) throw new UsageError(USAGE);
+  COMMANDS[command](resolve(rootArg), values, stdout);
 }
 
 /** CLI entry; the streams are injectable for tests. Messages are fixed phrases: they never carry paths or tool output. */
