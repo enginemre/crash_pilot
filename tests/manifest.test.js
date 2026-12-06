@@ -1255,9 +1255,11 @@ test("screens print the issue title verbatim and never fence a screen", () => {
   for (const needle of ["`<issue title>`", "`<subtitle>`"]) assert.ok(literal.includes(needle), `the literal bullet names ${needle}`);
   const title = "`<issue title>` is the issue `title` verbatim, its leading `[<LIBRARY>]` part and letter case included";
   const fence = "The fence around a screen in this template is not part of the screen: print the screen as plain text, and fence only the code and diff blocks inside it. Never fence one screen line or the whole screen.";
+  const firstLine = "A screen's first line starts with `<issue title>`: no label, word or other text goes before it, in any language.";
   for (const [name, rules] of [["fix-template.md", fix], ["rca-template.md", rca]]) {
     assert.ok(rules.includes(title), `${name} pins the title`);
     assert.ok(rules.includes(fence), `${name} has the fence rule`);
+    assert.ok(rules.includes(firstLine), `${name} puts nothing before the title on the first line`);
   }
   assert.ok(fix.includes("`[DemoShop] CartViewModel.swift - CartViewModel.applyCoupon(expired:)`"), "fix-template.md gives the synthetic title example");
 });
