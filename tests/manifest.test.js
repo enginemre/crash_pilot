@@ -1348,6 +1348,14 @@ test("screens print no step label, and the background line says the result follo
   }
 });
 
+test("evidence hygiene: copied hashes, redacted field names, approval wording", () => {
+  assert.ok(readRepo("agents/crash-investigator.md").includes("Copy every commit hash exactly as git printed it; never retype or shorten one by hand."), "the investigator copies hashes verbatim");
+  assert.ok(readRepo("references/rca-template.md").includes("Name a redacted field without a trailing colon (the `ipAddress` field), never `key:` followed by prose: save-time redaction masks from the colon to the end of the line."), "rca-template keeps prose out of a key: span");
+  const readme = readRepo("README.md");
+  assert.ok(!readme.includes("asks you to approve each call"), "README no longer promises an approval prompt for every call");
+  assert.ok(readme.includes("Claude Code may ask you to approve each call, unless your permission rules already allow it."), "README says approval depends on permission rules");
+});
+
 test("the reference index and README point at the iOS docs", () => {
   const index = readRepo("docs/reference/index.md");
   for (const file of ["xcode-verdict-output.md", "ios-destination-output.md"]) assert.ok(index.includes(`(${file})`), `index links ${file}`);

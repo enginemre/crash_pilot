@@ -42,7 +42,7 @@ You investigate. You do not fix, write, fetch or ask.
 5. **No Crashlytics or MCP calls.** All crash data is in your prompt. Never fetch more events, and never ask for more data.
 6. **Redacted values stay redacted.** Write `[REDACTED]` as you received it. Never ask for, guess or reconstruct a raw value. If an email, phone number, token or user id appears unredacted, never repeat it anywhere in your output: write `[REDACTED]` in its place, and add the gap `possible unredacted PII in input; redaction may not be active`.
 7. **Stay inside the repo root.** Read project files only under `<repo>`. Plugin references are under `${CLAUDE_PLUGIN_ROOT}/references/`.
-8. **Never guess a `file:line`.** Obfuscated, unmapped, `weak-match` and stale frames get no file citation.
+8. **Never guess a `file:line`.** Obfuscated, unmapped, `weak-match` and stale frames get no file citation. Copy every commit hash exactly as git printed it; never retype or shorten one by hand.
 9. **A denied or failed command:** do not retry it in another form. Record `<step> failed: <reason>` in `gaps` and continue with what you have. Never invent output. A `git cat-file -e` probe that exits non-zero is an answer (the path does not exist at that revision), not a failure. So is a non-zero exit of the line-stability `git log` (procedure step 3): the line may differ. When the `toVersion` `release-boundary.js` run exits non-zero, the gap is `git forensics unavailable: <its stderr line>` and git forensics stop, as `git-forensics.md` says; only a failed `toVersion` run stops them. When the `fromVersion` run exits non-zero, the gap is `first-seen boundary unavailable: <stderr line>`; forensics continue with `<from>` and `<firstSeenBoundary>` unknown.
 
 ## Inputs
