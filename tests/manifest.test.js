@@ -1356,6 +1356,38 @@ test("evidence hygiene: copied hashes, redacted field names, approval wording", 
   assert.ok(readme.includes("Claude Code may ask you to approve each call, unless your permission rules already allow it."), "README says approval depends on permission rules");
 });
 
+const KNOWN_LIMITS = [
+  "iOS: only Swift traps get a fix. Objective-C exceptions and other crash kinds get the RCA with manual repro notes.",
+  "One `testing.testCommand` per project: a repository with both an Android and an iOS app cannot set one per platform yet.",
+  "Triage samples at most one event per top issue, so its Confidence is usually Medium at best.",
+  "Flutter, React Native and Kotlin Multiplatform are detected but not analysed.",
+];
+
+test("README lists triage and the known limits", () => {
+  const readme = readRepo("README.md");
+  assert.ok(readme.includes("| `/crashpilot:triage [--app <appId>] [--top <n>]` |"), "README has a triage row");
+  const limits = readme.slice(readme.indexOf("## Known limits"));
+  assert.ok(readme.includes("## Known limits"), "README has a Known limits section");
+  for (const bullet of KNOWN_LIMITS) assert.ok(limits.includes(`- ${bullet}`), `Known limits: ${bullet}`);
+  assert.ok(!readme.includes("once the repository is public"), "README no longer says the repo is not public");
+});
+
+test("triage-score output doc matches the script", () => {
+  const doc = readRepo("docs/reference/triage-score-output.md");
+  assertReferenceFrontmatter("triage-score-output.md", doc);
+  assert.ok(readRepo("docs/reference/index.md").includes("(triage-score-output.md)"), "the reference index links the doc");
+  const script = readRepo("scripts/triage-score.js") + readRepo("scripts/lib/triage-score.js");
+  const messages = [...script.matchAll(/fail\(stderr, '([^']+)'/g), ...script.matchAll(/new TypeError\('([^']+)'\)/g)].map((m) => m[1]);
+  assert.ok(messages.length >= 3, "messages were read from the script");
+  for (const message of messages) assert.ok(doc.includes(message), `doc quotes ${message}`);
+  for (const needle of ["usage: triage-score.js <input.json>", "could not score the input", "id must be a string", "impactedUsers must be a non-negative number"]) {
+    assert.ok(script.includes(needle) && doc.includes(needle), `doc and script share ${needle}`);
+  }
+  for (const needle of ["crashpilot-triage-score:", "`available`", "`unavailable`", "`P0`", "`P3`", "`blastRadius.acceleration`", "`blastRadius.criticalFlow`", "`confidence.level`", "| 0 |", "| 1 |", "| 2 |"]) {
+    assert.ok(doc.includes(needle), `doc says ${needle}`);
+  }
+});
+
 test("the reference index and README point at the iOS docs", () => {
   const index = readRepo("docs/reference/index.md");
   for (const file of ["xcode-verdict-output.md", "ios-destination-output.md"]) assert.ok(index.includes(`(${file})`), `index links ${file}`);
