@@ -30,7 +30,7 @@ Applied in this order to every line:
 4. Google API key: `AIza` followed by 35 characters of `[0-9A-Za-z_-]`.
 5. AWS access key: `AKIA` followed by 16 characters of `[0-9A-Z]`.
 6. Email address. A retina asset name, `@<n>x.png`, `.jpg`, `.jpeg` or `.pdf` at the end of the match (`icon@2x.png`), is not an email.
-7. Card number: `4-4-4-4` digit groups or the `4-6-5` grouping, separated by single spaces or single hyphens, or contiguous digits: 13-19 starting with `3`-`6`, or 16 starting with `2221`-`2720` (Mastercard 2-series). The digits must pass the Luhn check. A contiguous card may also be glued to the text before it with `_`, or with `-` after a letter or digit, so `4.12.0_4111111111111111`, `x_4111111111111111` and `4.12.0-4111111111111111` lose the card. A `-` with no letter or digit before it is a sign, so `-4111111111111111` is kept.
+7. Card number: `4-4-4-4` digit groups or the `4-6-5` grouping, separated by single spaces or single hyphens, or contiguous digits: 13-19 starting with `3`-`6`, or 16 starting with `2221`-`2720` (Mastercard 2-series). The digits must pass the Luhn check. A contiguous card may also be glued to the text before it with `_`, or with `-` after a letter or digit, so `4.12.0_4111111111111111`, `x_4111111111111111` and `4.12.0-4111111111111111` lose the card. A `-` with no letter or digit before it is a sign, so `-4111111111111111` is kept. Crashlytics event ids are evidence and are exempt: the card rule skips a 19-digit value after an `eventId` key (inline, quoted, the body of an `eventId: |` block scalar, or an `eventId` string in object input) and exactly 19 digits (not followed by another digit) after `/events/<hex>_` anywhere in the text, hex = `[0-9A-Fa-f]`, 1-64 characters: in an event resource name (`events/<hex>_6931198402236651907`) and equally in any other text, such as a breadcrumb URL (`https://api.example.com/events/abc_6931198402236651907`). Any other card match is still masked when it passes the Luhn check, including a 19-digit run under another key (`note: 6931198402236651907`) and a card of another length or after a non-hex name in a URL (`/events/x_4111111111111111`).
 8. IPv6: the full 8-group form, or a compressed form that contains `::` and at least one digit within its first 39 characters.
 9. IPv4: each octet 0-255, not adjacent to `[\w.-]`, so `/192.168.1.24`, `host:192.168.1.24` and `http://192.168.1.24:8080` are masked.
 10. International phone: a leading `+` and 7-15 digits, with spaces, parentheses, `-` and `.` as separators. A `+` directly after `tel:` also starts a match.
@@ -94,7 +94,9 @@ A key is also sensitive when its last token is `token` (`fcmToken`, `pushToken`,
 
 ## Identifier keys
 
-`installationUuid`, `sessionId` and `firebaseInstallationId`. Matching uses the same tokenisation, so `session_id` also matches.
+`installationUuid`, `sessionId`, `crashlyticsSessionId` and `firebaseInstallationId`. Matching uses the same tokenisation, so `session_id` and `crashlytics_session_id` also match.
+
+The session ID also appears inside event resource names, as `events/<sessionId>_<eventId>` in an event's `name` and an issue's `sampleEvent`. Those names are not masked: `crashlytics_batch_get_events` takes them exactly as the issue returned them.
 
 ## Key rules in text
 

@@ -51,6 +51,17 @@ export const BLOCK_INDICATOR = new RegExp(`^${BLOCK_HEADER}$`);
 // A `user:` line, optionally a list item, optionally opening a block scalar; group 1 is its indent.
 export const USER_HEADER = new RegExp(`^(\\s*(?:-\\s+)?)user\\s*:\\s*(?:${BLOCK_HEADER})?\\s*$`);
 
+// Crashlytics event ids are 19-digit decimals and evidence (citations, sampled-event matching), but about 4% pass the
+// Luhn check. The card rule skips the id after an `eventId` key, inline or as the body of a block scalar. The digits
+// are the last 19 characters of an inline match.
+export const EVENT_ID_INLINE = /(?<![\w.-])eventId["']?\s*[:=]\s*["']?\d{19}(?!\d)/g;
+export const EVENT_ID_BLOCK_HEADER = new RegExp(`^\\s*(?:-\\s+)*eventId\\s*:\\s*${BLOCK_HEADER}\\s*$`);
+// The id of an event resource name (`.../events/<hex>_<id>`): exactly 19 digits after a hex session part. The digits
+// are the last 19 characters of a match; the hex part is bounded so matching stays linear.
+export const EVENT_ID_RESOURCE = /\/events\/[0-9A-Fa-f]{1,64}_\d{19}(?!\d)/g;
+export const EVENT_ID_BODY = /^\s*["']?(\d{19})["']?\s*$/;
+export const EVENT_ID_DIGITS = 19;
+
 // Contiguous 16-digit runs starting with `2` are cards only in the Mastercard 2221-2720 range.
 function hasCardPrefix(match) {
   if (!/^2\d{15}$/.test(match)) return true;
@@ -92,6 +103,7 @@ export const VALUE_RULES = [
     re: /(?:(?<![\w.:/+-])(?:\d{4} \d{4} \d{4} \d{4}|\d{4}-\d{4}-\d{4}-\d{4}|\d{4} \d{6} \d{5}|\d{4}-\d{6}-\d{5})|(?:(?<![A-Za-z0-9.:/+-])|(?<=[A-Za-z0-9]-))(?:[3-6]\d{12,18}|2\d{15}))(?![\w:/]|[.-]\d)/g,
     accept: (m) => passesLuhn(m) && hasCardPrefix(m),
     skipInVersionKeys: true,
+    skipInEventIds: true,
   },
   {
     name: 'ipv6',
@@ -140,7 +152,7 @@ const ANYWHERE_NAMES = ['password', 'passwd', 'secret', 'private_key'].map((name
 const WHOLE_KEY_NAMES = ['address'];
 const MEMORY_ADDRESS = /^['"]?(?:0x[0-9a-f]+|\d+)['"]?$/i;
 
-export const IDENTIFIER_KEYS = ['installationUuid', 'sessionId', 'firebaseInstallationId'];
+export const IDENTIFIER_KEYS = ['installationUuid', 'sessionId', 'crashlyticsSessionId', 'firebaseInstallationId'];
 
 export function tokenizeKey(key) {
   return key

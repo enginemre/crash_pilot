@@ -1,0 +1,60 @@
+{
+  "rows": [
+    {
+      "id": "5f2c9a7d3e1b4c6a8f0e2d4b6a8c0e1f",
+      "title": "java.lang.IllegalStateException - Coupon expired before checkout completed",
+      "priority": "P0",
+      "blastRadius": {
+        "impactedUsers": 412,
+        "usersShare": 0.0412,
+        "denominator": "available",
+        "regression": true,
+        "acceleration": true,
+        "criticalFlow": "checkout"
+      },
+      "confidence": {
+        "level": "Medium",
+        "reasons": [
+          "symbolicated in-app blamed frame",
+          "local file found"
+        ]
+      }
+    },
+    {
+      "id": "a7c3e91b5d2f4086b1e4c7a90d3f5b28",
+      "title": "java.lang.NullPointerException - Attempt to invoke virtual method on a null object reference",
+      "priority": "P1",
+      "blastRadius": {
+        "impactedUsers": 230,
+        "usersShare": 0.023,
+        "denominator": "available",
+        "regression": true,
+        "acceleration": null,
+        "criticalFlow": null
+      },
+      "confidence": {
+        "level": "Low",
+        "reasons": [
+          "symbolicated in-app blamed frame"
+        ]
+      }
+    },
+    {
+      "id": "e1d2c3b4a5968778695a4b3c2d1e0f9a",
+      "title": "java.lang.OutOfMemoryError - Failed to allocate a bitmap",
+      "priority": "P3",
+      "blastRadius": {
+        "impactedUsers": 48,
+        "usersShare": 0.0048,
+        "denominator": "available",
+        "regression": false,
+        "acceleration": null,
+        "criticalFlow": null
+      },
+      "confidence": {
+        "level": "Low",
+        "reasons": []
+      }
+    }
+  ]
+}

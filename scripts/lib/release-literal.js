@@ -1,11 +1,18 @@
 import { describeGitError } from './release-git-error.js';
 
 const MAX_SAME_BASE_DEPTH = 3;
-const PATHSPECS = ['*.gradle', '*.gradle.kts', '*.properties', '*.toml', 'buildSrc/**', 'build-logic/**'];
+const PATHSPECS = [
+  '*.gradle', '*.gradle.kts', '*.properties', '*.toml', 'buildSrc/**', 'build-logic/**',
+  '*.pbxproj', '*.xcconfig', '*.plist', '*project.yml', '*Project.swift', 'Tuist/**',
+];
 const COMMIT_HASH = /^[0-9a-f]{40,64}$/;
 // versionName / VERSION_NAME / const val versionName, then an optional type or operator, then the value.
 // The gap excludes digits so the value cannot start mid-number (VERSION_NAME=4.11.3 must not read as 3).
-const VERSION_KEY = '(?:versionName|VERSION_NAME)\\b[^"\'\\n0-9]{0,30}["\']?';
+// iOS: MARKETING_VERSION in pbxproj / xcconfig / XcodeGen / Tuist; its gap may hold quotes (`"KEY": "4.12.0"`).
+const VERSION_KEY = '(?:(?:versionName|VERSION_NAME)\\b[^"\'\\n0-9]{0,30}["\']?|MARKETING_VERSION\\b[^\\n0-9]{0,30})';
+// Info.plist keeps the value on the line after its key.
+const PLIST_KEY = 'CFBundleShortVersionString';
+const PLIST_STRING = /^\s*<string>([^<]*)<\/string>\s*$/;
 
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -25,10 +32,10 @@ function listCandidateCommits(git, repo, versionName) {
 }
 
 function readVersionDiff(git, repo, commit) {
-  return git(repo, ['show', '--format=', '-U0', '--no-color', '--no-ext-diff', '--no-textconv', commit, '--', ...PATHSPECS]);
+  return git(repo, ['show', '--format=', '-U1', '--no-color', '--no-ext-diff', '--no-textconv', commit, '--', ...PATHSPECS]);
 }
 
-/** Splits a zero-context diff into hunks with their added and removed lines. */
+/** Splits a one-line-context diff into hunks with their added and removed lines. */
 export function parseHunks(diffText) {
   const hunks = [];
   let file = null;
@@ -39,12 +46,15 @@ export function parseHunks(diffText) {
     } else if (hunk === null && line.startsWith('+++ ')) {
       file = line.slice(4).replace(/^b\//, '');
     } else if (line.startsWith('@@')) {
-      hunk = { file, added: [], removed: [] };
+      hunk = { file, added: [], removed: [], newLines: [] };
       hunks.push(hunk);
     } else if (hunk !== null && line.startsWith('+')) {
       hunk.added.push(line.slice(1));
+      hunk.newLines.push({ added: true, text: line.slice(1) });
     } else if (hunk !== null && line.startsWith('-')) {
       hunk.removed.push(line.slice(1));
+    } else if (hunk !== null && line.startsWith(' ')) {
+      hunk.newLines.push({ added: false, text: line.slice(1) });
     }
   }
   return hunks;
@@ -61,11 +71,21 @@ const numericBase = (version) => /^\d+(?:\.\d+)*/.exec(version)?.[0] ?? version;
  * Picks the removed version literal. A removed literal that shares the numeric base (9.8.13-SNAPSHOT
  * replaced by 9.8.13) is the same release, so it is returned as `sameBase` instead of `previous`.
  */
-function findRemovedVersion(removedLines, versionName) {
+const isPlistFile = (file) => typeof file === 'string' && file.endsWith('.plist');
+
+/** An added `<string>version</string>` whose preceding line in the new file is the CFBundleShortVersionString key. */
+function addsPlistVersion(hunk, versionName) {
+  return hunk.newLines.some(
+    (line, index) => line.added && index > 0 && hunk.newLines[index - 1].text.includes(`<key>${PLIST_KEY}</key>`) && PLIST_STRING.exec(line.text)?.[1] === versionName,
+  );
+}
+
+function findRemovedVersion(hunk, versionName) {
   const pattern = new RegExp(`${VERSION_KEY}(\\d[0-9A-Za-z._+-]*)`);
+  const isPlist = isPlistFile(hunk.file);
   let sameBase = null;
-  for (const line of removedLines) {
-    const version = pattern.exec(line)?.[1];
+  for (const line of hunk.removed) {
+    const version = (isPlist ? PLIST_STRING.exec(line)?.[1] : pattern.exec(line)?.[1]) ?? undefined;
     if (version === undefined || version === versionName) continue;
     if (numericBase(version) !== numericBase(versionName)) return { previous: version, sameBase };
     sameBase ??= version;
@@ -76,9 +96,11 @@ function findRemovedVersion(removedLines, versionName) {
 /** Returns { file, previousVersion, sameBaseVersion } when a hunk adds the literal next to a version key, else null. */
 export function findIntroduction(hunks, versionName) {
   const added = buildAddedPattern(versionName);
-  const hunk = hunks.find((candidate) => candidate.added.some((line) => added.test(line)));
+  const hunk = hunks.find((candidate) =>
+    isPlistFile(candidate.file) ? addsPlistVersion(candidate, versionName) : candidate.added.some((line) => added.test(line)),
+  );
   if (!hunk) return null;
-  const { previous, sameBase } = findRemovedVersion(hunk.removed, versionName);
+  const { previous, sameBase } = findRemovedVersion(hunk, versionName);
   return { file: hunk.file, previousVersion: previous, sameBaseVersion: sameBase };
 }
 

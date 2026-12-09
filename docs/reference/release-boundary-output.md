@@ -3,7 +3,7 @@ type: schema
 doc_kind: reference
 title: Release boundary output schema
 description: Command, exit codes, JSON fields and lookup rules of scripts/release-boundary.js, which finds the git commit that introduced a crashing app version.
-tags: [rca, git, release, schema, json]
+tags: [rca, git, release, ios, schema, json]
 ---
 
 # Release boundary output schema
@@ -51,6 +51,17 @@ When the boundary is unknown, `notes` contains `no tag or version literal for <v
 3. `previous.version` on the literal path is the version on the removed line of the same diff hunk. A removed literal with the same numeric base (`9.8.13-SNAPSHOT` replaced by `9.8.13`) is the same release and is skipped; the earlier version is then read from the commit that introduced that SNAPSHOT literal (up to 3 steps), else `previous` is `null` with the note `<version> replaced a same-base pre-release literal; the chain ended without an earlier version`. A git failure during that follow-up search adds `same-base lookup failed: <reason>` and keeps the boundary. Its commit comes from a tag for that version if one exists, otherwise from the commit that introduced that literal.
 
 A git failure in one lookup (for example a timeout on a very large history) is recorded in `notes` as `<step> failed: <reason>`, and the other lookup still runs. A failure while resolving `previous` keeps the boundary and sets `previous` to `null` or leaves its `commit` null. A `git show` that fails for one candidate commit adds `skipped commit <12-char hash>: <reason>` and the search continues with the next candidate.
+
+## iOS version literals
+
+On the literal path the same search also covers iOS version files. It looks in `*.pbxproj`, `*.xcconfig`, `*.plist`, `*project.yml` (XcodeGen), `*Project.swift` (Tuist) and `Tuist/**`.
+
+- **`MARKETING_VERSION` (`*.pbxproj`, `*.xcconfig`, XcodeGen, Tuist):** the literal must follow `MARKETING_VERSION` on the same line, with up to 30 non-digit characters between them. Those characters may include quotes, as in `MARKETING_VERSION = 4.12.0;`, `MARKETING_VERSION: "4.12.0"` or `"MARKETING_VERSION": "4.12.0"`. The stand-alone rule of the Android literal applies.
+- **`*.plist`:** an added line `<string>4.12.0</string>` counts only when the line before it in the new file is `<key>CFBundleShortVersionString</key>`. That is the key on the previous line, as Info.plist writes it. A `<string>` line under any other key is not a boundary. `previous.version` comes from a removed `<string>…</string>` line in the same hunk.
+
+The keys are not scoped per file type. `MARKETING_VERSION`, `versionName` and `VERSION_NAME` are one pattern applied to every non-plist version file. A `MARKETING_VERSION=4.12.0` line in a `gradle.properties` therefore counts as a boundary too, and so does a `versionName` line in an `.xcconfig`.
+
+Tags follow the same rules as on Android. An `ios-4.12.0` tag has no preferred rank of its own, so it falls under "the rest in sort order".
 
 ## Limits
 

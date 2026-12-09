@@ -2,6 +2,7 @@ import {
   VALUE_RULES, VERSION_KEY, VERSION_TOKEN, VERSION_LIST_ITEM, VERSION_LIST_SEPARATOR, VERSION_LIST_OPEN, IPV4_SHAPED_ITEM,
   BARE_VERSION_START,
   USER_HEADER, BLOCK_INDICATOR, isRedactablePair,
+  EVENT_ID_INLINE, EVENT_ID_RESOURCE, EVENT_ID_BLOCK_HEADER, EVENT_ID_BODY, EVENT_ID_DIGITS,
 } from './redact-rules.js';
 import { bracedLayout, findValueEnd } from './redact-braced.js';
 
@@ -166,8 +167,24 @@ function wholeSpanCheck(spans) {
   };
 }
 
+const lastDigitsSpan = (m) => [m.index + m[0].length - EVENT_ID_DIGITS, m.index + m[0].length];
+
+// The digits of an event id: after an `eventId` key in the text, in an event resource name, or the whole line when it
+// is a block scalar body or the value under an `eventId` key in an object (`wholeLine`). Sorted and disjoint.
+function eventIdSpans(text, wholeLine) {
+  const spans = [];
+  if (wholeLine) {
+    const body = EVENT_ID_BODY.exec(text);
+    const start = body ? text.indexOf(body[1]) : -1;
+    if (start >= 0) spans.push([start, start + EVENT_ID_DIGITS]);
+  }
+  if (text.includes('eventId')) spans.push(...[...text.matchAll(EVENT_ID_INLINE)].map(lastDigitsSpan));
+  if (text.includes('/events/')) spans.push(...[...text.matchAll(EVENT_ID_RESOURCE)].map(lastDigitsSpan));
+  return disjointSpans(spans);
+}
+
 // A match is skipped only when it lies wholly inside a version token; one that starts inside and runs past is masked.
-function redactValuePatterns(line, { leadingVersion }) {
+function redactValuePatterns(line, { leadingVersion, eventIdLine }) {
   let text = line;
   let count = 0;
   // Spans are recomputed only after a rule changed the text, so an unchanged line is scanned once.
@@ -179,9 +196,10 @@ function redactValuePatterns(line, { leadingVersion }) {
       spansText = text;
     }
     const insideVersion = rule.skipInVersionKeys ? wholeSpanCheck(spans) : () => false;
+    const insideEventId = rule.skipInEventIds ? wholeSpanCheck(eventIdSpans(text, eventIdLine)) : () => false;
     text = text.replace(rule.re, (match, offset) => {
       if (rule.accept && !rule.accept(match)) return match;
-      if (insideVersion(offset, match.length)) return match;
+      if (insideVersion(offset, match.length) || insideEventId(offset, match.length)) return match;
       count++;
       return REDACTED;
     });
@@ -205,9 +223,17 @@ function redactBlockBody(line, state) {
   return { text: lead + REDACTED + trail, count: 1 };
 }
 
+// True for the body line of an `eventId: |` block scalar; an `eventId: |` header opens one.
+function isEventIdBlockBody(line, state) {
+  if (state.eventIdBlock && indentOf(line) > state.eventIdBlock.indent) return true;
+  state.eventIdBlock = EVENT_ID_BLOCK_HEADER.test(line) ? { indent: blockIndentOf(line) } : null;
+  return false;
+}
+
 function redactLine(line, state, options) {
   // A blank line changes no state and matches no rule.
   if (line.trim() === '') return unchanged(line);
+  const eventIdLine = options.eventIdLine || isEventIdBlockBody(line, state);
   if (state.block) {
     const body = redactBlockBody(line, state);
     if (body) return body;
@@ -215,18 +241,21 @@ function redactLine(line, state, options) {
   const user = redactUserBlockId(line, state);
   const keys = redactSensitivePairs(user.text);
   if (keys.blockOpen) state.block = { indent: blockIndentOf(line) };
-  const values = redactValuePatterns(keys.text, options);
+  const values = redactValuePatterns(keys.text, { ...options, eventIdLine });
   return { text: values.text, count: user.count + keys.count + values.count };
 }
 
 function redactLines(text, options) {
-  const state = { user: null, block: null };
+  const state = { user: null, block: null, eventIdBlock: null };
   let count = 0;
   const split = text.split('\n');
   // Only the first line of a string under a version key starts with the version value.
   const leadingOrigin = split.length === 1 ? 'wholeString' : 'string';
   const lines = split.map((line, index) => {
-    const result = redactLine(line, state, { leadingVersion: options.leadingVersion && index === 0 && leadingOrigin });
+    const result = redactLine(line, state, {
+      leadingVersion: options.leadingVersion && index === 0 && leadingOrigin,
+      eventIdLine: options.eventIdLine,
+    });
     count += result.count;
     return result.text;
   });
@@ -237,7 +266,7 @@ function redactString(str, ctx) {
   const json = parseJsonContainer(str);
   if (json === undefined) {
     // A string under a version key gets the same leading-token exemption as a version value in text.
-    return redactLines(str, { leadingVersion: VERSION_KEY.test(ctx.key ?? '') });
+    return redactLines(str, { leadingVersion: VERSION_KEY.test(ctx.key ?? ''), eventIdLine: ctx.key === 'eventId' });
   }
   const result = walk(json, ctx);
   return result.count === 0 ? unchanged(str) : { text: JSON.stringify(result.value), count: result.count };

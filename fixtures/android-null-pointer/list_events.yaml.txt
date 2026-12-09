@@ -1,0 +1,74 @@
+- name: projects/123456789012/apps/1:123456789012:android:0a1b2c3d4e5f6a7b/events/b3d5f7091a2c4e6f8091a3b5c7d9e1f3
+  eventId: b3d5f7091a2c4e6f8091a3b5c7d9e1f3
+  platform: ANDROID
+  eventTime: '2025-10-30T08:21:15.602Z'
+  issue:
+    id: a7c3e91b5d2f4086b1e4c7a90d3f5b28
+    errorType: FATAL
+  version:
+    displayVersion: 4.12.0 (4120)
+    buildVersion: '4120'
+  device:
+    manufacturer: Google
+    model: Pixel 7
+  operatingSystem:
+    displayVersion: Android 14
+  installationUuid: 0f1e2d3c-4b5a-4968-8776-655443322110
+  customKeys: |
+    user_tier: gold
+    screen: profile
+  breadcrumbs: |-
+    [2025-10-30T08:21:09.000Z] profile_opened { has_address: false }
+    [2025-10-30T08:21:15.590Z] profile_header_rendered { screen: profile }
+  logs: |-
+    [2025-10-30T08:21:15.500Z] ProfileRepository: address not set
+    [2025-10-30T08:21:15.600Z] ProfileViewModel: formatAddress called
+  blameFrame:
+    file: ProfileViewModel.kt
+    line: 64
+    symbol: com.example.crashpilot.profile.ProfileViewModel.formatAddress
+    library: com.example.crashpilot
+    owner: DEVELOPER
+    blamed: true
+  exceptions: |-
+    java.lang.NullPointerException: Attempt to invoke virtual method 'java.lang.String com.example.crashpilot.profile.Address.getCity()' on a null object reference
+    at com.example.crashpilot.profile.ProfileViewModel.formatAddress (ProfileViewModel.kt:64)
+    at com.example.crashpilot.profile.ProfileScreenKt$ProfileScreen$1.invoke (ProfileScreen.kt:41)
+    at android.os.Handler.handleCallback (Handler.java:958)
+- name: projects/123456789012/apps/1:123456789012:android:0a1b2c3d4e5f6a7b/events/c4e6a8102b3d4f70a192b4c6d8e0f2a4
+  eventId: c4e6a8102b3d4f70a192b4c6d8e0f2a4
+  platform: ANDROID
+  eventTime: '2025-10-30T07:40:02.118Z'
+  issue:
+    id: a7c3e91b5d2f4086b1e4c7a90d3f5b28
+    errorType: FATAL
+  version:
+    displayVersion: 4.12.0 (4120)
+    buildVersion: '4120'
+  device:
+    manufacturer: OnePlus
+    model: CPH2449
+  operatingSystem:
+    displayVersion: Android 14
+  installationUuid: 1a2b3c4d-5e6f-4789-8a9b-0c1d2e3f4a5b
+  customKeys: |
+    user_tier: free
+    screen: profile
+  breadcrumbs: |-
+    [2025-10-30T07:39:58.000Z] profile_opened { has_address: false }
+    [2025-10-30T07:40:02.100Z] profile_header_rendered { screen: profile }
+  logs: |-
+    [2025-10-30T07:40:02.050Z] ProfileRepository: address not set
+    [2025-10-30T07:40:02.110Z] ProfileViewModel: formatAddress called
+  blameFrame:
+    file: ProfileViewModel.kt
+    line: 64
+    symbol: com.example.crashpilot.profile.ProfileViewModel.formatAddress
+    library: com.example.crashpilot
+    owner: DEVELOPER
+    blamed: true
+  exceptions: |-
+    java.lang.NullPointerException: Attempt to invoke virtual method 'java.lang.String com.example.crashpilot.profile.Address.getCity()' on a null object reference
+    at com.example.crashpilot.profile.ProfileViewModel.formatAddress (ProfileViewModel.kt:64)
+    at com.example.crashpilot.profile.ProfileScreenKt$ProfileScreen$1.invoke (ProfileScreen.kt:41)
+    at android.os.Handler.handleCallback (Handler.java:958)

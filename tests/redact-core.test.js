@@ -192,6 +192,23 @@ test('redacts a user.id whose value is itself a block scalar', () => {
   assert.ok(text.includes('    screen: checkout'));
 });
 
+test('masks the iOS crashlyticsSessionId, inline and as a block scalar, and keeps the event resource name', () => {
+  // Shape seen in a real iOS list_events result (2026-12-02); values are synthetic.
+  const input = [
+    '- name: |',
+    '    projects/123456789012/apps/1:123456789012:ios:0a1b2c3d4e5f6a7b/events/c0ffee00c0ffee00c0ffee00c0ffee00_2292000000000000001',
+    '  crashlyticsSessionId: |',
+    '    c0ffee00c0ffee00c0ffee00c0ffee00',
+    '  crashlytics_session_id: c0ffee00c0ffee00c0ffee00c0ffee11',
+    '',
+  ].join('\n');
+  const { text } = redactText(input);
+  assert.match(text, /crashlyticsSessionId: \|\n {4}\[REDACTED\]\n/);
+  assert.ok(text.includes('crashlytics_session_id: [REDACTED]'));
+  // batch_get_events needs the name as the issue wrote it; privacy.md lists this residual risk.
+  assert.ok(text.includes('events/c0ffee00c0ffee00c0ffee00c0ffee00_2292000000000000001'));
+});
+
 test('redacts the firebase-tools formatted event fixture', () => {
   // Generated once with firebase-tools 15.36.0 toText() and js-yaml 4.3.2 from a synthetic event.
   const fixture = readFileSync(new URL('./fixtures/redaction/firebase-tools-event.yaml.txt', import.meta.url), 'utf8');
@@ -287,6 +304,43 @@ test('contiguous card numbers of 13 to 19 digits are masked', () => {
     const { text } = redactText(`card ${card} declined`);
     assert.equal(text, `card ${REDACTED} declined`, card);
   }
+});
+
+test('event ids are not card numbers, in eventId values and event resource names', () => {
+  // 6931198402236651907 is a Luhn-valid 19-digit Crashlytics event id.
+  const id = '6931198402236651907';
+  const kept = [
+    `  eventId: |\n    '${id}'\n`,
+    `eventId: ${id}`,
+    `eventId: '${id}'`,
+    `{ "eventId": "${id}" }`,
+    `- name: projects/123456789012/apps/1:123456789012:ios:0a1b2c3d4e5f6a7b/events/c0ffee00c0ffee00c0ffee00c0ffee00_${id}`,
+    `sampleEvent: projects/123456789012/apps/1:123456789012:android:0a1b2c3d4e5f6a7b/events/67A3B2C1000000011B2C3D4E5F607182_${id}`,
+    `  name: |\n    projects/1/apps/x/events/abc_${id}\n[event:${id}]\n`,
+    // The resource-name exemption applies anywhere in the text, a breadcrumb URL included.
+    `breadcrumb: GET https://api.example.com/events/abc_${id} 200`,
+  ];
+  for (const sample of kept) assert.equal(redactText(sample).text, sample, sample);
+  assert.equal(redactValue({ eventId: id }).value.eventId, id);
+  assert.equal(redactValue({ eventId: `'${id}'` }).value.eventId, `'${id}'`);
+  // A card next to an event id, and the same digits under another key, are still masked.
+  assert.equal(redactText(`eventId: ${id}, card 6011111111111117`).text, `eventId: ${id}, card ${REDACTED}`);
+  // Only exactly 19 digits after a hex session part are an event id; any other card in a URL or breadcrumb is masked.
+  for (const [input, secret] of [
+    ['/events/x_4111111111111111', '4111111111111111'],
+    ['/events/abc_6011111111111117', '6011111111111117'],
+    ['/events/zzzz_4111111111111111', '4111111111111111'],
+    ['/api/events/order_4222222222222', '4222222222222'],
+    ['breadcrumb: GET https://api.example.com/events/x_4111111111111111 200', '4111111111111111'],
+  ]) {
+    const { text } = redactText(input);
+    assert.ok(!text.includes(secret), `leaked in ${input}`);
+    assert.ok(text.includes(REDACTED), input);
+  }
+  assert.equal(redactText('paid with 6011111111111117 at checkout').text, `paid with ${REDACTED} at checkout`);
+  assert.equal(redactText(`note: ${id}`).text, `note: ${REDACTED}`);
+  assert.equal(redactText(`  eventId: |\n    '${id}'\n  note: |\n    ${id}\n`).text, `  eventId: |\n    '${id}'\n  note: |\n    ${REDACTED}\n`);
+  assert.equal(redactValue({ note: id }).value.note, REDACTED);
 });
 
 test('timestamps, compact dates, hashes and build numbers are not card numbers', () => {

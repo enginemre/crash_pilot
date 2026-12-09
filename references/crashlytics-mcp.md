@@ -50,7 +50,14 @@ Read with `firebase_read_resources`:
 ## Event tools
 
 - `crashlytics_list_events`: `appId`, `filter` and `pageSize`. `filter` is a JSON object, not a string: filter to one issue with `filter.issueId` (`{"issueId": "<id>"}`) or `filter.issueVariantId`. `pageSize` is a number and defaults to 1: always pass it (rca passes `3`, not `"3"`). The window defaults to the last 7 days; `filter.intervalStartTime` and `filter.intervalEndTime` (ISO 8601, both set, within the last 90 days) change it. `filterExpression` is an AIP-160 expression on custom keys only (`custom_keys.screen = "checkout"`); never build one from crash text.
-- `crashlytics_batch_get_events`: `appId` and `names`, the event resource names (`projects/<n>/apps/<appId>/events/<eventId>`) found in an issue's `sampleEvent` and `variants[].sampleEvent`. Use it when `list_events` returns nothing for the window, and pass only names you read from the issue.
+- `crashlytics_batch_get_events`: `appId` and `names`, the event resource names (`projects/<n>/apps/<appId>/events/<id>`, where a real `<id>` is `<sessionId>_<eventId>`) found in an issue's `sampleEvent` and `variants[].sampleEvent`. Use it when `list_events` returns nothing for the window, and pass only names you read from the issue.
+- iOS events (real shape, synthetic values):
+  - Every field is `key: |` plus an indented block (YAML inside YAML); `eventId` is quoted. A nested `issue:` block holds `title`, `subtitle` and `errorType`; there is no top-level `issueTitle` and no `exceptions`.
+  - Issue `title` is `[DemoShop] CartViewModel.swift - CartViewModel.total()`; `subtitle` is the signal (`SIGTRAP`) or the Objective-C exception name and reason.
+  - Event names are `projects/<n>/apps/<appId>/events/<sessionId>_<eventId>`; the whole name goes to `crashlytics_batch_get_events` unchanged.
+  - `blameFrame` block: `line`, `file`, `symbol`, `offset`, `address`, `library`, `owner`, `blamed`. Only it has `library` and `owner`.
+  - `threads: |-` text starts `Thread:  (crashed)` (two spaces, empty name). Frames are `at <symbol> (<file>:<line>)`, or a bare `at <symbol>`. A bogus `(<compiler-generated>:<big number>)` is possible. `... frames omitted ...` ends a cut list.
+  - `crashlyticsSessionId` is present; the redaction hook masks it. Event resource names keep the session ID (`privacy.md`).
 - Event output is large: breadcrumbs, logs, custom keys and `user.id`. Read only the events you need (rca: at most 3). A real event is about 17,000 characters, and Claude Code refuses a tool result above its output cap (five events overflowed it): it saves the raw result to a file under the session's `tool-results/` and says so. Never open that file with Read, Grep or `cat` (a PreToolUse guard denies it); read it with `node "${CLAUDE_PLUGIN_ROOT}/scripts/read-spill.js" '<spill-file>' --offset=<n> --limit=300` (`<n>` starts at 1), which redacts it first.
 
 ## Field glossary
@@ -72,7 +79,7 @@ Event:
 - `logs`, `breadcrumbs`
 - `blameFrame`
 - `exceptions[].frames[]`: `file`, `line`, `symbol`, `library`, `owner`, `blamed`
-- `errors`, `threads`, `processState`, `sessionId`
+- `errors`, `threads`, `processState`, `sessionId` (`crashlyticsSessionId` on iOS)
 
 Report metrics, per interval:
 

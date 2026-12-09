@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.crashpilot.checkout.CartViewModelTest" tests="1" skipped="0" failures="1" errors="0" timestamp="2026-11-22T10:00:00" hostname="localhost" time="0.003">
+  <properties/>
+  <testcase name="expiredCouponIsRejectedNotThrown" classname="com.example.crashpilot.checkout.CartViewModelTest" time="0.002">
+    <failure message="org.opentest4j.AssertionFailedError: Unexpected exception thrown: java.lang.IllegalStateException: Coupon expired" type="org.opentest4j.AssertionFailedError">org.opentest4j.AssertionFailedError: Unexpected exception thrown: java.lang.IllegalStateException: Coupon expired
+	at org.junit.jupiter.api.AssertThrows.assertDoesNotThrow(AssertThrows.java:50)
+</failure>
+  </testcase>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

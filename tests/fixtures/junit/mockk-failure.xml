@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.crashpilot.checkout.CartViewModelTest" tests="1" skipped="0" failures="1" errors="0" timestamp="2026-11-22T10:00:00" hostname="localhost" time="0.003">
+  <properties/>
+  <testcase name="expiredCouponIsRejectedNotThrown" classname="com.example.crashpilot.checkout.CartViewModelTest" time="0.002">
+    <failure message="no answer found for CouponApi(#1).fetch(WELCOME10)" type="io.mockk.MockKException">io.mockk.MockKException: no answer found for CouponApi(#1).fetch(WELCOME10)
+	at io.mockk.impl.stub.MockKStub.defaultAnswer(MockKStub.kt:93)
+</failure>
+  </testcase>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

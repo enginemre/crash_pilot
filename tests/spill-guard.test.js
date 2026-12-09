@@ -385,6 +385,43 @@ test('every save command that SKILL.md shows is allowed', () => {
   }
 });
 
+// The fix skill's own writes and runs. A path or class under a `crashlytics` package is project code, not a spill.
+const FIX_ROOT = '/demo/repo';
+const FIX_TEST = 'app/src/test/java/com/example/crashpilot/checkout/CartViewModelExpiredCouponTest.kt';
+const FIX_TREE = 'app/src/main/java/com/example/crashpilot/crashlytics/CrashlyticsTree.kt';
+const snapshot = (args) => `node "\${CLAUDE_PLUGIN_ROOT}/scripts/fix-snapshot.js" ${args}`;
+
+test('allows the fix skill writes, Gradle run and script calls (must-allow corpus)', () => {
+  const allowed = [
+    ['Write', { file_path: `${FIX_ROOT}/${FIX_TEST}`, content: 'package com.example.crashpilot.checkout\n' }],
+    ['Edit', { file_path: `${FIX_ROOT}/${FIX_TEST}`, old_string: 'a', new_string: 'b' }],
+    ['Edit', { file_path: `${FIX_ROOT}/${FIX_TREE}`, old_string: 'Crashlytics.log(message)', new_string: 'log(message)' }],
+    ['Bash', { command: "./gradlew ':app:testDebugUnitTest' --tests 'com.example.crashpilot.crashlytics.CrashlyticsTreeRegressionTest'" }],
+    ['Bash', { command: snapshot(`save '${FIX_ROOT}' 'abc123' --fresh '${FIX_TEST}'`) }],
+    ['Bash', { command: snapshot(`save '${FIX_ROOT}' 'abc123' '${FIX_TREE}'`) }],
+    ['Bash', { command: snapshot(`restore '${FIX_ROOT}' 'abc123'`) }],
+    ['Bash', { command: snapshot(`status '${FIX_ROOT}' 'abc123'`) }],
+    ['Bash', { command: `node "\${CLAUDE_PLUGIN_ROOT}/scripts/test-verdict.js" '${FIX_ROOT}' 'app' 'testDebugUnitTest' 'com.example.crashpilot.crashlytics.CrashlyticsTreeRegressionTest' '--after=${FIX_TREE}' '--expect=java.lang.IllegalStateException'` }],
+    ['Read', { file_path: `${FIX_ROOT}/app/build/test-results/testDebugUnitTest/TEST-com.example.crashpilot.crashlytics.CrashlyticsTreeRegressionTest.xml` }],
+  ];
+  for (const [tool, input] of allowed) assert.deepEqual(call(tool, input), { deny: false }, `${tool} ${JSON.stringify(input)}`);
+});
+
+test('every fix-snapshot and test-verdict command that the fix SKILL.md shows is allowed', () => {
+  const skill = readFileSync(join(root, 'skills', 'fix', 'SKILL.md'), 'utf8');
+  const shown = skill.match(/node "\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/(?:fix-snapshot|test-verdict)\.js" [^`\n]*/g) ?? [];
+  assert.ok(shown.length >= 5, 'the skill shows the four snapshot forms and the verdict form');
+  const values = {
+    '<root>': FIX_ROOT, '<issueId>': 'abc123', '<testFile>': FIX_TEST, '<path>': FIX_TREE, '<moduleDir>': 'app',
+    '<testTask>': 'testDebugUnitTest', '<testClass>': 'com.example.crashpilot.crashlytics.CrashlyticsTreeRegressionTest',
+    '<relpath>': FIX_TREE, '<expectedFailure>': 'java.lang.IllegalStateException',
+  };
+  for (const form of shown) {
+    const command = Object.entries(values).reduce((text, [key, value]) => text.replaceAll(key, value), form).replace(/\s*\.\.\.$/, '');
+    assert.equal(call('Bash', { command }).deny, false, command);
+  }
+});
+
 function runGuard(stdin) {
   return spawnSync(process.execPath, [guardCli], { input: stdin, encoding: 'utf8' });
 }
