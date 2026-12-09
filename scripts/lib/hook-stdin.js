@@ -6,9 +6,10 @@ import { getHeapStatistics } from 'node:v8';
 // Above this the input is not parsed and the hook writes the constant-size unknown-shape output (Ruling 43).
 export const MAX_INPUT_BYTES = 16 * 1024 * 1024;
 const MiB = 1024 * 1024;
-// V8's heap limit is the old generation plus three semi-spaces of young generation (32 MiB each by default on
-// 64-bit; `--max-semi-space-size` changes it). Only the old generation holds the parsed input.
-const DEFAULT_SEMI_SPACE_MIB = 32;
+// V8's heap limit is the old generation plus three semi-spaces of young generation; `--max-semi-space-size` sets
+// their size. Only the old generation holds the parsed input. The 64-bit default differs by Node version (16 MiB on
+// Node 20 and 22, 64 on 24, 32 on 26), so the largest is assumed: a smaller young generation only lowers the cap.
+const DEFAULT_SEMI_SPACE_MIB = 64;
 const SEMI_SPACE_FLAG = /--max[-_]semi[-_]space[-_]size(?:=|\s+)(\S*)/g;
 // Old-generation heap the hook needs: a fixed base plus this much per input byte. Measured (Node 26) with adversarial
 // inputs (empty objects with one email, nested arrays, two-byte strings): 0.67 MiB crashed at a 32 MiB old space,
@@ -23,7 +24,7 @@ function nextPowerOfTwo(n) {
   return power;
 }
 
-// Measured on Node 26: V8 rounds a positive value up to a power of two, takes 0 as "use the default" and ignores a
+// Measured on Node 20 to 26: V8 rounds a positive value up to a power of two, takes 0 as "use the default" and ignores a
 // negative value. Node refuses to start on any other value once its quotes are stripped (see nodeFlags), so treating
 // it as the default changes nothing.
 function semiSpaceFromFlag(raw, previous) {

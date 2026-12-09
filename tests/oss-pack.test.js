@@ -6,7 +6,10 @@ import { assertDocFrontmatter } from './helpers/frontmatter.js';
 const repoPath = (path) => new URL(`../${path}`, import.meta.url);
 const readRepo = (path) => readFileSync(repoPath(path), 'utf8');
 const WORKFLOWS = ['ci.yml', 'evals.yml', 'codeql.yml'];
-const SECURITY_ADVISORIES = 'https://github.com/enginemre/crash_pilot/security/advisories/new';
+// Matched as the whole YAML value or the whole markdown autolink, so another host cannot wrap it.
+const ADVISORIES_URL = String.raw`https:\/\/github\.com\/enginemre\/crash_pilot\/security\/advisories\/new`;
+const ADVISORIES_YAML_VALUE = new RegExp(String.raw`^\s+url: ${ADVISORIES_URL}$`, 'm');
+const ADVISORIES_AUTOLINK = new RegExp(String.raw`<${ADVISORIES_URL}>`);
 const DATA_CHECKBOX = 'I removed real user data, app ids and crash payloads from this report.';
 const DOCS = { 'docs/SECURITY.md': 'reference', 'docs/CONTRIBUTING.md': 'how-to', 'docs/CHANGELOG.md': 'reference' };
 const FILES = [
@@ -75,7 +78,7 @@ test('issue templates ask for scrubbed data and route vulnerabilities to private
   assert.match(bug, /required: true/);
   const config = readRepo('.github/ISSUE_TEMPLATE/config.yml');
   assert.match(config, /^blank_issues_enabled: false$/m);
-  assert.ok(config.includes(SECURITY_ADVISORIES));
+  assert.match(config, ADVISORIES_YAML_VALUE);
 });
 
 test('SECURITY, CONTRIBUTING and CHANGELOG follow the doc standard and are linked', () => {
@@ -85,7 +88,7 @@ test('SECURITY, CONTRIBUTING and CHANGELOG follow the doc standard and are linke
     assert.ok(index.includes(`(${path.slice('docs/'.length)})`), `docs/index.md links ${path}`);
   }
   const security = readRepo('docs/SECURITY.md');
-  assert.ok(security.includes(SECURITY_ADVISORIES));
+  assert.match(security, ADVISORIES_AUTOLINK);
   assert.match(security, /0\.1\.x/);
   const readme = readRepo('README.md');
   for (const path of ['docs/CONTRIBUTING.md', 'docs/SECURITY.md']) assert.ok(readme.includes(`(${path})`), `README links ${path}`);
