@@ -53,6 +53,9 @@ Details and limits: [references/privacy.md](references/privacy.md).
 
 - [Documentation index](docs/index.md)
 - [Product requirements](docs/PRD.md)
+- [Contributing](docs/CONTRIBUTING.md)
+- [Security policy](docs/SECURITY.md)
+- [Changelog](docs/CHANGELOG.md)
 
 ## License
 

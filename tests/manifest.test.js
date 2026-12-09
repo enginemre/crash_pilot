@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
+import { assertDocFrontmatter } from "./helpers/frontmatter.js";
 
 const readJson = (path) =>
   JSON.parse(readFileSync(new URL(`../${path}`, import.meta.url), "utf8"));
@@ -1265,15 +1266,7 @@ test("screens print the issue title verbatim and never fence a screen", () => {
 });
 
 const readRepo = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
-const FRONTMATTER_KEYS = ["type", "doc_kind", "title", "description", "tags"];
-
-function assertReferenceFrontmatter(name, text) {
-  const match = /^---\n([\s\S]*?)\n---\n/.exec(text);
-  assert.ok(match, `${name} starts with frontmatter`);
-  const keys = match[1].split("\n").map((line) => line.split(":")[0]);
-  assert.deepEqual(keys, FRONTMATTER_KEYS, `${name} has exactly the WEG frontmatter keys`);
-  assert.ok(match[1].includes("doc_kind: reference"), `${name} is a reference doc`);
-}
+const assertReferenceFrontmatter = (name, text) => assertDocFrontmatter(name, text, "reference");
 
 test("xcode-verdict-output.md documents every status and usage line of the script", () => {
   const doc = readRepo("docs/reference/xcode-verdict-output.md");
