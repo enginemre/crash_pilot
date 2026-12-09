@@ -11,6 +11,8 @@
   },
   "scripts": {
     "test": "node --test tests/*.test.js",
-    "test:e2e": "node --test tests/e2e/hook.e2e.js"
+    "test:e2e": "node --test tests/e2e/hook.e2e.js",
+    "demo:android": "node tests/e2e/make-fix-demo.js",
+    "demo:ios": "node tests/e2e/make-ios-fix-demo.js"
   }
 }

@@ -2,17 +2,24 @@
 // Builds the buildable demo Android project for the user-run `/crashpilot:fix` gate: a git repo whose history
 // mirrors the slice-2 gate (v4.10.0, v4.11.0 adds the coupon check, v4.12.0), so the fake-MCP fixtures in
 // tests/fixtures/rca and tests/fixtures/fix-lifecycle match its code. It never runs Gradle itself except
-// `<gradle> wrapper`, and never reads or writes the user's git config or identity.
+// `<gradle> wrapper`, and never reads or writes the user's git config or identity. Without `--gradle` it commits a
+// `gradlew` stub instead, so rca and `fix --dry-run` work offline; `--with-report` also saves a synthetic RCA under the
+// git-ignored .crashpilot/, so `/crashpilot:fix` runs without rca first.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ACTIVITY_PATH, CART_PATH, COUPON_CHECK, COUPON_FALLBACK, GITIGNORE, MANIFEST, ROOT_BUILD, SETTINGS, BOOTSTRAP_SETTINGS, TEST_PATH,
   appBuild, cartViewModelSource, cartViewModelTestSource, checkoutActivitySource,
 } from './fix-demo-sources.js';
+import { findReleaseBoundary } from '../../scripts/lib/release-boundary.js';
+import { saveReport } from '../../scripts/save-report.js';
+import { DEMO_ISSUE_ID, buildDemoReport } from './android-demo-report.js';
 
-const USAGE = 'usage: make-fix-demo.js <outDir> --gradle <path to a gradle 9.6.0 binary or its bin directory>';
+const USAGE = 'usage: make-fix-demo.js <outDir> [--gradle <path to a gradle 9.6.0 binary or its bin directory>] [--with-report]';
+const STUB_MESSAGE = 'This demo was made without Gradle: rca and fix --dry-run work, tests do not run. Rerun make-fix-demo.js with --gradle to run them.';
+const GRADLEW_STUB = `#!/bin/sh\necho '${STUB_MESSAGE}' >&2\nexit 1\n`;
 const GRADLE_VERSION = '9.6.0';
 const MAIN_BRANCH = 'main';
 const FIXED_BRANCH = 'already-fixed';
@@ -35,9 +42,16 @@ const RELEASES = [
 class UsageError extends Error {}
 
 function parseArgs(argv) {
-  const [outArg, flag, gradleArg, ...rest] = argv;
-  if (!outArg || outArg.startsWith('--') || flag !== '--gradle' || !gradleArg || rest.length > 0) throw new UsageError(USAGE);
-  return { outDir: resolve(outArg), gradle: resolveGradle(resolve(gradleArg)) };
+  const options = { outDir: undefined, gradlePath: undefined, withReport: false };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--with-report') options.withReport = true;
+    else if (arg === '--gradle' && argv[i + 1] && !argv[i + 1].startsWith('--') && !options.gradlePath) options.gradlePath = argv[(i += 1)];
+    else if (!arg.startsWith('--') && !options.outDir) options.outDir = arg;
+    else throw new UsageError(USAGE);
+  }
+  if (!options.outDir) throw new UsageError(USAGE);
+  return { outDir: resolve(options.outDir), gradle: options.gradlePath && resolveGradle(resolve(options.gradlePath)), withReport: options.withReport };
 }
 
 function resolveGradle(path) {
@@ -69,7 +83,14 @@ function commitAll(repo, subject) {
 // Lightweight tags need no identity and no signing.
 const tagHead = (repo, version) => git(repo, ['tag', `v${version}`]);
 
+// Without Gradle the demo still needs a gradlew that fails loudly, so a test run never looks like it passed.
+function writeGradlewStub(repo) {
+  writeFiles(repo, { gradlew: GRADLEW_STUB });
+  chmodSync(join(repo, 'gradlew'), 0o755);
+}
+
 function createWrapper(repo, gradle) {
+  if (!gradle) return writeGradlewStub(repo);
   writeFiles(repo, { 'settings.gradle.kts': BOOTSTRAP_SETTINGS });
   const run = spawnSync(gradle, ['wrapper', '--gradle-version', GRADLE_VERSION], { cwd: repo, encoding: 'utf8' });
   if (run.status !== 0) throw new Error(`gradle wrapper failed (exit ${run.status ?? run.error?.code}): ${(run.stderr ?? '').trim().split('\n').at(-1)}`);
@@ -116,23 +137,37 @@ function writeLocalProperties(repo) {
   return true;
 }
 
-function describeDemo(outDir, hasSdk) {
+// The boundary commits only exist once the history is built, so the report is composed from the finished repo.
+function readReportHistory(repo) {
+  const candidate = findReleaseBoundary(repo, '4.11.0');
+  const [date, author, subject] = git(repo, ['log', '-1', '--format=%cs%x1f%an%x1f%s', candidate.boundary.commit]).trim().split('\x1f');
+  return { toBoundary: findReleaseBoundary(repo, '4.12.0'), fromBoundary: candidate, candidate: { commit: candidate.boundary.commit, date, author, subject } };
+}
+
+function writeDemoReport(repo) {
+  saveReport(repo, DEMO_ISSUE_ID, buildDemoReport(readReportHistory(repo)));
+}
+
+function describeDemo({ outDir, gradle, withReport }, hasSdk) {
   return [
     `Demo project ready: ${outDir}`,
     `History on ${MAIN_BRANCH}: ${RELEASES.map((r) => `v${r.version}`).join(', ')} (HEAD = v4.12.0); branch ${FIXED_BRANCH}: applyCoupon returns false for expired coupons`,
     `Crash fixtures: ${rcaFixtures} (CartViewModel.kt:142), ${lifecycleFixtures} (CheckoutActivity.kt:57)`,
     hasSdk ? 'local.properties written from ANDROID_HOME (ignored by git)' : 'No local.properties: set ANDROID_HOME and rerun, or write sdk.dir yourself',
-    `Build check: cd ${outDir} && ./gradlew :app:testDebugUnitTest`,
+    ...(withReport ? [`Saved report: .crashpilot/reports/${DEMO_ISSUE_ID}.md (run /crashpilot:fix ${DEMO_ISSUE_ID} in the demo)`] : []),
+    gradle ? `Build check: cd ${outDir} && ./gradlew :app:testDebugUnitTest` : 'No Gradle: gradlew is a stub, so only rca and fix --dry-run work. Rerun with --gradle to run tests.',
   ].join('\n');
 }
 
 function main(argv) {
-  const { outDir, gradle } = parseArgs(argv);
+  const options = parseArgs(argv);
+  const { outDir, gradle, withReport } = options;
   assertEmptyOutDir(outDir);
   mkdirSync(outDir, { recursive: true });
   buildHistory(outDir, gradle);
   addAlreadyFixedBranch(outDir);
-  console.log(describeDemo(outDir, writeLocalProperties(outDir)));
+  if (withReport) writeDemoReport(outDir);
+  console.log(describeDemo(options, writeLocalProperties(outDir)));
 }
 
 try {

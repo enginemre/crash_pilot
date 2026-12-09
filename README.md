@@ -39,6 +39,8 @@ claude plugin install crashpilot@crashpilot
 claude --plugin-dir <path-to-this-repo>
 ```
 
+No Firebase account yet? [Try CrashPilot offline](docs/tutorials/try-crashpilot-offline.md) on a generated demo app with a bundled synthetic crash.
+
 ## Privacy
 
 - CrashPilot installs a PostToolUse hook that masks PII in Crashlytics MCP tool output. It is global while the plugin is enabled, so it also masks the output of Firebase's own plugin and any other Firebase MCP server's Crashlytics tools.
