@@ -11,7 +11,7 @@ Explain one Android or iOS (Swift, Objective-C) Crashlytics issue: which frame, 
 
 Project root: the current working directory. Issue and app: from `$ARGUMENTS` (step 1).
 
-**Work silently. Output contract.** From your first tool call until the screen, every message holds tool calls only, with no text, including the message that carries a tool call. A status belongs in the Bash `description` or in the agent prompt's gaps. There are two exceptions: the single line of step 7 when the investigator starts in the background, and one status line when Claude Code itself asks for one mid-run (a "the user hasn't heard from you" reminder): at most 10 words and no data from the crash, then continue; never more than one such line before the screen. Apart from those two lines, the visible text of a run is one of:
+**Work silently. Output contract.** Never write a step number, step title or other progress label: the steps are for you, not the screen. From your first tool call until the screen, every message holds tool calls only, with no text, including the message that carries a tool call. A status belongs in the Bash `description` or in the agent prompt's gaps. There are two exceptions: the single line of step 7 when the investigator starts in the background, and one status line when Claude Code itself asks for one mid-run (a "the user hasn't heard from you" reminder): at most 10 words and no data from the crash, then continue; never more than one such line before the screen. Apart from those two lines, the visible text of a run is one of:
 - a stop ending: the exact text a step gives, and the run's only text; or
 - the screen (step 8), or the one line of step 7 followed, in a later turn, by the screen. After the screen come only step 9 (the Save dialog, then its result lines) and, later, answers to the user's follow-up questions.
 
@@ -147,7 +147,7 @@ Only for `found` or `ambiguous`. Run `release-boundary.js` for the sampled event
 ## Step 7: Delegate
 
 Call the Agent tool once, without `run_in_background`. Claude Code may start the agent in the background anyway:
-- **Its result says it was launched in the background** (an "Async agent launched" style result): write exactly one line in the user's language meaning "Investigating code and git history…" (English: `Investigating code and git history…`) and end the turn. No other text, no polling, no wakeup, no second Agent call. When the agent's result arrives, print the screen (step 8) with no preface.
+- **Its result says it was launched in the background** (an "Async agent launched" style result): write exactly one line in the user's language meaning "Investigating code and git history… the result appears here by itself; no need to type anything." (English: `Investigating code and git history… the result appears here by itself; no need to type anything.`) and end the turn. No other text, no polling, no wakeup, no second Agent call. When the agent's result arrives, print the screen (step 8) with no preface.
 - **It ran in the foreground:** its tool result is the findings. Go straight to the screen, with no line first.
 
 Use `subagent_type: "crashpilot:crash-investigator"` and one prompt holding only these inputs, each under its label:
@@ -247,7 +247,8 @@ Answer from this run's findings, concisely. When the report was saved and the us
 | Citing a commit that is not in `candidates` | Drop the citation; drop a claim left uncited |
 | Inventing findings when the agent block is missing | Root cause "Not determined", Confidence Low, the gap |
 | Text in a message before the screen, even next to a tool call | Every message from the first tool call until the screen holds tool calls only; status goes into the Bash `description` or the agent prompt's gaps. The two exceptions are the one step 7 line and one status line that Claude Code asks for |
-| More than the one step 7 line while the agent runs in the background, or polling, a wakeup or a second Agent call | One line `Investigating code and git history…`, end the turn, print the screen when the result arrives |
+| More than the one step 7 line while the agent runs in the background, or polling, a wakeup or a second Agent call | One line `Investigating code and git history… the result appears here by itself; no need to type anything.`, end the turn, print the screen when the result arrives |
+| Printing `Step N` or a step title | Steps are internal; print only the screens |
 | A line before the screen when the agent ran in the foreground | Straight to the screen |
 | Save dialog before the screen, or "Not saved …" in a later message in a headless run | Screen first, then step 9; know early whether you can ask |
 | A `[file:…]` citation for a stale line or a file absent at the shipped build | Only the citations step 7 allows; Confidence Low |

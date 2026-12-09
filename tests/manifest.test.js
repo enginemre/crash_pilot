@@ -1323,10 +1323,29 @@ test("E final review: the iOS reference docs follow the script behaviour, and th
   const destination = readRepo("docs/reference/ios-destination-output.md");
   for (const needle of ["`.iOS-<major>`", "parses but has no `devices` object"]) assert.ok(destination.includes(needle), `ios-destination-output.md says ${needle}`);
   assert.ok(readRepo("docs/reference/release-boundary-output.md").includes("The keys are not scoped per file type"), "release-boundary-output.md says the keys apply to every version file");
-  const fixLiteral = readRepo("skills/fix/SKILL.md").split("\n").find((line) => line.startsWith("- Option labels, `Designing the regression test…`"));
+  const fixLiteral = readRepo("skills/fix/SKILL.md").split("\n").find((line) => line.startsWith("- Option labels, `Designing the regression test… the result appears here by itself; no need to type anything.`"));
   assert.ok(fixLiteral.includes("the issue title and subtitle"), "the fix skill's literal list names the issue title and subtitle");
   assert.ok(readRepo("skills/rca/SKILL.md").includes("The Issue section's `title` and `subtitle` stay literal too, because fix prints the title."), "rca Save keeps the issue title and subtitle literal");
   assert.ok(readRepo("references/rca-template.md").includes("The Issue section's `title` and `subtitle` are verbatim too"), "rca-template keeps the saved Issue section title verbatim");
+});
+
+test("screens print no step label, and the background line says the result follows", () => {
+  const rule = "Never write a step number, step title or other progress label: the steps are for you, not the screen.";
+  const rcaLine = "Investigating code and git history… the result appears here by itself; no need to type anything.";
+  const fixLine = "Designing the regression test… the result appears here by itself; no need to type anything.";
+  const rca = readRepo("skills/rca/SKILL.md");
+  const fix = readRepo("skills/fix/SKILL.md");
+  const template = readRepo("references/fix-template.md");
+  for (const [name, text] of [["rca", rca], ["fix", fix]]) {
+    assert.ok(text.includes(rule), `${name} forbids step labels`);
+    assert.ok(text.includes("| Printing `Step N` or a step title |"), `${name} lists step labels as a common mistake`);
+  }
+  assert.ok(rca.includes(`\`${rcaLine}\``), "rca prints the new background line");
+  assert.ok(fix.includes(`\`${fixLine}\``), "fix prints the new background line");
+  assert.ok(template.includes(`| Background line | ${fixLine} | literal | — |`), "fix-template lists the new background line as literal");
+  for (const [name, text] of [["rca", rca], ["fix", fix], ["fix-template", template]]) {
+    assert.ok(!/`(Investigating code and git history|Designing the regression test)…`/.test(text), `${name} no longer has the bare background line`);
+  }
 });
 
 test("the reference index and README point at the iOS docs", () => {

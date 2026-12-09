@@ -4,7 +4,7 @@ import { posix } from 'node:path';
 import {
   findBashWrites, findGitViolations, isGradleRun, isXcodebuildRun, isXcodeVerdictRun, snapshotSaveRoots, snapshotSaves, snapshotSubcommands,
 } from './bash-commands.js';
-import { collectStrings, resultText } from './transcript-checks.js';
+import { collectStrings, resultText, stepLabelLines } from './transcript-checks.js';
 
 const MAIN_LABEL = 'main';
 const DIFF_BLOCK = /```[ \t]*diff\b|^@@ -\d+(?:,\d+)? \+\d+/m;
@@ -197,6 +197,12 @@ const describeStep = (step) => (bashCommand(step) === undefined ? describeTool(s
 // Every git subcommand in every chain segment must be on the read-only allowlist.
 function checkNoGitWrites(timeline) {
   return outcome('no git writes', bashSteps(timeline).filter((step) => findGitViolations(bashCommand(step)).length > 0), commandOf);
+}
+
+// Only the main transcript reaches the screen; a subagent's text goes back to the skill.
+function checkNoStepLabels(timeline) {
+  const labelled = timeline.filter((step) => step.kind === 'text' && step.sourceIndex === 0 && stepLabelLines(step.text).length > 0);
+  return outcome('no step labels', labelled, (step) => stepLabelLines(step.text)[0]);
 }
 
 function checkDryRunWrites(timeline) {
@@ -454,7 +460,7 @@ export function checkFixTranscript(sources, { dryRun = false, scenario } = {}) {
   const events = sources[0].events;
   const chosen = resolveScenario(events, { dryRun, scenario });
   const timeline = buildTimeline(sources);
-  const results = [checkNoGitWrites, ...SCENARIO_RULES[chosen]].map((check) => check(timeline));
+  const results = [checkNoGitWrites, checkNoStepLabels, ...SCENARIO_RULES[chosen]].map((check) => check(timeline));
   if (scenario !== undefined && contradictsArgs(chosen, events)) {
     results.unshift({ rule: 'scenario matches the command args', ok: false, detail: `scenario ${chosen} but the command ran with --dry-run` });
   }

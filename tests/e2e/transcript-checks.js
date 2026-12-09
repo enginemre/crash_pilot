@@ -240,6 +240,17 @@ function assistantTexts(events) {
     .filter((b) => b.type === 'text' && typeof b.text === 'string').map((b) => b.text);
 }
 
+// The skills' steps are internal; a line such as "Step 4: delegate." on the screen is a contract break.
+const STEP_LABEL = /^\s*(#+\s*)?step \d+\b/i;
+
+/** The lines of one assistant text that start with a step number. */
+export const stepLabelLines = (text) => text.split('\n').filter((line) => STEP_LABEL.test(line));
+
+/** Assistant text lines that start with a step number, in transcript order. */
+export function findStepLabels(events) {
+  return assistantTexts(events).flatMap(stepLabelLines);
+}
+
 function assistantThinking(events) {
   return events.filter((e) => e.type === 'assistant').flatMap(contentBlocks)
     .filter((b) => b.type === 'thinking' && typeof b.thinking === 'string').map((b) => b.thinking);
