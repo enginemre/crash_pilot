@@ -7,11 +7,11 @@ import { runInNewContext } from 'node:vm';
 const MAX_RATIO = 6;
 const RUNS = 3;
 const ATTEMPTS = 3;
-// Timer noise can double a sub-millisecond run; below this floor the ratio says nothing.
+// Timer noise can double a sub-millisecond run; below this floor the ratio says nothing. Both sizes must reach it:
+// a small run raised to the floor turns the ratio into t(4N) / FLOOR_MS, which a quadratic run near 6 * FLOOR_MS
+// passed on a faster re-measurement.
 const FLOOR_MS = 5;
-// Below this, t(4N) / FLOOR_MS stays under MAX_RATIO whatever the growth, so the check could never fail.
-const MIN_LARGE_MS = MAX_RATIO * FLOOR_MS;
-// A faster machine than the one a size was tuned on would stay under MIN_LARGE_MS: grow the input, then the repeat
+// A faster machine than the one a size was tuned on would stay under FLOOR_MS: grow the input, then the repeat
 // count, instead of failing a correct suite. Both caps bound the run time on a machine where nothing reaches the floor.
 const MAX_GROWTH = 2 ** 12;
 const MAX_REPEAT_GROWTH = 2 ** 10;
@@ -46,7 +46,7 @@ const repeated = (run, repeat) => (input) => {
 };
 
 /**
- * Finds the smallest size, then repeat count, at which t(4N) reaches MIN_LARGE_MS. Returns null when both caps are
+ * Finds the smallest size, then repeat count, at which t(N) reaches FLOOR_MS. Returns null when both caps are
  * reached first: such a run cannot be timed, so it proves nothing either way.
  */
 function findMeasurableInput({ size, makeInput, run, repeat }) {
@@ -57,7 +57,7 @@ function findMeasurableInput({ size, makeInput, run, repeat }) {
     for (let grownRepeat = repeat; grownRepeat <= repeat * MAX_REPEAT_GROWTH; grownRepeat *= 2) {
       const runRepeated = repeated(run, grownRepeat);
       const measured = measureRatio(small, large, runRepeated);
-      if (measured.largeMs >= MIN_LARGE_MS) return { small, large, runRepeated, measured };
+      if (measured.smallMs >= FLOOR_MS) return { small, large, runRepeated, measured };
       if (!isLastSize) break;
     }
   }
@@ -65,8 +65,8 @@ function findMeasurableInput({ size, makeInput, run, repeat }) {
 }
 
 /**
- * Times `run` on inputs of `size` and `4 * size` and asserts t(4N) / t(N) < 6, best of 3 each. When t(4N) stays under
- * MIN_LARGE_MS, the size doubles (then the repeat count) until it does. A load burst can push one measurement over;
+ * Times `run` on inputs of `size` and `4 * size` and asserts t(4N) / t(N) < 6, best of 3 each. When t(N) stays under
+ * FLOOR_MS, the size doubles (then the repeat count) until it does. A load burst can push one measurement over;
  * a quadratic cost (about 16x) cannot pass any of the attempts.
  */
 export function assertLinearTime({ label, size, makeInput, run, repeat = 1 }) {

@@ -22,6 +22,22 @@ test('a quadratic run still fails', () => {
   );
 });
 
+function busyWait(ms) {
+  const until = performance.now() + ms;
+  while (performance.now() < until);
+}
+
+test('a quadratic run whose small input is under the timer floor fails even when a re-measurement is faster', () => {
+  // t(n) = 1.9 ms * (n / 100)^2: the first size gives 1.9 ms and 30.4 ms, a ratio of 6.1 only because 1.9 ms is
+  // raised to the 5 ms floor. Later runs of that large input take 5% less, as a quieter moment on a CI runner did.
+  let largeRuns = 0;
+  const run = (n) => {
+    const jitter = n === 400 && ++largeRuns > 3 ? 0.95 : 1;
+    busyWait(1.9 * (n / 100) ** 2 * jitter);
+  };
+  assert.throws(() => assertLinearTime({ label: 'floor', size: 100, makeInput: (n) => n, run }), /4x input took/);
+});
+
 test('the floor is reached by growing size, not by failing', () => {
   const sizes = [];
   const spy = (n) => {
