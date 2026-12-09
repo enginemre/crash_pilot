@@ -5,7 +5,7 @@ The `fix` skill prints its screens and asks its questions with this template. Th
 ## Rules
 
 - No narration. Print a screen, ask its question, or end. A screen is at most about 40 lines plus code blocks.
-- When the agent runs in the background, print one line only: `Designing the regression test…`.
+- When the agent runs in the background, print one line only: `Designing the regression test… the result appears here by itself; no need to type anything.`
 - Literal, never translated or reworded: every option label, the background line, the dry-run patch label, and the `<issue title>` and `<subtitle>` of a screen's first line. The transcript checks match the option labels. `<issue title>` is the issue `title` verbatim, its leading `[<LIBRARY>]` part and letter case included: `[DemoShop] CartViewModel.swift - CartViewModel.applyCoupon(expired:)`, never `DemoShop CartViewModel.swift - …`. A screen's first line starts with `<issue title>`: no label, word or other text goes before it, in any language.
 - The fence around a screen in this template is not part of the screen: print the screen as plain text, and fence only the code and diff blocks inside it. Never fence one screen line or the whole screen.
 - Translated into the user's conversation language: every question sentence, the dirty-target sentence, the failure reasons, the evidence lines, the end lines and the screen labels. This template gives them in English. Keep their meaning and their placeholders.
@@ -17,7 +17,7 @@ The `fix` skill prints its screens and asks its questions with this template. Th
 
 | Use | Question or line | Text is | Options (literal) |
 | --- | --- | --- | --- |
-| Background line | Designing the regression test… | literal | — |
+| Background line | Designing the regression test… the result appears here by itself; no need to type anything. | literal | — |
 | Drift not checked (plan screens, `drift.changed: null`) | Drift not checked (<gap>). | translated | — |
 | Gate 1 | Write `<testFile>` and run `<command>`? | translated | `Write and run` / `Cancel` |
 | Gate 1 (iOS) | Write `<testFile>`, then build and run `<testId>`? | translated | `Write and run` / `Cancel` |

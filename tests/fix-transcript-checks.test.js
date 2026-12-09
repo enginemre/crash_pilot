@@ -368,3 +368,19 @@ test('iOS: a save whose root is spelled differently falls back to the saved rela
   const events = iosApplyRun().map((e) => JSON.parse(JSON.stringify(e).replaceAll('/work/', '/Users/x/E2ETests/demo/').replaceAll("'/work'", "'.'")));
   assert.deepEqual(failed(run(events)), []);
 });
+
+const withText = (text) => [...applyRun().slice(0, 1), say(text), ...applyRun().slice(1)];
+
+test('a step label in the main transcript fails "no step labels"; the background line passes', () => {
+  assert.ok(failed(run(withText('Step 4: delegate.'))).includes('no step labels'));
+  assert.ok(failed(run(withText('## Step 7: Delegate'))).includes('no step labels'));
+  assert.deepEqual(failed(run(withText('Designing the regression test… the result appears here by itself; no need to type anything.'))), []);
+});
+
+test('"no step labels" runs in every scenario, and a subagent step label is not on the screen', () => {
+  for (const scenario of ['apply', 'not-red', 'gate2-cancel', 'no-writes']) {
+    assert.ok(run([prompt('x')], { scenario }).results.some((r) => r.rule === 'no step labels'), scenario);
+  }
+  const report = run(applyRun(), {}, [[say('Step 2: read siblings.')]]);
+  assert.equal(failed(report).includes('no step labels'), false);
+});

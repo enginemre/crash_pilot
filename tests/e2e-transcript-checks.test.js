@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { redactText } from '../scripts/lib/redact-core.js';
 import {
-  checkRedaction, findCrashlyticsToolResults, findForbiddenValues, findSpillReads, findUnredactedPii, isSpillRead,
+  checkRedaction, findCrashlyticsToolResults, findForbiddenValues, findSpillReads, findStepLabels, findUnredactedPii, isSpillRead,
   localRecordLeaks, parseForbidList, parseJsonl, parseJsonlReport, FORBIDDEN, REQUIRED,
 } from './e2e/transcript-checks.js';
 
@@ -726,4 +726,10 @@ test('verify-real-transcript fails a fix session without --forbid, and a session
   const nothing = runVerifier([final('nothing here')], FORBID_EMAIL);
   assert.equal(nothing.status, 1);
   assert.match(nothing.stdout, /^FAIL no crashlytics results found/m);
+});
+
+test('findStepLabels returns assistant text lines that start with a step number', () => {
+  const text = (t) => ({ type: 'assistant', message: { content: [{ type: 'text', text: t }] } });
+  assert.deepEqual(findStepLabels([text('Step 4: delegate.'), text('ok\n### step 12 done'), text('Two steps later, done.')]), ['Step 4: delegate.', '### step 12 done']);
+  assert.deepEqual(findStepLabels([text('Investigating code and git history… the result appears here by itself; no need to type anything.')]), []);
 });

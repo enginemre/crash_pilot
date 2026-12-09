@@ -1,0 +1,54 @@
+name: Bug report
+description: Something in CrashPilot does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not paste real crash data. Replace user ids, emails, app ids, custom keys and stack traces from your app with placeholders.
+        A security problem (a redaction miss, a spill-guard bypass, a write outside fix's snapshot, any git write) goes to a private security advisory instead: see docs/SECURITY.md.
+  - type: input
+    id: command
+    attributes:
+      label: Command
+      description: The exact command you ran.
+      placeholder: /crashpilot:rca --fixture android-illegal-state
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: The screen or the error line, with real data replaced by placeholders.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Output of `claude --version` and `node --version`, and the CrashPilot commit or version.
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: App platform
+      options:
+        - Android
+        - iOS
+        - Not app-specific
+    validations:
+      required: true
+  - type: checkboxes
+    id: data
+    attributes:
+      label: Data
+      options:
+        - label: I removed real user data, app ids and crash payloads from this report.
+          required: true

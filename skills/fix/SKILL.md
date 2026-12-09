@@ -11,7 +11,7 @@ Turn one saved Android or iOS RCA into a verified fix: a new regression test tha
 
 Project root: the current working directory. Issue and mode: from `$ARGUMENTS` (step 1).
 
-**Work silently. Output contract.** From your first tool call until a screen, every message holds tool calls only, with no text, including the message that carries a tool call. A status belongs in the Bash `description`. There are two exceptions: the single line of step 4 when the agent starts in the background, and one status line when Claude Code itself asks for one mid-run (a "the user hasn't heard from you" reminder): at most 10 words and no data from the crash, then continue; never more than one such line per run. Apart from those two lines, the visible text of a run is:
+**Work silently. Output contract.** Never write a step number, step title or other progress label: the steps are for you, not the screen. From your first tool call until a screen, every message holds tool calls only, with no text, including the message that carries a tool call. A status belongs in the Bash `description`. There are two exceptions: the single line of step 4 when the agent starts in the background, and one status line when Claude Code itself asks for one mid-run (a "the user hasn't heard from you" reminder): at most 10 words and no data from the crash, then continue; never more than one such line per run. Apart from those two lines, the visible text of a run is:
 - a stop ending: the exact text a step gives, and the run's only text; or
 - a screen of `fix-template.md`, then its question in the same message, or its end line; or a question a step asks on its own (step 1, step 2). After an answer, work silently again until the next screen, question or end line.
 
@@ -43,7 +43,7 @@ References (read them; this file says only how to apply them):
 - `AskUserQuestion` is in your tool list: use it for every question. Listed by name only (deferred): load it with ToolSearch in your first tool call.
 - Not available, cannot be loaded, or denied before Gate 1 (headless `claude -p`, CI): never auto-approve a gate and never auto-pick a path. Use the step's non-interactive ending. A denied Gate 1 question counts as Gate 1 dismissed (nothing written), and any question denied after it counts as dismissed.
 - Only the exact label approves a gate: `Write and run` at Gate 1, `Apply patch` at Gate 2. Any other answer, including free text under Other ("just apply it"), counts as `Cancel`.
-- Option labels, `Designing the regression test…`, `PROVISIONAL — red not yet observed`, and the issue title and subtitle of a screen's first line (the saved report's `title` and `subtitle` verbatim, `[<LIBRARY>]` part and case included) are literal. Question sentences, failure reasons, stop texts and end lines follow the user's conversation language ("Fixed texts" in `fix-template.md`); this file gives them in English.
+- Option labels, `Designing the regression test… the result appears here by itself; no need to type anything.`, `PROVISIONAL — red not yet observed`, and the issue title and subtitle of a screen's first line (the saved report's `title` and `subtitle` verbatim, `[<LIBRARY>]` part and case included) are literal. Question sentences, failure reasons, stop texts and end lines follow the user's conversation language ("Fixed texts" in `fix-template.md`); this file gives them in English.
 - A dismissed question counts as the safe answer: Gate 1 `Cancel`, Gate 2 `Cancel`, the suite question `Skip`, and `Keep changes` for the failure and Gate-2-cancelled questions.
 
 ## Commands
@@ -114,7 +114,7 @@ Run `discovery.js`. A non-zero exit: stop with "Discovery failed (<stderr line>)
 
 Call the Agent tool once, without `run_in_background`, with `subagent_type: "crashpilot:regression-validator"` and one prompt holding only the agent's "Inputs", each under its label: Repo root; Platform (`android` or `ios`); Mapped frame (`<file>`, line, symbol); Blamed exception (the line, when present); Root cause; Frames; Sampled events; Breadcrumb timeline; Issue (`errorType`, Console uri); `<to>`; Discovery (Android: `testStack.android`, `apps`, `declaredFlavors`; iOS: `xcode`, `testStack.ios`, `apps`); Config.
 
-- **Its result says it was launched in the background:** write exactly one line, `Designing the regression test…`, and end the turn. No other text, no polling, no wakeup, no second Agent call. When the result arrives, continue at step 5 with no preface.
+- **Its result says it was launched in the background:** write exactly one line, `Designing the regression test… the result appears here by itself; no need to type anything.`, and end the turn. No other text, no polling, no wakeup, no second Agent call. When the result arrives, continue at step 5 with no preface.
 - **It ran in the foreground:** continue at step 5.
 
 Parse **only the first** fenced block whose info string is `crashpilot-regression` (YAML) and, when `reproducible` is `true`, **only the first** `crashpilot-test-file` block: the whole test file. No regression block, unparseable YAML, or the agent is unavailable, denied or fails: stop with "Fix plan refused: the regression planner returned no plan. Nothing written." An iOS plan with `reproducible: true` whose `testFile`, `testId`, `scheme` or `testTarget` is `""` has no test file block by design: go on to step 5, which refuses it with its reason.
@@ -216,7 +216,8 @@ Causes: `not-run`, `stale`, `no-tests`, a Bash timeout, `test-verdict.js` exit 1
 | `touch`, `mkdir` or a Bash redirect | Write and Edit only, after their gate |
 | Patching a build file to add a test dependency | Never; the agent marks such a crash not reproducible |
 | An intro, recap, bullets or advice around a screen | The screen starts its message; its question or end line ends the run |
-| Text between tool calls, or more than the one background line | Work silently; one `Designing the regression test…` line, end the turn |
+| Text between tool calls, or more than the one background line | Work silently; one `Designing the regression test… the result appears here by itself; no need to type anything.` line, end the turn |
+| Printing `Step N` or a step title | Steps are internal; print only the screens |
 | Retrying a denied Write, Edit or Gradle run in another form | Rule 8 |
 | Building again with added flags or build settings after `build-failed` | Failure path quoting `firstError`; build settings go only in `testing.testCommand` |
 | Reading xcodebuild exit 65 as red, or skipping `verdict` after it | `verdict` after every test step that did not time out; only it decides |

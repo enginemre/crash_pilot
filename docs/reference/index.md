@@ -17,4 +17,5 @@ tags: [index, reference]
 - [test-verdict-output.md](test-verdict-output.md) — Arguments, JSON fields, statuses, exit codes and the result-file location rule of `scripts/test-verdict.js`, which decides red or green from Gradle's JUnit XML.
 - [xcode-verdict-output.md](xcode-verdict-output.md) — Commands, JSON fields, statuses, the reproduces rule and exit codes of `scripts/xcode-verdict.js`, which hands out result-bundle paths and decides built or not and red or green from xcodebuild result bundles.
 - [ios-destination-output.md](ios-destination-output.md) — Output, simulator pick order and exit codes of `scripts/ios-destination.js`, which picks the iPhone simulator for xcodebuild's `-destination`.
+- [triage-score-output.md](triage-score-output.md) — Input fields, output rows, priority rules, exit codes and stderr lines of `scripts/triage-score.js`, the deterministic scorer behind `/crashpilot:triage`.
 - [crashpilot-config.md](crashpilot-config.md) — Keys, types and validation behavior of the optional `.crashpilot.json` file.

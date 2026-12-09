@@ -13,6 +13,10 @@ const MALFORMED_ENV = 'CRASHPILOT_FAKE_MALFORMED';
 // stack (Node 26: 3000 levels pass, 4000 fail). The RangeError is the failure the hook must answer with WITHHELD.
 // 8000 levels doubles that margin and stays far below what a client's own JSON.stringify can handle (20000 pass).
 const MALFORMED_DEPTH = 8000;
+// JSON.stringify overflows at 8000 levels on Node 20 to 24, so the reply carries a placeholder string and send()
+// swaps in this JSON text, written out directly.
+const DEEP_PLACEHOLDER = 'crashpilot-fake-deep-nesting';
+const DEEP_JSON = `${'['.repeat(MALFORMED_DEPTH)}"synthetic leaf"${']'.repeat(MALFORMED_DEPTH)}`;
 
 // Tool name to the fixture file it is served from when CRASHPILOT_FAKE_FIXTURES names a directory.
 const DIR_FIXTURES = {
@@ -135,18 +139,12 @@ function loadTools() {
 }
 const TOOLS = new Map(loadTools().map((tool) => [tool.definition.name, tool]));
 
-function nestDeeply(depth) {
-  let value = 'synthetic leaf';
-  for (let level = 0; level < depth; level++) value = [value];
-  return value;
-}
-
 // The fixture text stays in a normal text block, so a hook that fails open would show it to the model. The deep
 // parts sit where a client may forward them: `structuredContent` of the result and `_meta` of the block.
 function malformedResult(text) {
   return {
-    content: [{ type: 'text', text, _meta: { nested: nestDeeply(MALFORMED_DEPTH) } }],
-    structuredContent: { nested: nestDeeply(MALFORMED_DEPTH) },
+    content: [{ type: 'text', text, _meta: { nested: DEEP_PLACEHOLDER } }],
+    structuredContent: { nested: DEEP_PLACEHOLDER },
   };
 }
 
@@ -181,7 +179,8 @@ const handlers = {
 };
 
 function send(message) {
-  process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
+  const json = JSON.stringify({ jsonrpc: '2.0', ...message }).replaceAll(`"${DEEP_PLACEHOLDER}"`, DEEP_JSON);
+  process.stdout.write(`${json}\n`);
 }
 
 function handleMessage(message) {

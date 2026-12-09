@@ -144,8 +144,15 @@ test('uses synthetic identifiers only', () => withDemo(({ out, gradle, spawn, gi
   assert.doesNotMatch(text.replaceAll('com.example.crashpilot', '').replaceAll('com.android', ''), /\bcom\.(?!example)[a-z]+\.[a-z]+/);
 }));
 
-test('refuses a missing --gradle, a missing gradle binary and a non-empty outDir', () => withDemo(({ base, out, gradle, spawn }) => {
-  assert.equal(spawn([out]).status, 2);
+const USAGE_LINE = 'usage: make-fix-demo.js <outDir> [--gradle <path to a gradle 9.6.0 binary or its bin directory>] [--with-report]';
+
+test('refuses --gradle without a value, an unknown flag, a missing gradle binary and a non-empty outDir', () => withDemo(({ base, out, gradle, spawn }) => {
+  for (const args of [[out, '--gradle'], [out, '--nope'], [], ['--with-report']]) {
+    const run = spawn(args);
+    assert.equal(run.status, 2, args.join(' '));
+    assert.equal(run.stderr.trim(), USAGE_LINE, args.join(' '));
+    assert.equal(existsSync(out), false, 'nothing written');
+  }
   assert.equal(spawn([out, '--gradle', join(base, 'nope')]).status, 2);
   mkdirSync(out);
   writeFileSync(join(out, 'keep.txt'), 'x');
@@ -200,6 +207,53 @@ test('fix-lifecycle fixtures are served by the fake MCP and match the demo', () 
   assert.equal(status, 0);
   assert.equal(JSON.parse(stdout.split('\n')[0]).result.tools.length, 3);
 });
+
+const STUB_LINE = 'This demo was made without Gradle: rca and fix --dry-run work, tests do not run. Rerun make-fix-demo.js with --gradle to run them.';
+
+test('without --gradle the demo has a gradlew stub, the tags and the crash line, and a clean tree', () => withDemo(({ out, spawn, git }) => {
+  const run = spawn([out]);
+  assert.equal(run.status, 0, run.stderr);
+  const stub = spawnSync(join(out, 'gradlew'), [':app:testDebugUnitTest'], { cwd: out, encoding: 'utf8' });
+  assert.equal(stub.status, 1);
+  assert.equal(stub.stderr.trim(), STUB_LINE);
+  assert.deepEqual(git('tag', '--list').stdout.split('\n').filter(Boolean).sort(), ['v4.10.0', 'v4.11.0', 'v4.12.0']);
+  assert.match(lineOf(readFileSync(join(out, CART), 'utf8'), 142), /check\(!expired\)/);
+  assert.ok(git('ls-files').stdout.split('\n').includes('gradlew'), 'the stub is committed');
+  assert.equal(git('status', '--porcelain').stdout, '');
+}));
+
+const ISSUE_ID = '5f2c9a7d3e1b4c6a8f0e2d4b6a8c0e1f';
+const REPORT = `.crashpilot/reports/${ISSUE_ID}.md`;
+const tableRows = (report) => report.split('\n').filter((line) => line.startsWith('|')).map((line) => line.split('|').slice(1, -1).map((cell) => cell.trim()));
+
+test('--with-report writes a report fix can parse, with commits of the generated history', () => withDemo(({ out, spawn, git }) => {
+  const run = spawn([out, '--with-report']);
+  assert.equal(run.status, 0, run.stderr);
+  const report = readFileSync(join(out, REPORT), 'utf8');
+  const chosen = tableRows(report).filter((cells) => cells.length === 6 && cells[3].startsWith('chosen'));
+  assert.equal(chosen.length, 1);
+  assert.equal(chosen[0][1], 'CartViewModel.kt:142');
+  assert.equal(chosen[0][4], 'found');
+  assert.equal(chosen[0][5], CART);
+  assert.match(report, /^Blamed exception \(67a3b2c1000000011b2c3d4e5f607182\): `java\.lang\.IllegalStateException: Coupon expired`$/m);
+  assert.match(report, /^## Confidence\nHigh - /m);
+  const release = git('rev-parse', 'v4.12.0^{commit}').stdout.trim();
+  assert.ok(tableRows(report).some((cells) => cells.length === 2 && cells[1].startsWith(`boundary ${release} (toVersion)`)), 'toVersion row names the v4.12.0 commit');
+  const cited = [...report.matchAll(/\[commit:([0-9a-f]{7,40})\]/g)].map((m) => m[1]);
+  assert.ok(cited.length >= 2);
+  for (const hash of cited) assert.equal(git('rev-parse', '--verify', '--quiet', `${hash}^{commit}`).status, 0, hash);
+  assert.equal(readFileSync(join(out, '.crashpilot', '.gitignore'), 'utf8').split('\n').includes('*'), true);
+  assert.equal(git('status', '--porcelain').stdout, '');
+}));
+
+test('--with-report keeps the report synthetic: no forbidden value, no absolute path', () => withDemo(({ out, spawn }) => {
+  assert.equal(spawn([out, '--with-report']).status, 0);
+  const report = readFileSync(join(out, REPORT), 'utf8');
+  const forbidden = readFileSync(join(here, 'fixtures', 'rca', 'forbidden.txt'), 'utf8').split('\n').filter(Boolean);
+  for (const value of forbidden) assert.equal(report.includes(value), false, 'a forbidden value is in the report');
+  assert.equal(report.includes(out), false);
+  assert.doesNotMatch(report, /(^|[\s(])\/(Users|home|private|tmp|var)\//m);
+}));
 
 test('fix-lifecycle fixtures carry the PII values that forbidden.txt expects the redactor to remove', () => {
   const forbidden = readFileSync(join(here, 'fixtures', 'rca', 'forbidden.txt'), 'utf8').split('\n').filter(Boolean);

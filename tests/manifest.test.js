@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
+import { assertDocFrontmatter } from "./helpers/frontmatter.js";
 
 const readJson = (path) =>
   JSON.parse(readFileSync(new URL(`../${path}`, import.meta.url), "utf8"));
@@ -1265,15 +1266,7 @@ test("screens print the issue title verbatim and never fence a screen", () => {
 });
 
 const readRepo = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
-const FRONTMATTER_KEYS = ["type", "doc_kind", "title", "description", "tags"];
-
-function assertReferenceFrontmatter(name, text) {
-  const match = /^---\n([\s\S]*?)\n---\n/.exec(text);
-  assert.ok(match, `${name} starts with frontmatter`);
-  const keys = match[1].split("\n").map((line) => line.split(":")[0]);
-  assert.deepEqual(keys, FRONTMATTER_KEYS, `${name} has exactly the WEG frontmatter keys`);
-  assert.ok(match[1].includes("doc_kind: reference"), `${name} is a reference doc`);
-}
+const assertReferenceFrontmatter = (name, text) => assertDocFrontmatter(name, text, "reference");
 
 test("xcode-verdict-output.md documents every status and usage line of the script", () => {
   const doc = readRepo("docs/reference/xcode-verdict-output.md");
@@ -1323,10 +1316,69 @@ test("E final review: the iOS reference docs follow the script behaviour, and th
   const destination = readRepo("docs/reference/ios-destination-output.md");
   for (const needle of ["`.iOS-<major>`", "parses but has no `devices` object"]) assert.ok(destination.includes(needle), `ios-destination-output.md says ${needle}`);
   assert.ok(readRepo("docs/reference/release-boundary-output.md").includes("The keys are not scoped per file type"), "release-boundary-output.md says the keys apply to every version file");
-  const fixLiteral = readRepo("skills/fix/SKILL.md").split("\n").find((line) => line.startsWith("- Option labels, `Designing the regression test…`"));
+  const fixLiteral = readRepo("skills/fix/SKILL.md").split("\n").find((line) => line.startsWith("- Option labels, `Designing the regression test… the result appears here by itself; no need to type anything.`"));
   assert.ok(fixLiteral.includes("the issue title and subtitle"), "the fix skill's literal list names the issue title and subtitle");
   assert.ok(readRepo("skills/rca/SKILL.md").includes("The Issue section's `title` and `subtitle` stay literal too, because fix prints the title."), "rca Save keeps the issue title and subtitle literal");
   assert.ok(readRepo("references/rca-template.md").includes("The Issue section's `title` and `subtitle` are verbatim too"), "rca-template keeps the saved Issue section title verbatim");
+});
+
+test("screens print no step label, and the background line says the result follows", () => {
+  const rule = "Never write a step number, step title or other progress label: the steps are for you, not the screen.";
+  const rcaLine = "Investigating code and git history… the result appears here by itself; no need to type anything.";
+  const fixLine = "Designing the regression test… the result appears here by itself; no need to type anything.";
+  const rca = readRepo("skills/rca/SKILL.md");
+  const fix = readRepo("skills/fix/SKILL.md");
+  const template = readRepo("references/fix-template.md");
+  for (const [name, text] of [["rca", rca], ["fix", fix]]) {
+    assert.ok(text.includes(rule), `${name} forbids step labels`);
+    assert.ok(text.includes("| Printing `Step N` or a step title |"), `${name} lists step labels as a common mistake`);
+  }
+  assert.ok(rca.includes(`\`${rcaLine}\``), "rca prints the new background line");
+  assert.ok(fix.includes(`\`${fixLine}\``), "fix prints the new background line");
+  assert.ok(template.includes(`| Background line | ${fixLine} | literal | — |`), "fix-template lists the new background line as literal");
+  for (const [name, text] of [["rca", rca], ["fix", fix], ["fix-template", template]]) {
+    assert.ok(!/`(Investigating code and git history|Designing the regression test)…`/.test(text), `${name} no longer has the bare background line`);
+  }
+});
+
+test("evidence hygiene: copied hashes, redacted field names, approval wording", () => {
+  assert.ok(readRepo("agents/crash-investigator.md").includes("Copy every commit hash exactly as git printed it; never retype or shorten one by hand."), "the investigator copies hashes verbatim");
+  assert.ok(readRepo("references/rca-template.md").includes("Name a redacted field without a trailing colon (the `ipAddress` field), never `key:` followed by prose: save-time redaction masks from the colon to the end of the line."), "rca-template keeps prose out of a key: span");
+  const readme = readRepo("README.md");
+  assert.ok(!readme.includes("asks you to approve each call"), "README no longer promises an approval prompt for every call");
+  assert.ok(readme.includes("Claude Code may ask you to approve each call, unless your permission rules already allow it."), "README says approval depends on permission rules");
+});
+
+const KNOWN_LIMITS = [
+  "iOS: only Swift traps get a fix. Objective-C exceptions and other crash kinds get the RCA with manual repro notes.",
+  "One `testing.testCommand` per project: a repository with both an Android and an iOS app cannot set one per platform yet.",
+  "Triage samples at most one event per top issue, so its Confidence is usually Medium at best.",
+  "Flutter, React Native and Kotlin Multiplatform are detected but not analysed.",
+];
+
+test("README lists triage and the known limits", () => {
+  const readme = readRepo("README.md");
+  assert.ok(readme.includes("| `/crashpilot:triage [--app <appId>] [--top <n>]` |"), "README has a triage row");
+  const limits = readme.slice(readme.indexOf("## Known limits"));
+  assert.ok(readme.includes("## Known limits"), "README has a Known limits section");
+  for (const bullet of KNOWN_LIMITS) assert.ok(limits.includes(`- ${bullet}`), `Known limits: ${bullet}`);
+  assert.ok(!readme.includes("once the repository is public"), "README no longer says the repo is not public");
+});
+
+test("triage-score output doc matches the script", () => {
+  const doc = readRepo("docs/reference/triage-score-output.md");
+  assertReferenceFrontmatter("triage-score-output.md", doc);
+  assert.ok(readRepo("docs/reference/index.md").includes("(triage-score-output.md)"), "the reference index links the doc");
+  const script = readRepo("scripts/triage-score.js") + readRepo("scripts/lib/triage-score.js");
+  const messages = [...script.matchAll(/fail\(stderr, '([^']+)'/g), ...script.matchAll(/new TypeError\('([^']+)'\)/g)].map((m) => m[1]);
+  assert.ok(messages.length >= 3, "messages were read from the script");
+  for (const message of messages) assert.ok(doc.includes(message), `doc quotes ${message}`);
+  for (const needle of ["usage: triage-score.js <input.json>", "could not score the input", "id must be a string", "impactedUsers must be a non-negative number"]) {
+    assert.ok(script.includes(needle) && doc.includes(needle), `doc and script share ${needle}`);
+  }
+  for (const needle of ["crashpilot-triage-score:", "`available`", "`unavailable`", "`P0`", "`P3`", "`blastRadius.acceleration`", "`blastRadius.criticalFlow`", "`confidence.level`", "| 0 |", "| 1 |", "| 2 |"]) {
+    assert.ok(doc.includes(needle), `doc says ${needle}`);
+  }
 });
 
 test("the reference index and README point at the iOS docs", () => {

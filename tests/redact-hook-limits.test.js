@@ -96,7 +96,7 @@ test('the read cap follows the old-generation limit and never exceeds 16 MiB', (
 });
 
 test('the semi-space size is read from the node flags', () => {
-  assert.equal(stdin.semiSpaceMiB(''), 32);
+  assert.equal(stdin.semiSpaceMiB(''), 64);
   assert.equal(stdin.semiSpaceMiB('--max-old-space-size=32 --max-semi-space-size=64'), 64);
   assert.equal(stdin.semiSpaceMiB('--max_semi_space_size=16 --max-semi-space-size 8'), 8);
 });
@@ -105,9 +105,9 @@ test('the semi-space size mirrors V8: rounded up to a power of two, 0 means the 
   const cases = [
     ['--max-semi-space-size=1', 1], ['--max-semi-space-size=3', 4], ['--max-semi-space-size=33', 64],
     ['--max-semi-space-size=100', 128], ['--max-semi-space-size=129', 256], ['--max-semi-space-size=513', 1024],
-    ['--max-semi-space-size=1000', 1024], ['--max-semi-space-size 100', 128], ['--max-semi-space-size=0', 32],
-    ['--max-semi-space-size=64 --max-semi-space-size=0', 32], ['--max-semi-space-size=64 --max-semi-space-size=-5', 64],
-    ['--max-semi-space-size=abc', 32], ['--max-semi-space-size=64 --max-semi-space-size=1.5', 32],
+    ['--max-semi-space-size=1000', 1024], ['--max-semi-space-size 100', 128], ['--max-semi-space-size=0', 64],
+    ['--max-semi-space-size=64 --max-semi-space-size=0', 64], ['--max-semi-space-size=64 --max-semi-space-size=-5', 64],
+    ['--max-semi-space-size=abc', 64], ['--max-semi-space-size=64 --max-semi-space-size=1.5', 64],
   ];
   for (const [flags, expected] of cases) assert.equal(stdin.semiSpaceMiB(flags), expected, flags);
 });
@@ -118,7 +118,9 @@ function childHeap(execArgv, nodeOptions) {
   return JSON.parse(out.stdout);
 }
 
-test('the parsed semi-space size matches the young generation V8 actually reserves', () => {
+// The default differs by Node version (16 MiB on Node 20 and 22, 64 on 24, 32 on 26), so a default is never smaller
+// than what V8 reserves, and a flag value matches it exactly.
+test('the parsed semi-space size is never smaller than the young generation V8 actually reserves', () => {
   const MiB = 1024 * 1024;
   const old32 = ['--max-old-space-size=32'];
   const cases = [
@@ -133,7 +135,9 @@ test('the parsed semi-space size matches the young generation V8 actually reserv
   ];
   for (const [execArgv, nodeOptions] of cases) {
     const { limit, semi } = childHeap(execArgv, nodeOptions);
-    assert.equal(limit, (32 + 3 * semi) * MiB, `${execArgv.join(' ')} NODE_OPTIONS=${nodeOptions}: semi ${semi}`);
+    const label = `${execArgv.join(' ')} NODE_OPTIONS=${nodeOptions}: semi ${semi}`;
+    assert.ok(limit <= (32 + 3 * semi) * MiB, `${label} is smaller than V8's ${(limit / MiB - 32) / 3}`);
+    if (semi !== 64) assert.equal(limit, (32 + 3 * semi) * MiB, label);
   }
 });
 
